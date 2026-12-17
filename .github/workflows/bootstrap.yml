@@ -1,0 +1,35 @@
+name: Bootstrap 0.5.0 Alpha (Linux)
+on:
+  push:
+    paths:
+      - 'Dementre-Store-0.5.0-source.zip'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source archive
+        run: |
+          test -f Dementre-Store-0.5.0-source.zip
+          unzip -q Dementre-Store-0.5.0-source.zip -d bootstrap
+          test -f bootstrap/Dementre-Store-0.5.0/CMakeLists.txt
+      - name: Install host dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
+      - name: Build Linux prototype
+        run: |
+          cmake -S bootstrap/Dementre-Store-0.5.0 -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON
+          cmake --build build --parallel 2
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+      - name: UI smoke test
+        run: xvfb-run -a python3 bootstrap/Dementre-Store-0.5.0/tools/store_ui.py --binary build/dementre --root /tmp/dementre-ui --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dementre-linux-prototype
+          path: |
+            build/dementre
+            build/dementre_sdl
