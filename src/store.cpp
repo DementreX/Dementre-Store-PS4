@@ -1,5 +1,6 @@
 #include "site_parser.hpp"
 #include "store.hpp"
+#include "updater.hpp"
 #include <sqlite3.h>
 #include <json-c/json.h>
 #include <curl/curl.h>
@@ -133,8 +134,9 @@ static void recover(DB& d,const fs::path& root){
  std::cout<<"Recovered interrupted records: "<<ids.size()<<'\n';
 }
 static void storage(const fs::path& root){auto s=fs::space(root);std::cout<<"capacity\t"<<s.capacity<<"\navailable\t"<<s.available<<"\n";}
-static void help(){std::cout<<"Dementre Store 0.5.0 (desktop prototype)\n"
+static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prototype)\n"
  "import FILE | import-signed FILE SIGNATURE | list [QUERY] | enqueue ID FW | queue | fetch ID | fetch-all | recover | remove ID | storage\n"
+ "update-check FW | update-stage FW | update-verify TAG FW MANIFEST SIGNATURE | update-toggle\n"
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
@@ -163,7 +165,11 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
  return 0;
 }
 Result command(const fs::path& root,const std::vector<S>& args){
- try{fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ try{fs::create_directories(root);StoreLock lock(root);
+ if(args.size()==1&&args[0]=="update-toggle"){auto p=root/"updates.disabled";if(fs::exists(p)){require(fs::remove(p),"Cannot enable auto-check");return {true,"Automatic update checks enabled"};}std::ofstream f(p);require(bool(f),"Cannot disable auto-check");f<<"disabled\n";return {true,"Automatic update checks disabled"};}
+ if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
+ if(args.size()==5&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4]);if(r.ok)std::cout<<r.message<<'\n';return r;}
+ DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
@@ -175,7 +181,7 @@ Snapshot snapshot(const fs::path& root){
  v.available=fs::space(root).available;return v;
 }
 int cli(int argc,char** argv){
- if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store 0.5.0\n";return 0;}
+ if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}
  if(argc==2&&S(argv[1])=="--help"){help();return 0;}
  if(argc<3){std::cerr<<"Error: usage: dementre ROOT COMMAND (use --help)\n";return 1;}
  std::vector<S> a;for(int i=2;i<argc;++i)a.emplace_back(argv[i]);auto r=command(argv[1],a);if(!r.ok)std::cerr<<"Error: "<<r.message<<'\n';return r.ok?0:1;

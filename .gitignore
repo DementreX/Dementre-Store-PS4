@@ -1,0 +1,7 @@
+build/
+store/
+*.part
+*.partial
+update-private.pem
+*.key
+__pycache__/

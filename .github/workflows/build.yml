@@ -1,8 +1,11 @@
 name: Linux core and native UI prototype
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
