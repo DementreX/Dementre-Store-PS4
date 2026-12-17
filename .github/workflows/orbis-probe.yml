@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install host tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm file
+        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18 file unzip
       - name: Resolve pinned OpenOrbis release asset
         shell: bash
         run: |
@@ -27,9 +27,9 @@ jobs:
           python3 - <<'PY'
           import json, os
           r=json.load(open('/tmp/orbis-release.json'))
-          assets=[a for a in r['assets'] if a['name'].endswith(('.tar.gz','.tgz')) and ('linux' in a['name'].lower() or a['name']==os.environ['SDK_TAG']+'.tar.gz')]
+          assets=[a for a in r['assets'] if a['name']=='toolchain-llvm-18.2.zip']
           print('Available assets:', [a['name'] for a in r['assets']])
-          if len(assets)!=1: raise SystemExit('Expected exactly one Linux SDK archive')
+          if len(assets)!=1: raise SystemExit('Expected pinned LLVM 18.2 SDK archive')
           with open(os.environ['GITHUB_ENV'],'a') as f:
               f.write('SDK_URL='+assets[0]['browser_download_url']+'\n')
           PY
@@ -37,16 +37,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --silent --show-error "$SDK_URL" -o /tmp/orbis-sdk.tar.gz
-          sha256sum /tmp/orbis-sdk.tar.gz
+          curl --fail --location --retry 3 --silent --show-error "$SDK_URL" -o /tmp/orbis-sdk.zip
+          sha256sum /tmp/orbis-sdk.zip
+          unzip -q /tmp/orbis-sdk.zip -d "$RUNNER_TEMP/orbis-outer"
+          archive="$(find "$RUNNER_TEMP/orbis-outer" -type f -name toolchain-llvm-18.tar.gz -print -quit)"
+          test -n "$archive"
           mkdir -p "$RUNNER_TEMP/orbis-sdk"
-          tar -xzf /tmp/orbis-sdk.tar.gz -C "$RUNNER_TEMP/orbis-sdk"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/orbis-sdk"
           link="$(find "$RUNNER_TEMP/orbis-sdk" -type f -name link.x -print -quit)"
           test -n "$link"
           sdk="$(dirname "$link")"
           echo "OO_PS4_TOOLCHAIN=$sdk" >> "$GITHUB_ENV"
       - name: Compile target diagnostic and UI objects
-        run: bash tools/orbis_probe.sh
+        run: |
+          mkdir -p "$RUNNER_TEMP/llvm-tools"
+          ln -s "$(command -v clang++-18)" "$RUNNER_TEMP/llvm-tools/clang++"
+          ln -s "$(command -v ld.lld-18)" "$RUNNER_TEMP/llvm-tools/ld.lld"
+          PATH="$RUNNER_TEMP/llvm-tools:$PATH" bash tools/orbis_probe.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
