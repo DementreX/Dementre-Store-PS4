@@ -136,7 +136,7 @@ static void recover(DB& d,const fs::path& root){
 static void storage(const fs::path& root){auto s=fs::space(root);std::cout<<"capacity\t"<<s.capacity<<"\navailable\t"<<s.available<<"\n";}
 static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prototype)\n"
  "import FILE | import-signed FILE SIGNATURE | list [QUERY] | enqueue ID FW | queue | fetch ID | fetch-all | recover | remove ID | storage\n"
- "update-check FW | update-stage FW | update-verify TAG FW MANIFEST SIGNATURE | update-toggle\n"
+ "update-check FW | update-stage FW | update-verify TAG FW MANIFEST SIGNATURE [PACKAGE] | update-toggle | update-auto-download\n"
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
@@ -166,9 +166,12 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
 }
 Result command(const fs::path& root,const std::vector<S>& args){
  try{fs::create_directories(root);StoreLock lock(root);
- if(args.size()==1&&args[0]=="update-toggle"){auto p=root/"updates.disabled";if(fs::exists(p)){require(fs::remove(p),"Cannot enable auto-check");return {true,"Automatic update checks enabled"};}std::ofstream f(p);require(bool(f),"Cannot disable auto-check");f<<"disabled\n";return {true,"Automatic update checks disabled"};}
+ if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
+ bool check=args[0]=="update-toggle";auto p=root/(check?"updates.disabled":"updates.auto-download");
+ if(fs::symlink_status(p).type()!=fs::file_type::not_found){require(fs::is_regular_file(p)&&!fs::is_symlink(p),"Unsafe update setting");require(fs::remove(p),"Cannot remove update setting");return {true,check?"Automatic checks enabled":"Automatic downloads disabled"};}
+ std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Automatic checks disabled":"Automatic downloads enabled"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
- if(args.size()==5&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4]);if(r.ok)std::cout<<r.message<<'\n';return r;}
+ if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }

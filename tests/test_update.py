@@ -1,4 +1,4 @@
-import json, pathlib, subprocess, sys, tempfile
+import hashlib, json, pathlib, subprocess, sys, tempfile
 exe=sys.argv[1]
 with tempfile.TemporaryDirectory() as t:
     p=pathlib.Path(t); root=p/'store'; root.mkdir()
@@ -27,7 +27,23 @@ with tempfile.TemporaryDirectory() as t:
     for k,v in [('app','Other'),('platform','linux'),('filename','../bad.pkg'),('sha256','x'*64),('size',1),('size',2**40),('schema',2)]:
         sign(dict(data,**{k:v}));verify(ok=False)
     sign(data);sig.write_bytes(b'0'*64);verify(ok=False)
+    pkg=p/'Dementre-Store-PS4.pkg';payload=b'\x7fCNT'+b'A'*8188;pkg.write_bytes(payload)
+    sign(dict(data,sha256=hashlib.sha256(payload).hexdigest()))
+    assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(manifest),str(sig),str(pkg))
+    pkg.write_bytes(payload[:-1]+b'B')
+    assert 'SHA-256 mismatch' in run('update-verify','v'+newer,'12.02',str(manifest),str(sig),str(pkg),ok=False)
+    pkg.write_bytes(payload[:-1])
+    assert 'size mismatch' in run('update-verify','v'+newer,'12.02',str(manifest),str(sig),str(pkg),ok=False)
+    wrong=b'BAD!'+payload[4:];pkg.write_bytes(wrong);sign(dict(data,sha256=hashlib.sha256(wrong).hexdigest()))
+    assert 'Not a PS4 PKG' in run('update-verify','v'+newer,'12.02',str(manifest),str(sig),str(pkg),ok=False)
+    pkg.write_bytes(payload)
+    out=p/'release-metadata'
+    script=pathlib.Path(__file__).resolve().parents[1]/'tools'/'sign_update.py'
+    subprocess.run([sys.executable,str(script),'--pkg',str(pkg),'--version',newer,'--min-fw','5.05','--key',str(key),'--out',str(out)],check=True)
+    assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(out/'dementre-update.json'),str(out/'dementre-update.sig'),str(pkg))
     sign(data);pub.unlink();assert 'trust' in run('update-check','12.02',ok=False)
     run('update-toggle');assert (root/'updates.disabled').exists()
     run('update-toggle');assert not (root/'updates.disabled').exists()
-    print('PASS: update signature, version, firmware, platform, filename, size, hash syntax, missing key, opt-out')
+    run('update-auto-download');assert (root/'updates.auto-download').exists()
+    run('update-auto-download');assert not (root/'updates.auto-download').exists()
+    print('PASS: package size, header, hash, release signing tool, auto-download toggle, update signature, version, firmware, platform, filename, size, hash syntax, missing key, opt-out')

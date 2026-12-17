@@ -97,19 +97,22 @@ void validate_file(const fs::path& p,const Manifest& m){
 }
 bool missing(const fs::path& p){return fs::symlink_status(p).type()==fs::file_type::not_found;}
 void safe_directory(const fs::path& p){if(missing(p))fs::create_directory(p);need(fs::is_directory(p)&&!fs::is_symlink(p),"Unsafe update directory");}
-void stage(const fs::path& root,const Manifest& m,const S& url){
+void save(const fs::path& p,const S& bytes){
+ std::ofstream f(p,std::ios::binary|std::ios::trunc);need(bool(f),"Cannot write update metadata");f.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));f.close();need(bool(f),"Cannot save update metadata");
+}
+void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest,const S& sig){
  auto dir=root/"updates";safe_directory(dir);auto final=dir/m.tag;
- if(!missing(final)){need(fs::is_directory(final)&&!fs::is_symlink(final),"Unsafe update destination");validate_file(final/filename,m);return;}
+ if(!missing(final)){need(fs::is_directory(final)&&!fs::is_symlink(final),"Unsafe update destination");validate_file(final/filename,m);need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");return;}
  auto tmp=dir/(m.tag+".partial");need(fs::create_directory(tmp),"Update staging already exists");
  struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{tmp};
  need(fs::space(tmp).available>=m.size,"Insufficient space for update");
  auto p=tmp/filename;Sink s{std::ofstream(p,std::ios::binary|std::ios::trunc),m.size};need(bool(s.f),"Cannot create update package");
  {auto c=connect(url,600,true);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,write);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&s);perform(c.get());}
- s.f.close();need(bool(s.f)&&s.left==0,"Incomplete update download");validate_file(p,m);need(missing(final),"Update destination already exists");fs::rename(tmp,final);
+ s.f.close();need(bool(s.f)&&s.left==0,"Incomplete update download");validate_file(p,m);save(tmp/"dementre-update.json",manifest);save(tmp/"dementre-update.sig",sig);need(missing(final),"Update destination already exists");fs::rename(tmp,final);
 }
 }
-Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig){
- try{auto m=verify(root/"update-trust.pem",tag,firmware,read(manifest,65536),read(sig,64));return {true,"Verified manifest for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
+Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig,const fs::path& package){
+ try{auto m=verify(root/"update-trust.pem",tag,firmware,read(manifest,65536),read(sig,64));if(!package.empty())validate_file(package,m);return {true,package.empty()?"Verified manifest for "+m.tag:"Verified package for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
 }
 Result github_update(const fs::path& root,const S& firmware,bool download){
  try{
@@ -120,7 +123,7 @@ Result github_update(const fs::path& root,const S& firmware,bool download){
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);
   auto m=verify(root/"update-trust.pem",tag,firmware,manifest,sig);
   if(!download)return {true,"Verified update available: "+m.tag};
-  stage(root,m,base+filename);return {true,"Update staged: "+m.tag+"; console installer not implemented"};
+  stage(root,m,base+filename,manifest,sig);return {true,"Update staged: "+m.tag+"; console installer not implemented"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
 }
