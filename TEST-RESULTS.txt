@@ -1,0 +1,26 @@
+Dementre Store 0.5.0 — actual verification
+Linux release, official system C++ compiler, no SDL/torrent backends enabled.
+
+Internal ctest changing into directory: /tmp/dementre-build050
+Test project /tmp/dementre-build050
+    Start 1: core
+1/6 Test #1: core .............................   Passed    1.05 sec
+    Start 2: site_parser
+2/6 Test #2: site_parser ......................   Passed    0.98 sec
+    Start 3: https_local
+3/6 Test #3: https_local ......................   Passed    1.77 sec
+    Start 4: signed_catalog
+4/6 Test #4: signed_catalog ...................   Passed    1.17 sec
+    Start 5: workflow
+5/6 Test #5: workflow .........................   Passed    1.20 sec
+    Start 6: native_ui_model
+6/6 Test #6: native_ui_model ..................   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   6.22 sec
+
+OpenOrbis preflight: Missing OO_PS4_TOOLCHAIN: set it to your installed OpenOrbis SDK directory.
+
+Dependency acquisition: apt-get update failed to resolve deb.debian.org. No SDK, libtorrent or SDL2 development headers present.
+Not run: P2P, public HTTPS sites, actual PS4, install, SDL rendering in this version. No PKG generated.

@@ -1,0 +1,43 @@
+import hashlib,http.server,json,os,pathlib,ssl,subprocess,sys,tempfile,threading
+exe=sys.argv[1]
+payload=b'\x7fCNT'+b'TEST ONLY - NOT INSTALLABLE'*2048
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path=='/redirect':
+            self.send_response(302);self.send_header('Location','/ok');self.end_headers();return
+        if self.path=='/downgrade':
+            self.send_response(302);self.send_header('Location','http://127.0.0.1:1/');self.end_headers();return
+        if self.path=='/missing':self.send_error(404);return
+        data={'/ok':payload,'/short':payload[:100],'/large':payload+b'excess','/wrong':payload[:-1]+b'X'}.get(self.path)
+        if data is None:self.send_error(404);return
+        self.send_response(200);self.send_header('Content-Length',str(len(payload) if self.path=='/short' else len(data)));self.end_headers()
+        try:self.wfile.write(data)
+        except (BrokenPipeError,ConnectionResetError,ssl.SSLError):pass
+    def log_message(self,*args):pass
+with tempfile.TemporaryDirectory() as t:
+    p=pathlib.Path(t);root=p/'store';cert=p/'cert.pem';key=p/'key.pem'
+    subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
+    srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(cert,key);srv.socket=context.wrap_socket(srv.socket,server_side=True)
+    thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
+    try:
+        env=dict(os.environ,DEMENTRE_CA_BUNDLE=str(cert),NO_PROXY='localhost,127.0.0.1',no_proxy='localhost,127.0.0.1')
+        def run(*a,ok=True,trust=True):
+            e=env.copy()
+            if not trust:e.pop('DEMENTRE_CA_BUNDLE')
+            r=subprocess.run([exe,str(root),*map(str,a)],capture_output=True,text=True,env=e,timeout=12)
+            assert (r.returncode==0)==ok,(a,r.stdout,r.stderr)
+            return r.stdout
+        base=f'https://localhost:{srv.server_port}'
+        rows=[]
+        for name,path in [('good','ok'),('redirect','redirect'),('short','short'),('large','large'),('wrong','wrong'),('downgrade','downgrade'),('missing','missing'),('untrusted','ok'),('hostname','ok')]:
+            url=(base.replace('localhost','127.0.0.1') if name=='hostname' else base)+'/'+path
+            rows.append(dict(id=name,title=name,version='01.00',min_fw='5.05',license='test fixture',kind='https',uri=url,size=len(payload),sha256=hashlib.sha256(payload).hexdigest()))
+        manifest=p/'catalog.json';manifest.write_text(json.dumps({'schema':1,'items':rows}));run('import',manifest)
+        for row in rows:
+            name=row['id'];run('enqueue',name,'12.02');ok=name in ('good','redirect');run('fetch',name,ok=ok,trust=name!='untrusted');dest=root/'packages'/f'{name}.pkg'
+            assert dest.exists()==ok and not (root/'packages'/f'{name}.part').exists()
+            if ok:assert dest.read_bytes()==payload
+        q=run('queue');assert q.count('\tverified\t')==2 and q.count('\tfailed\t')==7
+        print('PASS: TLS trusted and untrusted, hostname, HTTPS redirect, HTTP downgrade rejection, truncated transfer, oversized transfer, wrong hash, 404')
+    finally:srv.shutdown();srv.server_close();thread.join()

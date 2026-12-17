@@ -1,0 +1,17 @@
+name: Linux core and native UI prototype
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON && cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure
+      - run: xvfb-run -a python3 tools/store_ui.py --binary build/dementre --root /tmp/dementre-ui --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dementre-linux-prototype
+          path: |
+            build/dementre
+            build/dementre_sdl

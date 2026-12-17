@@ -1,0 +1,16 @@
+#pragma once
+#include <filesystem>
+#include <string>
+#include <vector>
+namespace dementre {
+struct Game {std::string id,title,version,firmware,kind; long long size=0;};
+struct Discovery {std::string title,title_id,version,firmware,source;};
+struct Job {std::string id,title,state,error;};
+struct Source {std::string name,kind,location,last_sync,error; bool enabled=false;};
+struct Snapshot {std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;};
+struct Result {bool ok=false; std::string message;};
+// All operations acquire a per-store lock. Never call simultaneously for one root.
+Snapshot snapshot(const std::filesystem::path& root);
+Result command(const std::filesystem::path& root,const std::vector<std::string>& args);
+int cli(int argc,char** argv);
+}
