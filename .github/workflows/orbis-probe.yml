@@ -1,0 +1,55 @@
+name: OpenOrbis target diagnostic
+on:
+  push:
+    paths:
+      - 'ps4/**'
+      - 'src/**'
+      - 'tools/orbis_probe.sh'
+      - '.github/workflows/orbis-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SDK_TAG: v0.5.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm file
+      - name: Resolve pinned OpenOrbis release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --retry 3 --silent --show-error https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/tags/$SDK_TAG -o /tmp/orbis-release.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('/tmp/orbis-release.json'))
+          assets=[a for a in r['assets'] if a['name'].endswith(('.tar.gz','.tgz')) and ('linux' in a['name'].lower() or a['name']==os.environ['SDK_TAG']+'.tar.gz')]
+          print('Available assets:', [a['name'] for a in r['assets']])
+          if len(assets)!=1: raise SystemExit('Expected exactly one Linux SDK archive')
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('SDK_URL='+assets[0]['browser_download_url']+'\n')
+          PY
+      - name: Extract SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --silent --show-error "$SDK_URL" -o /tmp/orbis-sdk.tar.gz
+          sha256sum /tmp/orbis-sdk.tar.gz
+          mkdir -p "$RUNNER_TEMP/orbis-sdk"
+          tar -xzf /tmp/orbis-sdk.tar.gz -C "$RUNNER_TEMP/orbis-sdk"
+          link="$(find "$RUNNER_TEMP/orbis-sdk" -type f -name link.x -print -quit)"
+          test -n "$link"
+          sdk="$(dirname "$link")"
+          echo "OO_PS4_TOOLCHAIN=$sdk" >> "$GITHUB_ENV"
+      - name: Compile target diagnostic and UI objects
+        run: bash tools/orbis_probe.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orbis-diagnostic-NOT-store-PKG
+          path: build-orbis-probe/
+          if-no-files-found: ignore

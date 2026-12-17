@@ -15,3 +15,7 @@
 ## Автообновление (0.6.0 Alpha)
 
 [GitHub Releases updater](docs/AUTO-UPDATE.md): проверка при запуске, отдельный Ed25519 ключ, контроль SHA-256 и staging PKG. Установка на PS4 ещё не реализована. Приватный репозиторий требует отдельного публичного канала релизов или авторизации; токены в приложение не включаются.
+
+## PS4 target checkpoint
+
+[OpenOrbis diagnostic](docs/ORBIS-DIAGNOSTIC.md) — separate target toolchain workflow. Diagnostic binaries are not a store release.
