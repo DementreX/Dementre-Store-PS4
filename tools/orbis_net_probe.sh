@@ -18,6 +18,18 @@ ssl() {
  fetch https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz "$archive" 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
  tar -xzf "$archive" -C "$out/src"
  cd "$out/src/openssl-3.5.10"
+ # OpenOrbis exposes POSIX strerror_r even with _GNU_SOURCE.
+ # Keep the feature macro for other SDK declarations, but select POSIX here.
+ python3 - <<'PY'
+from pathlib import Path
+p = Path("crypto/o_str.c")
+s = p.read_text()
+old = "#elif defined(_GNU_SOURCE)"
+new = "#elif defined(_GNU_SOURCE) && defined(__GLIBC__)"
+if s.count(old) != 1:
+    raise SystemExit("Unexpected OpenSSL strerror_r source; review target patch")
+p.write_text(s.replace(old, new))
+PY
  CC="$cc" AR="$ar" RANLIB="$ranlib" perl Configure BSD-x86_64 \
   no-shared no-asm no-tests no-apps no-dso no-module no-dgram no-dtls no-quic no-async \
   --prefix="$prefix" --libdir=lib --openssldir=/app0/ssl \
