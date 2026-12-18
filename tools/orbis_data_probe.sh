@@ -5,10 +5,11 @@ sdk="$(realpath "$OO_PS4_TOOLCHAIN")"
 out="$(realpath -m build-orbis-probe/data)"
 mkdir -p "$out/deps/include" "$out/deps/lib" "$out/src"
 target=x86_64-pc-freebsd12-elf
-cc=clang-18
-cxx=clang++-18
-ar=llvm-ar-18
-ld=ld.lld-18
+cc="$(command -v clang-18)"
+cxx="$(command -v clang++-18)"
+ar="$(command -v llvm-ar-18)"
+ranlib="$(command -v llvm-ranlib-18)"
+ld="$(command -v ld.lld-18)"
 common=(--target="$target" -D_GNU_SOURCE -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include")
 prefix="$out/deps"
 fetch() { curl --fail --location --retry 2 --silent --show-error "$1" -o "$2"; sha256sum "$2"; }
@@ -27,9 +28,11 @@ jsonc() {
  cmake -S "$src" -B "$out/json-build" -DCMAKE_SYSTEM_NAME=FreeBSD \
   -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER="$cc" \
   -DCMAKE_C_COMPILER_TARGET="$target" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-  -DCMAKE_AR="$ar" -DCMAKE_RANLIB=llvm-ranlib-18 \
+  -DCMAKE_AR="$ar" -DCMAKE_RANLIB="$ranlib" \
   -DCMAKE_SYSROOT="$sdk" -DCMAKE_C_FLAGS="-D_GNU_SOURCE -fPIC -isystem $sdk/include" \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+  -DCMAKE_FIND_ROOT_PATH="$sdk;$prefix" -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+  -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DDISABLE_WERROR=ON
  cmake --build "$out/json-build" --parallel 2
  cmake --install "$out/json-build"
