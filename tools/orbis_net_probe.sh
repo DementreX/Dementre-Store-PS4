@@ -28,12 +28,15 @@ old = "#elif defined(_GNU_SOURCE)"
 new = "#elif defined(_GNU_SOURCE) && defined(__GLIBC__)"
 if s.count(old) != 1:
     raise SystemExit("Unexpected OpenSSL strerror_r source; review target patch")
-p.write_text(s.replace(old, new))
+posix = "#elif (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 600)"
+if s.count(posix) != 1:
+    raise SystemExit("Unexpected OpenSSL POSIX branch; review target patch")
+p.write_text(s.replace(old, new).replace(posix, "#elif defined(DEMENTRE_ORBIS_POSIX_STRERROR_R) || " + posix[len("#elif "):]))
 PY
  CC="$cc" AR="$ar" RANLIB="$ranlib" perl Configure BSD-x86_64 \
   no-shared no-asm no-tests no-apps no-dso no-module no-dgram no-dtls no-quic no-async \
   --prefix="$prefix" --libdir=lib --openssldir=/app0/ssl \
-  --target="$target" --sysroot="$sdk" -isystem "$sdk/include" -D_GNU_SOURCE -fPIC
+  --target="$target" --sysroot="$sdk" -isystem "$sdk/include" -D_GNU_SOURCE -DDEMENTRE_ORBIS_POSIX_STRERROR_R -fPIC
  make -j2 build_libs
  make install_dev
  test -s "$prefix/lib/libcrypto.a"
