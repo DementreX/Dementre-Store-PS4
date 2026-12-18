@@ -19,7 +19,7 @@ ssl() {
  tar -xzf "$archive" -C "$out/src"
  cd "$out/src/openssl-3.5.10"
  CC="$cc" AR="$ar" RANLIB="$ranlib" perl Configure BSD-x86_64 \
-  no-shared no-asm no-tests no-apps no-dso no-module \
+  no-shared no-asm no-tests no-apps no-dso no-module no-dgram no-dtls no-quic no-async \
   --prefix="$prefix" --libdir=lib --openssldir=/app0/ssl \
   --target="$target" --sysroot="$sdk" -isystem "$sdk/include" -D_GNU_SOURCE -fPIC
  make -j2 build_libs
@@ -43,7 +43,7 @@ http() {
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF \
   -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF \
-  -DHTTP_ONLY=ON -DCURL_USE_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=TRUE \
+  -DHTTP_ONLY=ON -DENABLE_IPV6=OFF -DCURL_USE_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=TRUE \
   -DOPENSSL_INCLUDE_DIR="$prefix/include" -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.a" \
   -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.a" \
   -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBIDN2=OFF -DCURL_USE_LIBSSH2=OFF \
