@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Integrate the actual SDL frontend and store core against Orbis static dependencies.
+# Experimental target without libtorrent or native installer. Not a release PKG.
+set -euo pipefail
+sdk="$(realpath "$OO_PS4_TOOLCHAIN")"
+root="$(realpath build-orbis-probe)"
+out="$root/store"
+mkdir -p "$out"
+data="$root/data/deps"
+xml="$root/xml/deps"
+net="$root/net/deps"
+for lib in "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a"; do
+ test -s "$lib"
+done
+version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
+test -n "$version"
+flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBIS=1
+ -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include" -isystem "$sdk/include/c++/v1" -isystem "$sdk/include/SDL2"
+ "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'
+ -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")
+objects=()
+for src in store site_parser updater ui_model sdl_frontend; do
+ echo "Compile $src.cpp"
+ clang++-18 "${flags[@]}" -c "src/$src.cpp" -o "$out/$src.o" 2>&1 | tee "$out/$src.log"
+ objects+=("$out/$src.o")
+done
+ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
+ -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
+ --start-group "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
+ "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a" --end-group \
+ -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
+ -lSceAudioOut -lScePad -lSceSysmodule -lSceFreeType -lSDL2 -lSDL2_image \
+ -o "$out/store.elf" 2>&1 | tee "$out/link.log"
+"$sdk/bin/linux/create-fself" -in="$out/store.elf" -out="$out/store.oelf" \
+ --eboot "$out/eboot.bin" --paid 0x3800000000000011
+test -s "$out/eboot.bin"
+file "$out/store.elf" "$out/store.oelf" "$out/eboot.bin" | tee "$out/formats.txt"
+echo 'Actual core + SDL frontend: LINKED; torrent disabled; installer absent; hardware NOT TESTED' | tee "$out/status.txt"
