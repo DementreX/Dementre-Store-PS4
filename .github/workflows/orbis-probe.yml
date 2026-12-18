@@ -8,6 +8,7 @@ on:
       - 'tools/orbis_data_probe.sh'
       - 'tools/orbis_xml_probe.sh'
       - 'tools/orbis_net_probe.sh'
+      - 'tools/orbis_store_probe.sh'
       - '.github/workflows/orbis-probe.yml'
   workflow_dispatch:
 permissions:
@@ -65,6 +66,8 @@ jobs:
       - name: Compile OpenSSL and libcurl target dependencies
         if: always() && env.OO_PS4_TOOLCHAIN != ''
         run: bash tools/orbis_net_probe.sh
+      - name: Link actual store core and SDL frontend (without torrent)
+        run: bash tools/orbis_store_probe.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
