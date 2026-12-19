@@ -73,6 +73,70 @@ static void check_database(DB& d){
  auto result=q.str(0);
  if(result!="ok")throw SqliteError(SQLITE_CORRUPT,"Database check failed: "+result);
 }
+
+[[maybe_unused]]
+static fs::path backup_database(const fs::path& root){
+ const auto base=root/"backups";
+ fs::create_directories(base);
+
+ const auto stamp=std::to_string(
+  static_cast<long long>(std::time(nullptr)));
+
+ fs::path dest;
+ bool created=false;
+
+ for(unsigned i=0;i<1000;++i){
+  dest=base/("sqlite-"+stamp+"-"+std::to_string(i));
+  if(fs::create_directory(dest)){
+   created=true;
+   break;
+  }
+ }
+
+ if(!created)
+  throw std::runtime_error("Cannot create backup directory");
+
+ const char* names[]={
+  "store.db",
+  "store.db-wal",
+  "store.db-shm",
+  "store.db-journal"
+ };
+
+ unsigned copied=0;
+
+ try{
+  for(const auto* name:names){
+   auto src=root/name;
+   auto status=fs::symlink_status(src);
+
+   if(status.type()==fs::file_type::not_found)
+    continue;
+
+   if(!fs::is_regular_file(status))
+    throw std::runtime_error("Unsafe database file");
+
+   if(!fs::copy_file(src,dest/name))
+    throw std::runtime_error("Database backup failed");
+
+   if(fs::file_size(src)!=fs::file_size(dest/name))
+    throw std::runtime_error("Backup size mismatch");
+
+   ++copied;
+  }
+
+  if(!copied || !fs::is_regular_file(dest/"store.db"))
+   throw std::runtime_error("Database backup is incomplete");
+
+  diagnostic_log(root,"Database backup created: "+dest.string());
+  return dest;
+
+ }catch(const std::exception& e){
+  diagnostic_log(root,"Database backup failed: "+S(e.what()));
+  throw;
+ }
+}
+
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
 static S read_bounded(const fs::path& path,size_t limit){
