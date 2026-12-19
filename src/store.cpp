@@ -26,7 +26,7 @@ namespace fs=std::filesystem;
 using S=std::string;
 static void require(bool b,const S& s){if(!b)throw std::runtime_error(s);}
 struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){if(sqlite3_open(f.string().c_str(),&p)!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw std::runtime_error(e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; if(sqlite3_exec(p,q,nullptr,nullptr,&e)!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw std::runtime_error(msg);}}};
-struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){require(sqlite3_prepare_v2(d.p,q,-1,&p,nullptr)==SQLITE_OK,sqlite3_errmsg(d.p));}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);require(r==SQLITE_ROW||r==SQLITE_DONE,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
+struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw std::runtime_error("SQLite ["+std::to_string(rc)+"]: "+msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);require(r==SQLITE_ROW||r==SQLITE_DONE,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
 struct Item{S id,title,version,fw,license,kind,uri,sha;int64_t size=0;};
 static bool match(const S& s,const char* p){return std::regex_match(s,std::regex(p));}
 static int firmware(const S& s){require(match(s,"[0-9]{1,2}\\.[0-9]{2}"),"invalid firmware");auto n=s.find('.');return std::stoi(s.substr(0,n))*100+std::stoi(s.substr(n+1));}
@@ -182,7 +182,7 @@ Result command(const fs::path& root,const std::vector<S>& args){
  catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
- fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");schema(d);source_schema(d);discovered_schema(d);Snapshot v;
+ fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");check_database(d);schema(d);source_schema(d);discovered_schema(d);Snapshot v;
  {St s(d,"SELECT id,title,version,fw,kind,size FROM items ORDER BY title,id");while(s.step())v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)});}
  {St s(d,"SELECT title,title_id,version,fw,source FROM discovered ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
