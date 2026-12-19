@@ -7,7 +7,7 @@ pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET sqlite3 json-c libcurl openssl l
 add_library(dementre_core STATIC src/store.cpp src/site_parser.cpp src/ui_model.cpp src/updater.cpp)
 target_include_directories(dementre_core PUBLIC src)
 target_link_libraries(dementre_core PUBLIC PkgConfig::DEPS)
-set(DEMENTRE_UPDATE_REPO "DementreX/Demente-Store-PS4" CACHE STRING "Public GitHub release repository")
+set(DEMENTRE_UPDATE_REPO "DementreX/Dementre-Store-PS4" CACHE STRING "Public GitHub release repository")
 if(NOT DEMENTRE_UPDATE_REPO MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
   message(FATAL_ERROR "Invalid GitHub release repository")
 endif()
