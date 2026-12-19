@@ -22,8 +22,30 @@
 #include <cerrno>
 #include <cstring>
 #include <cstdlib>
+#include <ctime>
 namespace fs=std::filesystem;
 using S=std::string;
+
+static void diagnostic_log(const fs::path& root,
+                           const S& message) noexcept {
+ try {
+  auto dir=root/"logs";
+  fs::create_directories(dir);
+  auto path=dir/"store.log";
+  std::error_code ec;
+  auto size=fs::file_size(path,ec);
+  if(!ec && size>=1024*1024){
+   fs::rename(path,dir/"store.log.old",ec);
+  }
+  std::ofstream out(path,std::ios::app);
+  if(out){
+   auto now=std::time(nullptr);
+   out<<static_cast<long long>(now)
+      <<" | "<<message<<'\n';
+  }
+ }catch(...){}
+}
+
 static void require(bool b,const S& s){if(!b)throw std::runtime_error(s);}
 struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){if(sqlite3_open(f.string().c_str(),&p)!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw std::runtime_error(e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; if(sqlite3_exec(p,q,nullptr,nullptr,&e)!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw std::runtime_error(msg);}}};
 struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw std::runtime_error("SQLite ["+std::to_string(rc)+"]: "+msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);require(r==SQLITE_ROW||r==SQLITE_DONE,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
@@ -179,7 +201,7 @@ Result command(const fs::path& root,const std::vector<S>& args){
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  DB d(root/"store.db");check_database(d);schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
- catch(const std::exception& e){return {false,e.what()};}
+ catch(const std::exception& e){diagnostic_log(root,e.what());return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
  fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");check_database(d);schema(d);source_schema(d);discovered_schema(d);Snapshot v;
