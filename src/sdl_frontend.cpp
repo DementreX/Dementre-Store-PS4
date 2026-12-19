@@ -55,7 +55,58 @@ static void lifecycle_log(
  }catch(...){}
 }
 
-struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
+
+struct Sdl {
+ SDL_Window* win=nullptr;
+ SDL_Renderer* r=nullptr;
+ SDL_GameController* pad=nullptr;
+
+ std::filesystem::path root;
+ bool closed=false;
+
+ explicit Sdl(const std::filesystem::path& path)
+  :root(path){}
+
+ Sdl(const Sdl&)=delete;
+ Sdl& operator=(const Sdl&)=delete;
+
+ void shutdown() noexcept {
+  if(closed)return;
+  closed=true;
+
+  lifecycle_log(root,"SDL shutdown started");
+
+  if(pad){
+   lifecycle_log(root,"Controller closing");
+   SDL_GameControllerClose(pad);
+   pad=nullptr;
+   lifecycle_log(root,"Controller closed");
+  }
+
+  if(r){
+   lifecycle_log(root,"Renderer destroying");
+   SDL_DestroyRenderer(r);
+   r=nullptr;
+   lifecycle_log(root,"Renderer destroyed");
+  }
+
+  if(win){
+   lifecycle_log(root,"Window destroying");
+   SDL_DestroyWindow(win);
+   win=nullptr;
+   lifecycle_log(root,"Window destroyed");
+  }
+
+  lifecycle_log(root,"SDL_Quit started");
+  SDL_Quit();
+  lifecycle_log(root,"SDL_Quit completed");
+
+  lifecycle_log(root,"SDL shutdown completed");
+ }
+
+ ~Sdl(){shutdown();}
+};
+
 }
 int main(int argc,char** argv){try{
  bool smoke=argc>2&&std::string(argv[2])=="--smoke";
@@ -71,7 +122,7 @@ int main(int argc,char** argv){try{
 #endif
  try{m.replace(snapshot(root));}catch(const std::exception& e){m.finish({false,e.what()});}
  lifecycle_log(root,"SDL initialization started");
- Sdl s;if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)!=0)throw std::runtime_error(SDL_GetError());
+ Sdl s(root);if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)!=0)throw std::runtime_error(SDL_GetError());
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
  lifecycle_log(root,"SDL initialization completed");
@@ -94,5 +145,7 @@ int main(int argc,char** argv){try{
  }
  lifecycle_log(root,"Background worker stopped");
  lifecycle_log(root,"SDL cleanup pending");
+ s.shutdown();
+ lifecycle_log(root,"Main returning successfully");
  return 0;
  }catch(const std::exception& e){std::cerr<<"Dementre SDL: "<<e.what()<<'\n';return 1;}}
