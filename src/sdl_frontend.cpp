@@ -1,3 +1,5 @@
+#include <fstream>
+#include <ctime>
 // Native, in-process SDL2 frontend. Host-tested; Orbis target still requires a port.
 #include "ui_model.hpp"
 #include "updater.hpp"
@@ -38,6 +40,21 @@ void draw(SDL_Renderer* r,const UiModel& m){
 }
 struct Work{Result result;std::optional<Snapshot> data;};
 Work perform(const std::filesystem::path& root,const std::vector<std::string>& args){Work w;w.result=args[0]=="@refresh"?Result{true,"Refreshed"}:command(root,args);try{w.data=snapshot(root);}catch(const std::exception& e){w.result={false,w.result.message+"; refresh: "+e.what()};}return w;}
+
+static void lifecycle_log(
+ const std::filesystem::path& root,
+ const char* message) noexcept {
+ try {
+  std::filesystem::create_directories(root/"logs");
+  std::ofstream out(
+   root/"logs"/"lifecycle.log",
+   std::ios::app);
+  out<<static_cast<long long>(std::time(nullptr))
+     <<" | "<<message<<'\n';
+  out.flush();
+ }catch(...){}
+}
+
 struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
 }
 int main(int argc,char** argv){try{
@@ -53,9 +70,11 @@ int main(int argc,char** argv){try{
  UiModel m(root,"12.02");
 #endif
  try{m.replace(snapshot(root));}catch(const std::exception& e){m.finish({false,e.what()});}
+ lifecycle_log(root,"SDL initialization started");
  Sdl s;if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)!=0)throw std::runtime_error(SDL_GetError());
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
+ lifecycle_log(root,"SDL initialization completed");
  std::future<Work> work;std::array<bool,8> previous{};Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  if(!smoke&&std::filesystem::is_regular_file(update_key(root))&&!std::filesystem::exists(root/"updates.disabled")){m.busy=true;m.status="Checking GitHub update";work=std::async(std::launch::async,perform,m.root,std::vector<std::string>{std::filesystem::exists(root/"updates.auto-download")?"update-stage":"update-check",m.firmware});}
  const std::array<SDL_Scancode,8> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE};
@@ -68,6 +87,12 @@ int main(int argc,char** argv){try{
   const Uint8* k=SDL_GetKeyboardState(nullptr);for(unsigned i=0;i<keys.size();++i){bool down=k[keys[i]]||(s.pad&&SDL_GameControllerGetButton(s.pad,buttons[i]));if(down&&!previous[i]&&!m.busy&&!close_requested){auto a=m.input(static_cast<Input>(i));if(a){m.busy=true;m.status="Working: "+(*a)[0];work=std::async(std::launch::async,perform,m.root,*a);}}previous[i]=down;}
   draw(s.r,m);if(smoke&&++frames>=3)break;SDL_Delay(16);
  }
- if(work.valid()){work.wait();work.get();}
+ lifecycle_log(root,"Exit requested");
+ if(work.valid()){
+  lifecycle_log(root,"Waiting for background worker");
+  work.wait();work.get();
+ }
+ lifecycle_log(root,"Background worker stopped");
+ lifecycle_log(root,"SDL cleanup pending");
  return 0;
  }catch(const std::exception& e){std::cerr<<"Dementre SDL: "<<e.what()<<'\n';return 1;}}
