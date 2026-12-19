@@ -74,7 +74,6 @@ static void check_database(DB& d){
  if(result!="ok")throw SqliteError(SQLITE_CORRUPT,"Database check failed: "+result);
 }
 
-[[maybe_unused]]
 static fs::path backup_database(const fs::path& root){
  const auto base=root/"backups";
  fs::create_directories(base);
@@ -134,6 +133,25 @@ static fs::path backup_database(const fs::path& root){
  }catch(const std::exception& e){
   diagnostic_log(root,"Database backup failed: "+S(e.what()));
   throw;
+ }
+}
+
+
+static void verify_database(const fs::path& root){
+ try{
+  DB d(root/"store.db");
+  check_database(d);
+ }catch(const SqliteError& e){
+  if(!e.corrupted())throw;
+
+  diagnostic_log(root,
+   "Database corruption detected: "+S(e.what()));
+
+  auto backup=backup_database(root);
+
+  throw std::runtime_error(
+   S(e.what())+
+   "; backup saved: "+backup.string());
  }
 }
 
@@ -277,11 +295,11 @@ Result command(const fs::path& root,const std::vector<S>& args){
  std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Automatic checks disabled":"Automatic downloads enabled"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");check_database(d);schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ verify_database(root);DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){diagnostic_log(root,e.what());return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
- fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");check_database(d);schema(d);source_schema(d);discovered_schema(d);Snapshot v;
+ fs::create_directories(root);StoreLock lock(root);verify_database(root);DB d(root/"store.db");schema(d);source_schema(d);discovered_schema(d);Snapshot v;
  {St s(d,"SELECT id,title,version,fw,kind,size FROM items ORDER BY title,id");while(s.step())v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)});}
  {St s(d,"SELECT title,title_id,version,fw,source FROM discovered ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
