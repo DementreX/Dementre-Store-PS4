@@ -32,6 +32,12 @@ static bool match(const S& s,const char* p){return std::regex_match(s,std::regex
 static int firmware(const S& s){require(match(s,"[0-9]{1,2}\\.[0-9]{2}"),"invalid firmware");auto n=s.find('.');return std::stoi(s.substr(0,n))*100+std::stoi(s.substr(n+1));}
 static json_object* field(json_object* j,const char* k,json_type t){json_object* v=nullptr;require(json_object_object_get_ex(j,k,&v)&&v&&json_object_get_type(v)==t,S("invalid field: ")+k);return v;}
 static S str(json_object* j,const char* k){auto v=field(j,k,json_type_string);S s(json_object_get_string(v),json_object_get_string_len(v));require(!s.empty()&&s.size()<=4096&&s.find('\0')==S::npos,S("invalid text: ")+k);return s;}
+static void check_database(DB& d){
+ St q(d,"PRAGMA quick_check(1)");
+ require(q.step(),"Database check returned no result");
+ auto result=q.str(0);
+ require(result=="ok","Database check failed: "+result);
+}
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
 static S read_bounded(const fs::path& path,size_t limit){
@@ -172,7 +178,7 @@ Result command(const fs::path& root,const std::vector<S>& args){
  std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Automatic checks disabled":"Automatic downloads enabled"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");check_database(d);schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
@@ -181,7 +187,10 @@ Snapshot snapshot(const fs::path& root){
  {St s(d,"SELECT title,title_id,version,fw,source FROM discovered ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
- v.available=fs::space(root).available;return v;
+ std::error_code ec; auto space=fs::space(root,ec);
+ v.storage_known=!ec && space.available!=static_cast<uintmax_t>(-1);
+ if(v.storage_known)v.available=space.available;
+ return v;
 }
 int cli(int argc,char** argv){
  if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}
