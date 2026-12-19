@@ -160,7 +160,8 @@ for stage in ssl http probe; do
  set -e
  if [ "$rc" -ne 0 ]; then
   echo "$stage: FAILED" | tee -a "$out/status.txt"
-  tail -n 60 "$out/$stage.log"
+  grep -n -i -C 5 -E "CMake Error|fatal error|error:|undefined reference|could not|not found.*required" "$out/$stage.log" || true
+  tail -n 100 "$out/$stage.log"
   exit "$rc"
  fi
  echo "$stage: PASS (build only)" | tee -a "$out/status.txt"
