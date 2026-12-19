@@ -149,9 +149,51 @@ static void verify_database(const fs::path& root){
 
   auto backup=backup_database(root);
 
-  throw std::runtime_error(
-   S(e.what())+
-   "; backup saved: "+backup.string());
+  for(const auto* name:{
+   "store.db-wal",
+   "store.db-shm",
+   "store.db-journal"
+  }){
+   if(fs::symlink_status(root/name).type()
+      !=fs::file_type::not_found){
+    throw std::runtime_error(
+     "Recovery deferred: SQLite sidecar exists; backup: "
+     +backup.string());
+   }
+  }
+
+  auto sync_path=[](const fs::path& path){
+   int fd=::open(path.c_str(),O_RDONLY);
+   if(fd<0)
+    throw std::runtime_error("Cannot open recovery file");
+   int rc=::fsync(fd);
+   ::close(fd);
+   if(rc!=0)
+    throw std::runtime_error("Cannot sync recovery file");
+  };
+
+  sync_path(backup/"store.db");
+  sync_path(backup);
+  sync_path(backup.parent_path());
+  sync_path(root);
+
+  auto fresh=backup/"replacement.db";
+
+  {
+   DB d(fresh);
+   d.exec("PRAGMA user_version=1;");
+   check_database(d);
+  }
+
+  sync_path(fresh);
+
+  fs::rename(fresh,root/"store.db");
+  sync_path(root);
+  sync_path(backup);
+
+  diagnostic_log(root,
+   "Database recreated successfully; original saved: "
+   +backup.string());
  }
 }
 
