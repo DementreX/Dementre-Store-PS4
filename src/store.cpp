@@ -47,8 +47,21 @@ static void diagnostic_log(const fs::path& root,
 }
 
 static void require(bool b,const S& s){if(!b)throw std::runtime_error(s);}
-struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){if(sqlite3_open(f.string().c_str(),&p)!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw std::runtime_error(e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; if(sqlite3_exec(p,q,nullptr,nullptr,&e)!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw std::runtime_error(msg);}}};
-struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw std::runtime_error("SQLite ["+std::to_string(rc)+"]: "+msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);require(r==SQLITE_ROW||r==SQLITE_DONE,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
+
+struct SqliteError : std::runtime_error {
+ int code;
+ SqliteError(int rc,const S& message)
+  : std::runtime_error(
+     "SQLite ["+std::to_string(rc)+"]: "+message),
+    code(rc) {}
+ bool corrupted() const noexcept {
+  return (code & 255)==SQLITE_CORRUPT ||
+         (code & 255)==SQLITE_NOTADB;
+ }
+};
+
+struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){int rc=sqlite3_open(f.string().c_str(),&p);if(rc!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw SqliteError(rc,e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
+struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw SqliteError(rc,msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);if(r!=SQLITE_ROW&&r!=SQLITE_DONE)throw SqliteError(r,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
 struct Item{S id,title,version,fw,license,kind,uri,sha;int64_t size=0;};
 static bool match(const S& s,const char* p){return std::regex_match(s,std::regex(p));}
 static int firmware(const S& s){require(match(s,"[0-9]{1,2}\\.[0-9]{2}"),"invalid firmware");auto n=s.find('.');return std::stoi(s.substr(0,n))*100+std::stoi(s.substr(n+1));}
@@ -58,7 +71,7 @@ static void check_database(DB& d){
  St q(d,"PRAGMA quick_check(1)");
  require(q.step(),"Database check returned no result");
  auto result=q.str(0);
- require(result=="ok","Database check failed: "+result);
+ if(result!="ok")throw SqliteError(SQLITE_CORRUPT,"Database check failed: "+result);
 }
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
