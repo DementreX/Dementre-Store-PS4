@@ -28,7 +28,7 @@ ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
  -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
  --start-group "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
  "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a" --end-group \
- -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
+ -lc -lkernel -lSceRandom -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
  -lSceAudioOut -lScePad -lSceSysmodule -lSceFreeType -lSDL2 -lSDL2_image \
  -o "$out/store.elf" 2>&1 | tee "$out/link.log"
 "$sdk/bin/linux/create-fself" -in="$out/store.elf" -out="$out/store.oelf" \

@@ -33,8 +33,63 @@ if s.count(posix) != 1:
     raise SystemExit("Unexpected OpenSSL POSIX branch; review target patch")
 p.write_text(s.replace(old, new).replace(posix, "#elif defined(DEMENTRE_ORBIS_POSIX_STRERROR_R) || " + posix[len("#elif "):]))
 PY
+ # OpenOrbis: use portable byte-order fallback.
+ python3 - <<'BYTEORDER_PATCH'
+from pathlib import Path
+
+p = Path("include/openssl/byteorder.h")
+s = p.read_text()
+
+old = "#elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)"
+new = "#elif (defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)) && !defined(DEMENTRE_ORBIS_POSIX_STRERROR_R)"
+
+if s.count(old) != 1:
+    raise SystemExit("Unexpected OpenSSL byteorder source")
+
+p.write_text(s.replace(old, new))
+BYTEORDER_PATCH
+ # OpenOrbis native random source.
+ python3 - <<'RNG_PATCH'
+from pathlib import Path
+
+p = Path("providers/implementations/rands/seeding/rand_unix.c")
+s = p.read_text()
+
+old = "#if defined(__FreeBSD__) || defined(__NetBSD__)"
+new = old + " && 0"
+new = "#if (defined(__FreeBSD__) || defined(__NetBSD__)) && !defined(DEMENTRE_ORBIS_POSIX_STRERROR_R)"
+
+if s.count(old) != 1:
+    raise SystemExit("Unexpected sysctl include block")
+
+s = s.replace(old, new, 1)
+
+old = "static ssize_t syscall_random(void *buf, size_t buflen)\n{"
+
+new = old + """
+#if defined(DEMENTRE_ORBIS_POSIX_STRERROR_R)
+    extern int sceRandomGetRandomNumber(void *, size_t);
+    size_t chunk = buflen > 64 ? 64 : buflen;
+
+    if (chunk == 0)
+        return 0;
+
+    if (sceRandomGetRandomNumber(buf, chunk) != 0) {
+        errno = EIO;
+        return -1;
+    }
+
+    return (ssize_t)chunk;
+#endif
+"""
+
+if s.count(old) != 1:
+    raise SystemExit("Unexpected RNG function")
+
+p.write_text(s.replace(old, new, 1))
+RNG_PATCH
  CC="$cc" AR="$ar" RANLIB="$ranlib" perl Configure BSD-x86_64 \
-  no-shared no-asm no-tests no-apps no-dso no-module no-dgram no-dtls no-quic no-async \
+  no-shared no-asm no-devcryptoeng no-tests no-apps no-dso no-module no-dgram no-dtls no-quic no-async \
   --prefix="$prefix" --libdir=lib --openssldir=/app0/ssl \
   --target="$target" --sysroot="$sdk" -isystem "$sdk/include" -D_GNU_SOURCE -DDEMENTRE_ORBIS_POSIX_STRERROR_R -fPIC
  make -j2 build_libs
@@ -46,11 +101,29 @@ http() {
  local archive="$out/src/curl-8.24.0.tar.xz"
  fetch https://curl.se/download/curl-8.24.0.tar.xz "$archive" fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
  tar -xJf "$archive" -C "$out/src"
+ # OpenOrbis IPv4 socket compatibility.
+ python3 - "$out/src/curl-8.24.0/lib/cf-socket.c" <<'CURL_PATCH'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+s = p.read_text()
+s = s.replace("SOL_IP", "IPPROTO_IP")
+p.write_text(s)
+print("LibCurl IPv4 compatibility patch applied")
+CURL_PATCH
+
+ PKG_CONFIG_PATH="" \
+ PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$prefix/share/pkgconfig" \
  cmake -S "$out/src/curl-8.24.0" -B "$out/curl-build" \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/OpenOrbis.cmake" \
+  -DHAVE_STROPTS_H=OFF \
   -DCMAKE_SYSTEM_NAME=FreeBSD -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
   -DCMAKE_C_COMPILER="$cc" -DCMAKE_C_COMPILER_TARGET="$target" \
   -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
   -DCMAKE_AR="$ar" -DCMAKE_RANLIB="$ranlib" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -nostdlib -pie -Wl,-T,$sdk/link.x -Wl,--eh-frame-hdr" \
+  -DCMAKE_PROJECT_INCLUDE="$out/orbis-threads.cmake" \
   -DCMAKE_SYSROOT="$sdk" -DCMAKE_C_FLAGS="-D_GNU_SOURCE -fPIC -isystem $sdk/include" \
   -DCMAKE_FIND_ROOT_PATH="$sdk;$prefix" -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
   -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
@@ -58,7 +131,7 @@ http() {
   -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF \
   -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF \
-  -DHTTP_ONLY=ON -DENABLE_IPV6=OFF -DCURL_USE_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=TRUE \
+  -DCURL_HTTP_ONLY=ON -DENABLE_THREADED_RESOLVER=OFF -DENABLE_IPV6=OFF -DCURL_USE_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=TRUE \
   -DOPENSSL_INCLUDE_DIR="$prefix/include" -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.a" \
   -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.a" \
   -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBIDN2=OFF -DCURL_USE_LIBSSH2=OFF \
@@ -75,7 +148,7 @@ probe() {
  ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
   -L"$sdk/lib" "$out/net_probe.o" "$sdk/lib/crt1.o" \
   "$prefix/lib/libcurl.a" "$prefix/lib/libssl.a" "$prefix/lib/libcrypto.a" \
-  -lc -lkernel -lm -lSceNet -lSceNetCtl -o "$out/net_probe.elf"
+  -lc -lkernel -lm -lSceRandom -lSceNet -lSceNetCtl -o "$out/net_probe.elf"
  "$sdk/bin/linux/create-fself" -in="$out/net_probe.elf" -out="$out/net_probe.oelf" \
   --eboot "$out/net-probe-eboot.bin" --paid 0x3800000000000011
  test -s "$out/net-probe-eboot.bin"

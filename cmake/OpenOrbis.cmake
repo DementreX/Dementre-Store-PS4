@@ -1,0 +1,38 @@
+set(CMAKE_SYSTEM_NAME FreeBSD)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+
+set(ORBIS_SDK "$ENV{OO_PS4_TOOLCHAIN}")
+
+if(NOT EXISTS "${ORBIS_SDK}/link.x")
+    message(FATAL_ERROR "OpenOrbis SDK not found")
+endif()
+
+set(CMAKE_SYSROOT "${ORBIS_SDK}")
+
+set(CMAKE_C_COMPILER clang-18)
+set(CMAKE_CXX_COMPILER clang++-18)
+
+set(CMAKE_C_COMPILER_TARGET x86_64-pc-freebsd12-elf)
+set(CMAKE_CXX_COMPILER_TARGET x86_64-pc-freebsd12-elf)
+
+set(CMAKE_AR llvm-ar-18)
+set(CMAKE_RANLIB llvm-ranlib-18)
+
+set(CMAKE_C_FLAGS_INIT
+    "-D_GNU_SOURCE -fPIC -isystem ${ORBIS_SDK}/include")
+
+set(CMAKE_EXE_LINKER_FLAGS_INIT
+    "-fuse-ld=lld -nostdlib -pie -Wl,-T,${ORBIS_SDK}/link.x -Wl,--eh-frame-hdr")
+
+set(ORBIS_LIBRARIES
+    "${ORBIS_SDK}/lib/crt1.o -L${ORBIS_SDK}/lib -lc -lkernel -lm -lSceRandom -lSceNet -lSceNetCtl")
+
+set(CMAKE_C_LINK_EXECUTABLE
+    "<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${ORBIS_LIBRARIES}")
+
+set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
