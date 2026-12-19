@@ -1,3 +1,4 @@
+#include "network_runtime.hpp"
 // Native, in-process SDL2 frontend. Host-tested; Orbis target still requires a port.
 #include "ui_model.hpp"
 #include <SDL.h>
@@ -50,7 +51,7 @@ int main(int argc,char** argv){try{
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
  std::future<Work> work;std::array<bool,8> previous{};Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
- if(!smoke&&std::filesystem::is_regular_file(root/"update-trust.pem")&&!std::filesystem::exists(root/"updates.disabled")){m.busy=true;m.status="Checking GitHub update";work=std::async(std::launch::async,perform,m.root,std::vector<std::string>{std::filesystem::exists(root/"updates.auto-download")?"update-stage":"update-check",m.firmware});}
+ if(!smoke&&std::filesystem::is_regular_file(root/"update-trust.pem")&&!std::filesystem::exists(root/"updates.disabled")){initialize_network();m.busy=true;m.status="Checking GitHub update";work=std::async(std::launch::async,perform,m.root,std::vector<std::string>{std::filesystem::exists(root/"updates.auto-download")?"update-stage":"update-check",m.firmware});}
  const std::array<SDL_Scancode,8> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE};
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};
  while(!m.exit){SDL_PumpEvents();if(SDL_HasEvent(SDL_QUIT))close_requested=true;SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
@@ -58,7 +59,7 @@ int main(int argc,char** argv){try{
   if(!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
   if(work.valid()&&work.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){auto w=work.get();if(w.data)m.replace(std::move(*w.data));m.finish(std::move(w.result));}
   if(close_requested&&!m.busy)break;
-  const Uint8* k=SDL_GetKeyboardState(nullptr);for(unsigned i=0;i<keys.size();++i){bool down=k[keys[i]]||(s.pad&&SDL_GameControllerGetButton(s.pad,buttons[i]));if(down&&!previous[i]&&!m.busy&&!close_requested){auto a=m.input(static_cast<Input>(i));if(a){m.busy=true;m.status="Working: "+(*a)[0];work=std::async(std::launch::async,perform,m.root,*a);}}previous[i]=down;}
+  const Uint8* k=SDL_GetKeyboardState(nullptr);for(unsigned i=0;i<keys.size();++i){bool down=k[keys[i]]||(s.pad&&SDL_GameControllerGetButton(s.pad,buttons[i]));if(down&&!previous[i]&&!m.busy&&!close_requested){auto a=m.input(static_cast<Input>(i));if(a){if((*a)[0]=="update-check"||(*a)[0]=="update-stage"||(*a)[0]=="source-sync"||(*a)[0]=="fetch"){try{initialize_network();}catch(const std::exception& e){m.finish({false,e.what()});continue;}}m.busy=true;m.status="Working: "+(*a)[0];work=std::async(std::launch::async,perform,m.root,*a);}}previous[i]=down;}
   draw(s.r,m);if(smoke&&++frames>=3)break;SDL_Delay(16);
  }
  if(work.valid())work.wait();
