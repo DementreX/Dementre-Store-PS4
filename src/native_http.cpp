@@ -2,6 +2,7 @@
 #include <stdexcept>
 #ifdef DEMENTRE_ORBIS
 #include <orbis/Net.h>
+#include <orbis/Sysmodule.h>
 #include <orbis/Ssl.h>
 #include <orbis/Http.h>
 #endif
@@ -17,8 +18,13 @@ std::string nativeMetadata(const std::string& url,size_t limit) {
         Context() {
             if(systemInfo().networkError)return;
             net=sceNetPoolCreate("Dementre",512*1024,0);
-            if(net>=0)ssl=sceSslInit(512*1024);
-            if(ssl>=0)http=sceHttpInit(net,ssl,1024*1024);
+            if(net<0)return;
+            ssl=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SSL));
+            if(ssl<0)return;
+            ssl=sceSslInit(512*1024);
+            if(ssl<0)return;
+            http=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP));
+            if(http>=0)http=sceHttpInit(net,ssl,1024*1024);
         }
     };
     // These pools are shared for the lifetime of the app. No guessed sceSslTerm ABI.

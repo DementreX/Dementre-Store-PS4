@@ -97,10 +97,10 @@ std::vector<Row> UiModel::rows() const {
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
          {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
          {"Файловая система","","","storage"},{"Свободное место","","","space"},{"SQLite","","","sqlite"},
-         {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},
+         {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},{"Парсер описаний","","","parser"},
          {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"GitHub по HTTPS","","","github"},
          {"Журнал и экспорт","Последние 10 запусков","","logs"}};
-    for(auto& r:report)out.emplace_back(r.name,statusRu(r.status)+"  "+r.backend,r.detail+"  Код "+std::to_string(r.code),"result");
+    for(auto& r:report)out.emplace_back(r.name,statusRu(r.status)+"  "+(r.backend=="NATIVE"?"Системный":r.backend=="FALLBACK"?"Альтернатива":"Недоступно"),r.detail+"  Код "+std::to_string(r.code),"result");
     break;
  }
  return out;

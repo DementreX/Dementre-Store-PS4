@@ -1,4 +1,4 @@
-// Native, in-process SDL2 frontend. Host-tested; Orbis target still requires a port.
+// Native SDL2 frontend with ScePad and an optional host smoke harness.
 #include "ui_model.hpp"
 #include "updater.hpp"
 #include "platform.hpp"
@@ -54,7 +54,7 @@ void paragraph(SDL_Renderer* r,std::string_view value,int y,int lines){
     text(r,372,y+26*i,part.substr(0,part.size()-value.size()),2,826,191,213,236);
  }
 }
-void draw(SDL_Renderer* r,const UiModel& m){
+void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows){
  SDL_SetRenderDrawColor(r,10,19,34,255);SDL_RenderClear(r);
  rect(r,0,0,1280,93,15,32,55);
  text(r,50,33,"DEMENTRE STORE",4,550);
@@ -84,7 +84,6 @@ void draw(SDL_Renderer* r,const UiModel& m){
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
     text(r,390,492,available?"Добавить в очередь":"Нет разрешённого пакета. Доступно только описание",2,760);
  }else{
-    auto rows=m.rows();
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);
     auto first=m.selected>=7?m.selected-6:0;
@@ -124,12 +123,13 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
 struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
 }
 int main(int argc,char** argv){try{
- bool smoke=argc>2&&std::string(argv[2])=="--smoke";
 #ifdef DEMENTRE_ORBIS
+ (void)argc;(void)argv;
+ constexpr bool smoke=false;
  std::filesystem::path root="/data/DementreStore/preview";
  platform::storage::directory(root.parent_path());
- platform::storage::directory(root);
 #else
+ bool smoke=argc>2&&std::string(argv[2])=="--smoke";
  std::filesystem::path root=argc>1?argv[1]:"./store";
 #endif
  platform::storage::directory(root);
@@ -137,15 +137,22 @@ int main(int argc,char** argv){try{
  UiModel m(root,platform::systemInfo().firmware);
  m.logActive=log.active();
 #ifdef DEMENTRE_ORBIS
+ log.event("bootstrap");
  auto initial=bootstrap(root,"/app0");
  log.event("bootstrap",initial.ok?0:-1);
  m.status=initial.message;
+ if(initial.ok){
+    auto recovered=command(root,{"recover"});
+    log.event("recover",recovered.ok?0:-1);
+    if(!recovered.ok)m.status=recovered.message;
+ }
 #endif
  log.event("db");
  try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.event("failure",-1);}
  log.event("video");
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
+ log.event("pad",native.error);
  if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
  bool fallback=!nativeActive&&SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
@@ -171,6 +178,8 @@ int main(int argc,char** argv){try{
  }catch(const std::exception& e){m.status=e.what();}
  const std::array<SDL_Scancode,12> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2};
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};
+ auto visibleRows=m.rows();
+ bool dirty=false;
  while(!m.exit){SDL_PumpEvents();if(SDL_HasEvent(SDL_QUIT))close_requested=true;SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
   if(s.pad&&!SDL_GameControllerGetAttached(s.pad)){SDL_GameControllerClose(s.pad);s.pad=nullptr;}
   platform::Buttons input{};
@@ -183,12 +192,13 @@ int main(int argc,char** argv){try{
   if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
   if(work.valid()&&work.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
     try{
-        auto w=work.get();
+        auto w=work.get();dirty=true;
         if(w.data)m.replace(std::move(*w.data));
         if(!w.tests.empty()){
             m.report=std::move(w.tests);
             if(m.tab==Tab::Diagnostics&&!m.logs)m.selected=m.rows().size()-m.report.size();
         }
+        if(w.result.ok&&w.result.message=="Completed"&&!active.empty()&&transfer.pause)w.result.message="Загрузка остановлена";
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
   }
@@ -207,11 +217,14 @@ int main(int argc,char** argv){try{
             if(i==4){transfer.pause=true;continue;}
             if(i==5){transfer.cancel=true;continue;}
         }
-        auto a=m.input(static_cast<Input>(i));if(a)start(*a);
+        dirty=true;auto a=m.input(static_cast<Input>(i));if(a)start(*a);break;
     }
   }
   m.logActive=log.active();
-  draw(s.r,m);if(smoke&&frames>=3)break;SDL_Delay(16);
+  if(dirty){visibleRows=m.rows();dirty=false;}
+  draw(s.r,m,visibleRows);
+  if(smoke&&frames>=3)break;
+  SDL_Delay(16);
  }
  log.event("quit");
  if(work.valid())work.wait();

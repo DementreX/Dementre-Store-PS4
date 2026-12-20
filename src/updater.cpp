@@ -122,7 +122,7 @@ void validate_file(const fs::path& p,const Manifest& m){
  need(platform::storage::size(p)==m.size,"Update file size mismatch");
  std::ifstream f(p,std::ios::binary);need(bool(f),"Cannot open update package");char magic[4]{};f.read(magic,4);need(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"Not a PS4 PKG header");f.seekg(0);
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
- need(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"Hash initialization failed");char b[65536];while(f.read(b,sizeof b)||f.gcount())need(EVP_DigestUpdate(ctx.get(),b,static_cast<size_t>(f.gcount()))==1,"Hash update failed");need(f.eof()&&!f.bad(),"Package read failed");
+ need(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"Hash initialization failed");std::vector<char> b(65536);while(f.read(b.data(),b.size())||f.gcount())need(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"Hash update failed");need(f.eof()&&!f.bad(),"Package read failed");
  unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;need(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"Hash finalization failed");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);need(s.str()==m.sha,"Update SHA-256 mismatch");
 }
 bool missing(const fs::path& p){return !platform::storage::exists(p);}

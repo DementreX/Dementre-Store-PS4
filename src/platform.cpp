@@ -7,6 +7,7 @@
 #include <unistd.h>
 #ifdef DEMENTRE_ORBIS
 #include <orbis/libkernel.h>
+#include <orbis/Sysmodule.h>
 #include <orbis/Net.h>
 #include <orbis/NetCtl.h>
 #endif
@@ -31,8 +32,10 @@ const System& systemInfo() {
             if (std::string(text).find_first_not_of("0123456789.")==std::string::npos && fw.Version)
                 s.firmware=text;
         }
-        s.networkError=sceNetInit();
-        s.linkError=sceNetCtlInit();
+        auto net=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET));
+        auto ctl=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NETCTL));
+        s.networkError=net<0?net:sceNetInit();
+        s.linkError=ctl<0?ctl:sceNetCtlInit();
         if (!s.linkError) {
             OrbisNetCtlInfo link{};
             s.linkError=sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_LINK,&link);
@@ -55,8 +58,8 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
 #endif
     return {
         {"network",ready?os:B::Unavailable,os==B::Native?"SceNet":"sockets",ready?"":"Ошибка сети"},
-        {"http",ready?B::Fallback:B::Unavailable,"libcurl","Нет проверенного управления редиректами SceHttp"},
-        {"tls",ready?B::Fallback:B::Unavailable,"OpenSSL","Проверка сертификата и имени сервера"},
+        {"http",ready?os:B::Unavailable,os==B::Native?"SceHttp + libcurl":"libcurl","libcurl для перенаправлений и ETag"},
+        {"tls",ready?os:B::Unavailable,os==B::Native?"SceSsl + OpenSSL":"OpenSSL","OpenSSL для libcurl"},
         {"storage",os,os==B::Native?"libkernel":"POSIX",""},
         {"controller",pad?B::Native:sdlPad?B::Fallback:B::Unavailable,pad?"ScePad":sdlPad?"SDL2":"",pad?"":"Нет активного ScePad"},
         {"graphics",renderer?B::Fallback:B::Unavailable,"SDL2","Вывод через SDL"},

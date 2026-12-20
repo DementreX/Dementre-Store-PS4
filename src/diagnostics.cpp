@@ -151,6 +151,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     run("search","Поиск на русском","FALLBACK",[](auto& r){
         r.status=folded("Игры ПС4").find(folded("игры"))==0?"PASS":"FAIL";
     });
+    run("parser","Парсер описаний","FALLBACK",[](auto& r){
+        auto rows=parse_metadata("<rss><channel><item><title>Тест</title></item></channel></rss>","diagnostic");
+        r.status=rows.size()==1&&rows[0].title=="Тест"?"PASS":"FAIL";
+    });
     run("entropy","Системная энтропия","FALLBACK",[](auto& r){
         unsigned char bytes[32];r.code=RAND_bytes(bytes,sizeof(bytes));r.status=r.code==1?"PASS":"FAIL";
         if(r.code==1)r.code=0;
@@ -170,7 +174,29 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
-    for(auto id:{"torrent","installer","installed_apps","sleep"})run(id,id,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
+    struct Pending{const char* id;const char* name;};
+    for(auto item:{Pending{"torrent","Торрент"},Pending{"installer","Установщик"},Pending{"installed_apps","Список приложений"},Pending{"sleep","Режим сна"}})
+        run(item.id,item.name,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
+    auto* libs=json_object_new_array();
+    json_object_object_add(doc.get(),"libraries",libs);
+    for(const char* name:{"libkernel","libSceLibcInternal","libSceSysmodule","libSceNet","libSceNetCtl",
+        "libSceHttp","libSceSsl","libSceRandom","libScePad","libSceUserService","libSceSystemService",
+        "libSceVideoOut","libSceGnmDriver","libSceAudioOut","libSceIme","libSceImeDialog","libSceMsgDialog",
+        "libSceCommonDialog","libSceAppInstUtil","libSceBgft"}){
+        auto* j=json_object_new_object();
+        field(j,"library",name);
+        std::string observed;
+#ifdef DEMENTRE_ORBIS
+        if(std::string(name)=="libkernel"&&!sys.firmware.empty())observed="sceKernelGetSystemSwVersion";
+        if(std::string(name)=="libSceNet"&&!sys.networkError)observed="sceNetInit";
+        if(std::string(name)=="libSceNetCtl"&&sys.link)observed="sceNetCtlGetInfo";
+        if(device.pad&&std::string(name)=="libScePad")observed="scePadReadState";
+        if(device.pad&&std::string(name)=="libSceUserService")observed="sceUserServiceGetInitialUser";
+#endif
+        field(j,"observed_function",observed);
+        field(j,"status",observed.empty()?"NOT TESTED":"PASS");
+        json_object_array_add(libs,j);
+    }
     if(results.empty())throw std::runtime_error("Неизвестный тест");
     io::directory(root/"diagnostics");
     io::replace(root/"diagnostics"/"diagnostics.json",json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PRETTY));
