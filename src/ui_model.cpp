@@ -6,6 +6,17 @@
 namespace dementre {
 namespace {
 using S=std::string;
+constexpr const char* groups[]={"Все","Игры PS4","Все PS VR","Требуется PS VR","PS VR по желанию","Утилиты","Без категории"};
+constexpr const char* sorts[]={"По умолчанию","По названию","Размер по убыванию","Размер по возрастанию"};
+int versionNumber(const S& v){
+    if((v.size()!=4&&v.size()!=5)||v[v.size()-3]!='.')return -1;
+    int n=0;
+    for(size_t i=0;i<v.size();++i)if(i!=v.size()-3){
+        if(v[i]<'0'||v[i]>'9')return -1;
+        n=n*10+(v[i]-'0');
+    }
+    return n;
+}
 const char* state(const S& s) {
     if(s=="queued")return "В очереди";
     if(s=="downloading")return "Загрузка";
@@ -33,6 +44,9 @@ bool section(Tab tab,const S& type,const S& vr){
 }
 std::vector<Row> UiModel::rows() const {
  std::vector<Row> out;
+ if(filters)return {{"Категория",groups[filter]},{"Регион",region.empty()?"Все":region},
+    {"Источник",source.empty()?"Все":source},{"Совместимость",compatible?"Только с известной подходящей FW":"Все прошивки"},
+    {"Только с пакетом",packagesOnly?"Да":"Нет"},{"Порядок",sorts[sort]},{"Сбросить фильтры"},{"К результатам"}};
  if(logs)return {{"Сеансы приложения",logActive?"Запись включена":"Запись недоступна","Последние 10 запусков, по 512 КиБ"},
                   {"Экспорт на USB","Журналы и отчёт JSON","Носитель USB0"},
                   {"Открыть диагностику","Тесты компонентов"}};
@@ -50,28 +64,59 @@ std::vector<Row> UiModel::rows() const {
  }
  case Tab::Games:case Tab::VR:case Tab::Utilities:case Tab::Search:{
     auto term=tab==Tab::Search?folded(query):std::u32string();
-    auto match=[&](const S& text){return term.empty()||folded(text).find(term)!=std::u32string::npos;};
+    const auto* hits=(!term.empty()&&data.search&&!keyboard)?&data.search->matches(query):nullptr;
+    size_t next=0;
+    auto accept=[&](const S& type,const S& vr,const S& fw,const S& origin,const S& area){
+        if(!section(tab,type,vr))return false;
+        if(tab!=Tab::Search)return true;
+        if(!source.empty()&&source!=origin)return false;
+        if(!region.empty()&&region!=area)return false;
+        if(compatible&&(versionNumber(fw)<0||versionNumber(fw)>versionNumber(firmware)))return false;
+        switch(filter){
+          case 1:return section(Tab::Games,type,vr);
+          case 2:return section(Tab::VR,type,vr);
+          case 3:return vr=="required";
+          case 4:return vr=="optional";
+          case 5:return type=="UTILITY";
+          case 6:return type=="UNKNOWN";
+          default:return true;
+        }
+    };
+    auto match=[&](size_t i,const S& text){
+        return term.empty()||(hits&&i<hits->size()&&(*hits)[i])||folded(text).find(term)!=std::u32string::npos;
+    };
     if(tab==Tab::Search)out.emplace_back(query.empty()?"Ввести запрос":query,"Экранная клавиатура","Название, описание, ID, категория, регион или разработчик");
     for(auto& x:data.games) {
-        if(!section(tab,x.category,""))continue;
+        size_t row=next++;
+        if(!accept(x.category,"",x.firmware,"Пакеты",""))continue;
         S info=meta(x.id,x.version,x.firmware);
         S desc=category(x.category,"");
         desc+="  "+x.developer+"  "+x.license;
-        if(!match(x.title+" "+info+" "+desc))continue;
+
         if(x.id=="OTYR00001")desc+=". Две версии Tyrian с бесплатными данными.";
         if(x.id=="JZEP01994"||x.id=="PSYD00001")desc+=". Нужны собственные игровые данные.";
         if(x.id=="PSYD00001")desc+=" Тестовая сборка.";
-        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);
+        if(!match(row,x.title+" "+info+" "+desc))continue;
+        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;
     }
     std::set<S> seen;
     if(!packagesOnly)for(auto& x:data.discovered) {
-        if(!section(tab,x.category,x.vr))continue;
+        size_t row=next++;
+        if(!accept(x.category,x.vr,x.firmware,x.source,x.region))continue;
         auto info=meta(x.title_id,x.version,x.firmware);
         S desc=category(x.category,x.vr);
         desc+="  "+x.developer+" "+x.region+" "+x.license+" "+x.description+"  "+x.source;
-        if(!match(x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
+        if(!match(row,x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
         if(!x.title_id.empty()&&!seen.insert(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type).second)continue;
         out.emplace_back(x.title,"Описание  "+info,desc);
+    }
+    if(tab==Tab::Search){
+        if(sort)std::stable_sort(out.begin()+1,out.end(),[&](const Row& a,const Row& b){
+            if(sort==1)return folded(a.title)<folded(b.title);
+            if(!a.size||!b.size)return a.size&&!b.size;
+            return sort==2?a.size>b.size:a.size<b.size;
+        });
+        if(out.size()==1)out.front().details="Нет совпадений. Треугольник - проверить фильтры";
     }
     if(out.empty()&&tab!=Tab::Search)out.emplace_back("Записей нет",packagesOnly?"Квадрат - показать описания":"Проверьте источники","Нет доступных записей в категории");
     break;
@@ -118,7 +163,7 @@ void UiModel::finish(Result r){
 void UiModel::open(Tab next){
     focus[static_cast<size_t>(tab)]=selected;
     tab=next;selected=focus[static_cast<size_t>(tab)];
-    card.reset();exportId.clear();keyboard=logs=false;
+    card.reset();exportId.clear();keyboard=logs=filters=false;
     if(selected>=rows().size())selected=0;
 }
 S UiModel::letter(size_t i)const{
@@ -131,7 +176,33 @@ S UiModel::letter(size_t i)const{
     if(latin&&i<26)return en.substr(i,1);
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
 }
+void UiModel::changeFilter(){
+    if(selected==0)filter=(filter+1)%7;
+    if(selected==1||selected==2){
+        std::set<S> options;
+        auto& current=selected==1?region:source;
+        if(selected==2&&!data.games.empty())options.insert("Пакеты");
+        for(const auto& x:data.discovered){
+            auto& field=selected==1?x.region:x.source;
+            if(!field.empty())options.insert(field);
+        }
+        auto next=options.upper_bound(current);
+        current=next==options.end()?S():*next;
+    }
+    if(selected==3)compatible=!compatible;
+    if(selected==4)packagesOnly=!packagesOnly;
+    if(selected==5)sort=(sort+1)%4;
+    if(selected==6){filter=sort=0;region.clear();source.clear();packagesOnly=compatible=false;}
+}
 std::optional<Command> UiModel::input(Input k){
+ if(filters){
+    if(k==Input::Up&&selected) --selected;
+    if(k==Input::Down&&selected<7) ++selected;
+    if(k==Input::Back||k==Input::Refresh||(k==Input::Confirm&&selected==7)){
+        filters=false;selected=rows().size()>1?1:0;
+    }else if(k==Input::Confirm)changeFilter();
+    return {};
+ }
  if(confirmRestore) {
     if(k==Input::Back){confirmRestore=false;status="Восстановление отменено";}
     if(k==Input::Secondary&&!busy){confirmRestore=false;return Command{"restore-db"};}
@@ -197,6 +268,7 @@ std::optional<Command> UiModel::input(Input k){
     if(k==Input::Confirm&&selected==2)open(Tab::Diagnostics);
     return {};
  }
+ if(k==Input::Refresh&&tab==Tab::Search){filters=true;selected=0;return {};}
  if(k==Input::Refresh)return Command{tab==Tab::Sources?"source-sync":"@refresh"};
  auto& row=list[selected];
  if(tab==Tab::Home&&k==Input::Confirm){
@@ -250,6 +322,7 @@ std::optional<Command> UiModel::input(Input k){
  return {};
 }
 S UiModel::actions()const{
+ if(filters)return "Крест - изменить   Круг - к результатам";
  if(confirmRestore)return "Квадрат - восстановить базу   Круг - отменить";
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
@@ -258,7 +331,8 @@ S UiModel::actions()const{
  if(busy)return "Выполняется операция. Можно просматривать другие разделы";
  if(logs)return "Крест - выбрать   Круг - назад";
  switch(tab){
- case Tab::Search:case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
+ case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
+ case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
  case Tab::Queue:return "Крест - загрузить   Квадрат - убрать из очереди";
  case Tab::Sources:return selected&&selected<=data.sources.size()?"Крест - обновить   Квадрат - вкл/выкл   Options - первым   Сенсор - удалить":"Крест - выбрать   Треугольник - обновить пользовательские источники";
  default:return "Крест - выбрать   Круг - назад   L1/R1 - разделы   Options - настройки";

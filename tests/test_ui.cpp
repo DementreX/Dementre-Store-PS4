@@ -22,6 +22,12 @@ int main(){try{
  m.input(Input::Confirm);check(m.card&&!m.input(Input::Confirm),"metadata isolation");m.input(Input::Back);
  m.input(Input::Touch);check(m.keyboard,"keyboard");m.input(Input::Confirm);m.input(Input::Secondary);
  m.query="описание";m.input(Input::Options);check(m.rows().size()==2,"search");
+ m.input(Input::Refresh);check(m.filters,"filter menu");
+ m.selected=4;m.input(Input::Confirm);m.input(Input::Back);check(m.rows().size()==1,"packages only");
+ m.input(Input::Refresh);m.selected=6;m.input(Input::Confirm);m.input(Input::Back);check(m.rows().size()==2,"reset");
+ d.search=std::make_shared<SearchIndex>(d);
+ m.query="опис мета";m.replace(d);check(!d.search->indexed()||m.rows().size()==2,"full text across fields");
+ m.query="описание";
  m.input(Input::Right);a=m.input(Input::Confirm);check(a&&*a==Command{"fetch","demo"},"fetch");
  m.busy=true;check(!m.input(Input::Secondary)&&!m.exit,"busy lock");m.input(Input::Left);check(m.tab==Tab::Search,"navigation while busy");
  m.finish({false,"failure"});check(m.status.find("failure")!=std::string::npos,"result");

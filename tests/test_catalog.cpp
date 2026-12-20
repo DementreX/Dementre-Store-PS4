@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "store.hpp"
 #include "site_parser.hpp"
 #include <chrono>
@@ -10,6 +11,14 @@ int main(int argc,char** argv){
     check(argc==2&&bootstrap(path,argv[1]).ok);
     auto data=snapshot(path);
     check(data.games.size()==3&&data.discovered.size()>=100);
+    check(data.search&&data.search->indexed());
+    const auto& hits=data.search->matches("24899 stray");
+    check(!hits.empty());
+    const auto& both=data.search->matches("cusa248 str");
+    check(std::count(both.begin(),both.end(),true)==1);
+    data.search->matches("\"* ) OR -");
+    auto release=parse_metadata(R"([{"tag_name":"v2.11.3-beta.1","name":"Tool","published_at":"2026-01-01","prerelease":true}])","https://api.github.com/repos/example/demo/releases");
+    check(release[0].version=="2.11.3-beta.1"&&release[0].package_type=="github-prerelease");
     check(bootstrap(path,argv[1]).ok&&snapshot(path).games.size()==3);
     check(!command(path,{"enqueue","CUSA24899","12.02"}).ok);
     auto xml=parse_metadata("<games><game><title>Demo</title><category>GAME</category><vr>optional</vr></game></games>","file");

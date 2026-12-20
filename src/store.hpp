@@ -1,5 +1,6 @@
 #pragma once
 #include "transfer.hpp"
+#include "search.hpp"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -8,7 +9,7 @@ struct Game {std::string id,title,version,firmware,kind; long long size=0;std::s
 struct Discovery {std::string title,title_id,version,firmware,source,description,cover,category,vr,developer,region,license,original,content_id,package_type;};
 struct Job {std::string id,title,state,error;};
 struct Source {std::string name,kind,location,last_sync,error; bool enabled=false;};
-struct Snapshot {std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";};
+struct Snapshot {std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
 struct Result {bool ok=false; std::string message;};
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);

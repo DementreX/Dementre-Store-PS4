@@ -497,6 +497,7 @@ Snapshot snapshot(const fs::path& root){
     s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY priority DESC,name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
+ v.search=std::make_shared<SearchIndex>(v);
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
 }
 int cli(int argc,char** argv){

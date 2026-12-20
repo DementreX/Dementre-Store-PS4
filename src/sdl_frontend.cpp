@@ -65,7 +65,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows){
     if(active){rect(r,45,y,261,40,25,76,108);rect(r,45,y,5,40,68,227,201);}
     text(r,64,y+13,sections[i],2,240,active?255:154,active?255:177,active?255:204);
  }
- auto title=m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
+ auto title=m.filters?"Фильтры и сортировка":m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
  text(r,338,119,title,3,830,123,218,216);
  if(m.keyboard){
     text(r,341,167,(m.editingRepo?m.repository:m.query)+"_",2,850);

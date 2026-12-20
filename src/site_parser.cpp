@@ -43,7 +43,11 @@ void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
     if(g.title.empty()||out.size()>=500)return;
     g.description=clip(g.description);g.cover=url(g.cover,source);
     g.title_id=id(g.title_id.empty()?g.title:g.title_id);
-    g.version=valid_version(g.version);g.min_fw=valid_version(g.min_fw);
+    if(source.rfind("https://api.github.com/",0)==0){
+        if(g.version.size()>64||g.version.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-_+")!=S::npos)
+            g.version.clear();
+    }else g.version=valid_version(g.version);
+    g.min_fw=valid_version(g.min_fw);
     g.source=source;
     if(g.category!="GAME"&&g.category!="UTILITY"&&g.category!="VR_GAME")g.category="UNKNOWN";
     if(g.vr!="optional"&&g.vr!="required")g.vr.clear();
@@ -86,7 +90,10 @@ void jsonRecord(json_object* obj,const S& source,std::vector<GameMetadata>& out)
         if(!tag.empty()){
             g.developer=nested(obj,"author","login");
             bool pre=json_object_object_get_ex(obj,"prerelease",&flag)&&json_object_get_boolean(flag);
-            g.description=(pre?"Предварительная ":"Релиз ")+tag+" "+jstr(obj,"body");
+            const auto date=jstr(obj,"published_at");
+            g.package_type=pre?"github-prerelease":"github-release";
+            if(!date.empty())g.description=clip(date,32)+" ";
+            g.description+=(pre?"Предварительная ":"Релиз ")+tag+" "+jstr(obj,"body");
             g.version=tag[0]=='v'?tag.substr(1):tag;
         }
     }

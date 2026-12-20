@@ -10,6 +10,7 @@ enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageD
 using Command=std::vector<std::string>;
 struct Row {
  std::string title,subtitle,details,id;
+ uint64_t size=0;
  Row(std::string t,std::string s="",std::string d="",std::string key="")
     :title(std::move(t)),subtitle(std::move(s)),details(std::move(d)),id(std::move(key)){}
 };
@@ -35,5 +36,11 @@ struct UiModel {
 private:
  std::array<size_t,10> focus{};
  bool packagesOnly=false;
+ int filter=0,sort=0;
+ bool compatible=false;
+ std::string region,source;
+ void changeFilter();
+public:
+ bool filters=false;
 };
 }
