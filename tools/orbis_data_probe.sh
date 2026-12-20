@@ -15,14 +15,16 @@ prefix="$out/deps"
 fetch() { curl --fail --location --retry 2 --silent --show-error "$1" -o "$2"; sha256sum "$2"; }
 sqlite() {
  fetch https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip "$out/src/sqlite.zip"
- unzip -q "$out/src/sqlite.zip" -d "$out/src"
+ echo "1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032  $out/src/sqlite.zip" | sha256sum -c -
+ unzip -oq "$out/src/sqlite.zip" -d "$out/src"
  local src="$out/src/sqlite-amalgamation-3500400"
- "$cc" "${common[@]}" -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c "$src/sqlite3.c" -o "$out/sqlite3.o"
+ "$cc" "${common[@]}" -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -c "$src/sqlite3.c" -o "$out/sqlite3.o"
  "$ar" rcs "$prefix/lib/libsqlite3.a" "$out/sqlite3.o"
  cp "$src/sqlite3.h" "$src/sqlite3ext.h" "$prefix/include/"
 }
 jsonc() {
  fetch https://github.com/json-c/json-c/archive/refs/tags/json-c-0.18-20240915.tar.gz "$out/src/json-c.tar.gz"
+ echo "3112c1f25d39eca661fe3fc663431e130cc6e2f900c081738317fba49d29e298  $out/src/json-c.tar.gz" | sha256sum -c -
  tar -xzf "$out/src/json-c.tar.gz" -C "$out/src"
  local src="$out/src/json-c-json-c-0.18-20240915"
  cmake -S "$src" -B "$out/json-build" -DCMAKE_SYSTEM_NAME=FreeBSD \
