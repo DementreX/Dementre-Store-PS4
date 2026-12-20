@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Read one device export or emit an explicitly untested build record. Never publishes."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+TESTS = {
+    "firmware", "graphics", "pad", "storage", "space", "sqlite", "catalog",
+    "search", "parser", "entropy", "network", "dns", "tls_ca", "update_key",
+    "github", "torrent", "installer", "installed_apps", "sleep",
+}
+STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
+BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def unique_pairs(items):
+    result = {}
+    for key, value in items:
+        require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def read_report(path):
+    with path.open("rb") as stream:
+        raw = stream.read(524289)
+    require(0 < len(raw) <= 524288, "invalid report length")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
+
+
+def assess(commit, version, digest, report=None, model=None):
+    require(re.fullmatch(r"[a-f0-9]{40}", commit), "expected full Git commit")
+    require(re.fullmatch(r"[a-f0-9]{64}", digest), "expected SHA-256 of tested package")
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?", version),
+            "invalid application version")
+    result = {
+        "commit": commit, "version": version, "package_sha256": digest,
+        "stable_release": "BLOCKED", "hardware": "NOT TESTED",
+        "matrix": {f"{m}/{fw}": "NOT TESTED" for m in ("Fat", "Slim", "Pro")
+                   for fw in ("12.00", "12.02")},
+        "manual_checks_required": [
+            "physical_provenance", "installation", "repeat_launch", "crash_free",
+            "download_resume", "installed_version", "signed_update", "usb_export",
+            "long_run", "ram_cpu", "display_modes", "controller_reconnect",
+        ],
+    }
+    if report is None:
+        return result
+    require(model in {"Fat", "Slim", "Pro"}, "device model is required")
+    require(type(report) is dict and report.get("target") == "orbis", "expected an Orbis report")
+    require(report.get("commit") == commit and report.get("version") == version, "different build")
+    firmware = report.get("firmware")
+    require(firmware in {"12.00", "12.02"}, "firmware outside target matrix")
+    tests = report.get("tests")
+    require(type(tests) is list and 0 < len(tests) <= 128, "invalid test list")
+    observed = {}
+    for entry in tests:
+        require(type(entry) is dict, "invalid test")
+        name, status = entry.get("id"), entry.get("status")
+        require(type(name) is str and name in TESTS and name not in observed, "unknown or repeated test")
+        require(type(status) is str and status in STATUSES, "unknown status")
+        require(type(entry.get("backend")) is str and entry["backend"] in BACKENDS, "unknown backend")
+        require(all(entry.get(key) == report[key] for key in ("firmware", "version", "commit")),
+                "inconsistent run identity")
+        require(type(entry.get("code")) is int and type(entry.get("duration_ms")) is int
+                and entry["duration_ms"] >= 0 and type(entry.get("unix_time")) is int
+                and entry["unix_time"] > 0, "missing or invalid timing or code")
+        if status == "PASS":
+            require(entry["backend"] != "UNAVAILABLE", "unavailable component marked PASS")
+        observed[name] = {"status": status, "code": entry["code"], "duration_ms": entry["duration_ms"]}
+    result["observed"] = observed
+    result["missing"] = sorted(TESTS - observed.keys())
+    result["hardware"] = "REVIEW REQUIRED"
+    result["matrix"][f"{model}/{firmware}"] = "REVIEW REQUIRED"
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--pkg", type=Path, required=True)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--model", choices=["Fat", "Slim", "Pro"])
+    args = parser.parse_args()
+    require(bool(args.model) == bool(args.report), "provide model and report together")
+    with args.pkg.open("rb") as stream:
+        require(stream.read(4) == b"\x7fCNT", "not a package")
+        stream.seek(0)
+        digest = hashlib.sha256()
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(data)
+    result = assess(args.commit, args.version, digest.hexdigest(),
+                    read_report(args.report) if args.report else None, args.model)
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RecursionError, OSError) as exc:
+        print("Rejected:", exc, file=sys.stderr)
+        sys.exit(1)

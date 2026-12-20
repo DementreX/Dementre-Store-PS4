@@ -49,6 +49,12 @@ jobs:
           python3 tools/orbis_package.py --inventory | tee build-orbis-probe/inventory-package.log
           cd build-orbis-probe/inventory-package
           sha256sum -c SHA256SUMS
+      - name: Record physical test requirements and release status
+        run: |
+          version=$(sed -nE 's/^project\(DementreStore VERSION ([0-9.]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)
+          python3 tools/assess_ps4.py --commit "$GITHUB_SHA" --version "$version-alpha.2" \
+            --pkg build-orbis-probe/package/Dementre-Store-PS4.pkg > hardware-status.json
+          cat hardware-status.json
       - name: Record selected dependencies and build state
         if: always()
         run: |
@@ -68,6 +74,7 @@ jobs:
             COMMIT
             build-info.txt
             openorbis.json
+            hardware-status.json
             build-orbis-probe/*.log
             build-orbis-probe/data/*.log
             build-orbis-probe/xml/*.log

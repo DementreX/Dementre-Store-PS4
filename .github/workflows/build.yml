@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON && cmake --build build --parallel 2
+      - run: python3 tests/test_assessment.py
       - run: ctest --test-dir build --output-on-failure --output-junit tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
