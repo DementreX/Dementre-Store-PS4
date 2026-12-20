@@ -114,8 +114,7 @@ require(j&&json_object_get_type(j.get())==json_type_object,"invalid JSON");requi
  St origin(d,"UPDATE items SET catalog_origin=? WHERE id=?");origin.set(1,builtin?"builtin":"inbox");origin.set(2,x.id);
  require(sqlite3_changes(d.p)==1,"entry already queued; remove queue entry first: "+x.id);origin.step();}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}}
 static void import(DB& d,const fs::path& path){import_bytes(d,read_bounded(path,8*1024*1024));}
-static S verified_catalog(const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin) {
- const auto bytes=read_bounded(path,8*1024*1024);const auto sig=read_bounded(sigpath,64);
+static void verify_catalog_bytes(const fs::path& root,const S& bytes,const S& sig,bool builtin) {
  require(sig.size()==64,"expected raw 64-byte Ed25519 signature");
  const auto pem=read_bounded(root/(builtin?"homebrew.pem":"catalog-trust.pem"),16384);
  auto bio=std::unique_ptr<BIO,decltype(&BIO_free)>(BIO_new_mem_buf(pem.data(),static_cast<int>(pem.size())),BIO_free);
@@ -125,6 +124,10 @@ static S verified_catalog(const fs::path& root,const fs::path& path,const fs::pa
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
  require(ctx&&EVP_DigestVerifyInit(ctx.get(),nullptr,nullptr,nullptr,key.get())==1,"signature init failed");
  require(EVP_DigestVerify(ctx.get(),reinterpret_cast<const unsigned char*>(sig.data()),sig.size(),reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size())==1,"catalog signature invalid");
+ }
+static S verified_catalog(const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin) {
+ const auto bytes=read_bounded(path,8*1024*1024);const auto sig=read_bounded(sigpath,64);
+ verify_catalog_bytes(root,bytes,sig,builtin);
  return bytes;
 }
 static void import_signed(DB& d,const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin=false){
@@ -348,6 +351,39 @@ static void source_import(DB& d,const fs::path& path){
  auto arr=field(j.get(),"sources",json_type_array);require(json_object_array_length(arr)<=200,"too many sources");
  d.exec("BEGIN IMMEDIATE");try{for(size_t i=0;i<json_object_array_length(arr);++i){auto e=json_object_array_get_idx(arr,i);require(e&&json_object_get_type(e)==json_type_object,"invalid source entry");source_add(d,str(e,"name"),str(e,"kind"),str(e,"location"));}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}
 }
+static std::pair<S,S> githubLocation(const S& project){
+ require(match(project,"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,38}"),"Укажите владелец/проект");
+ S name=project;name[name.find('/')]='.';
+ return {name,"https://api.github.com/repos/"+project+"/releases?per_page=20"};
+}
+static void applySources(DB& db,const fs::path& resources,const S& bytes,const S& sig){
+ // The catalog public key is independent of the store release key.
+ verify_catalog_bytes(resources,bytes,sig,true);
+ std::unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new_ex(8),json_tokener_free);
+ require(bool(parser),"Ошибка разбора");
+ json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+ std::unique_ptr<json_object,decltype(&json_object_put)> doc(json_tokener_parse_ex(parser.get(),bytes.data(),int(bytes.size())),json_object_put);
+ require(doc&&json_tokener_get_error(parser.get())==json_tokener_success&&
+         json_tokener_get_parse_end(parser.get())==bytes.size()&&json_object_is_type(doc.get(),json_type_object),"Ошибка конфигурации");
+ require(str(doc.get(),"scope")=="Dementre-Store-PS4/metadata-sources/v1","Неверное назначение подписи");
+ auto serial=json_object_get_int64(field(doc.get(),"revision",json_type_int));
+ require(serial>0&&serial<=2147483647,"Неверная ревизия");
+ auto arr=field(doc.get(),"projects",json_type_array);
+ require(json_object_array_length(arr)>0&&json_object_array_length(arr)<=32,"Неверное число источников");
+ db.exec("BEGIN IMMEDIATE");
+ try{
+    St update(db,"INSERT INTO app_settings(key,value) VALUES('sources_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(value AS INTEGER)<CAST(excluded.value AS INTEGER)");
+    update.set(1,serial);update.step();require(sqlite3_changes(db.p)==1,"Эта или более новая версия уже применена");
+    for(size_t i=0;i<json_object_array_length(arr);++i){
+        auto* item=json_object_array_get_idx(arr,i);
+        require(item&&json_object_is_type(item,json_type_object),"Неверное описание проекта");
+        auto location=githubLocation(str(item,"repository"));
+        St insert(db,"INSERT INTO sources(name,kind,location,enabled) SELECT ?,'https',?,0 WHERE NOT EXISTS(SELECT 1 FROM sources WHERE lower(location)=lower(?))");
+        insert.set(1,location.first);insert.set(2,location.second);insert.set(3,location.second);insert.step();
+    }
+    db.exec("COMMIT");
+ }catch(...){db.exec("ROLLBACK");throw;}
+}
 static void source_enable(DB& d,const S& name,bool enabled){St s(d,"UPDATE sources SET enabled=? WHERE name=?");s.set(1,int64_t(enabled));s.set(2,name);s.step();require(sqlite3_changes(d.p)==1,"unknown source");}
 static void source_list(DB& d){St s(d,"SELECT name,kind,enabled,location,last_sync,last_error FROM sources ORDER BY name");while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.num(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\t'<<s.str(5)<<'\n';}
 static int source_sync(DB& d,const S& name){
@@ -479,9 +515,17 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="storage"&&n==1)storage(root);
  else if(cmd=="source-add"&&n==4)source_add(d,a[1],a[2],a[3]);
  else if(cmd=="github-source"&&n==2){
-    require(match(a[1],"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,38}"),"Укажите владелец/проект");
-    S name=a[1];name[name.find('/')]='.';
-    source_add(d,name,"https","https://api.github.com/repos/"+a[1]+"/releases?per_page=20");
+    auto location=githubLocation(a[1]);
+    source_add(d,location.first,"https",location.second);
+ }
+ else if(cmd=="source-config"&&n==1){
+#ifdef DEMENTRE_ORBIS
+    auto bytes=platform::nativeMetadata(platform::endpoints::config,65536);
+    auto sig=platform::nativeMetadata(platform::endpoints::signature,64);
+    applySources(d,"/app0",bytes,sig);
+#else
+    applySources(d,root/"resources",io::read(root/"sources.json",65536),io::read(root/"sources.sig",64));
+#endif
  }
  else if(cmd=="source-priority"&&n==2){
     St rank(d,"UPDATE sources SET priority=(SELECT coalesce(max(priority),0)+1 FROM sources) WHERE name=?");
@@ -518,7 +562,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  if(args.size()==2&&args[0]=="update-export")return export_update(root,args[1]);
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {

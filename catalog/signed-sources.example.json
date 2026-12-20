@@ -1,0 +1,9 @@
+{
+  "scope": "Dementre-Store-PS4/metadata-sources/v1",
+  "revision": 1,
+  "projects": [
+    {"repository": "NichlasEk/OpenTyrian_PS4"},
+    {"repository": "NichlasEk/Jazz_Jackrabbit_PS4"},
+    {"repository": "NichlasEk/PsyDoom-PS4"}
+  ]
+}

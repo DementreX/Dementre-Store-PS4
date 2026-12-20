@@ -154,7 +154,8 @@ std::vector<Row> UiModel::rows() const {
     {"Скорость загрузки",speed(data.prefs.downloadKiB),"Для следующих загрузок из очереди"},
     {"Скорость отдачи P2P",speed(data.prefs.uploadKiB),"Только для доступного торрент-клиента"},
     {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"},
-    {"Передать обновление в /data/pkg","Повторная проверка подписи и файла","После передачи закройте магазин и откройте установщик"}};
+    {"Передать обновление в /data/pkg","Повторная проверка подписи и файла","После передачи закройте магазин и откройте установщик"},
+    {"Обновить список источников","Требуется публикация подписанного списка","Добавит отключённые проекты, не меняет ваши источники"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
@@ -356,6 +357,7 @@ std::optional<Command> UiModel::input(Input k){
     case 13:return Command{"settings","download_kib"};
     case 14:return Command{"settings","upload_kib"};
     case 15:return Command{"settings","defaults"};
+    case 17:return Command{"source-config"};
     case 16:exportId="@update";status="Проверить и передать обновление в /data/pkg?";break;
     case 11:confirmRestore=true;status="Вернуть прошлое состояние базы? Текущий файл будет сохранён";break;
  }

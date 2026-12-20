@@ -39,3 +39,22 @@ with tempfile.TemporaryDirectory() as t:
     catalog.write_bytes(catalog.read_bytes()+b" ")
     run(*export,ok=False)
     assert not dest.exists()
+    conf=root/"sources.json"
+    def sign_sources(rev, projects):
+        conf.write_text(json.dumps({"scope":"Dementre-Store-PS4/metadata-sources/v1","revision":rev,
+             "projects":[dict(repository=x) for x in projects]}))
+        openssl("pkeyutl","-sign","-inkey",key,"-rawin","-in",conf,"-out",root/"sources.sig")
+    sign_sources(1,["example/demo"])
+    run("source-config")
+    run("source-config",ok=False)
+    sign_sources(2,["example/other","bad/../url"])
+    run("source-config",ok=False)
+    with sqlite3.connect(root/"store.db") as d:
+        assert d.execute("select name,enabled from sources").fetchall()==[("example.demo",0)]
+    sign_sources(2,["example/other"])
+    conf.write_bytes(conf.read_bytes()+b" ")
+    run("source-config",ok=False)
+    sign_sources(2,["example/other"])
+    run("source-config")
+    sign_sources(1,["example/demo"])
+    run("source-config",ok=False)
