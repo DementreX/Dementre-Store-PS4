@@ -15,15 +15,18 @@ if not re.fullmatch(r'[0-9]{1,2}\.[0-9]{2}',a.min_fw):p.error('invalid firmware'
 if a.pkg.name!='Dementre-Store-PS4.pkg' or a.pkg.is_symlink() or not a.pkg.is_file():p.error('expected Dementre-Store-PS4.pkg')
 size=a.pkg.stat().st_size
 if not 4096<=size<=512*1024*1024:p.error('invalid package size')
+content_id='IV0000-DMTR00700_00-DEMENTRESTORE000'
 h=hashlib.sha256()
 with a.pkg.open('rb') as f:
     if f.read(4)!=b'\x7fCNT':p.error('not a PS4 PKG header')
+    f.seek(64)
+    if f.read(36)!=content_id.encode('ascii'):p.error('wrong preview Content ID')
     f.seek(0)
     for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
 a.out.mkdir(parents=True,exist_ok=True)
 m=a.out/'dementre-update.json';s=a.out/'dementre-update.sig'
 if m.exists() or s.exists():p.error('output already exists')
-m.write_text(json.dumps(dict(schema=1,app='Dementre-Store-PS4',platform='ps4',version=a.version,channel=a.version.split('-')[1].split('.')[0] if '-' in a.version else 'stable',**({'changes':a.changes} if a.changes else {}),min_fw=a.min_fw,filename=a.pkg.name,size=size,sha256=h.hexdigest()),separators=(',',':'))+'\n',encoding='utf-8')
+m.write_text(json.dumps(dict(schema=1,app='Dementre-Store-PS4',platform='ps4',content_id=content_id,version=a.version,channel=a.version.split('-')[1].split('.')[0] if '-' in a.version else 'stable',**({'changes':a.changes} if a.changes else {}),min_fw=a.min_fw,filename=a.pkg.name,size=size,sha256=h.hexdigest()),separators=(',',':'))+'\n',encoding='utf-8')
 subprocess.run(['openssl','pkeyutl','-sign','-inkey',str(a.key),'-rawin','-in',str(m),'-out',str(s)],check=True)
 if s.stat().st_size!=64:raise SystemExit('Expected raw Ed25519 signature')
 print('Manifest and signature generated. Publish only after physical console validation.')

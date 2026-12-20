@@ -14,6 +14,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <cstdint>
+#include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 namespace fs=std::filesystem;
 namespace dementre {
 fs::path update_key(const fs::path& root){
@@ -25,6 +28,7 @@ fs::path update_key(const fs::path& root){
 }
 namespace {
 using S=std::string;
+constexpr const char* contentId="IV0000-DMTR00700_00-DEMENTRESTORE000";
 constexpr const char* filename="Dementre-Store-PS4.pkg";
 constexpr const char* api=platform::endpoints::releases;
 constexpr const char* releases="https://github.com/" DEMENTRE_UPDATE_REPO "/releases/download/";
@@ -81,6 +85,9 @@ Manifest verify(const fs::path& key,const S& tag,const S& firmware,const S& byte
     need(str(j.get(),"channel")==channel(tag),"Wrong update channel");
  need(fw(firmware)>=fw(str(j.get(),"min_fw")),"Update firmware incompatible");
  need(str(j.get(),"filename")==filename,"Wrong update filename");
+ json_object* id=nullptr;
+ if(json_object_object_get_ex(j.get(),"content_id",&id))
+    need(str(j.get(),"content_id")==contentId,"Wrong update Content ID");
  auto hash=str(j.get(),"sha256");need(std::regex_match(hash,std::regex("[0-9a-f]{64}")),"Invalid update SHA-256");
  auto n=json_object_get_int64(field(j.get(),"size",json_type_int));need(n>=4096&&static_cast<uint64_t>(n)<=max_package,"Update size outside limits");
  return {tag,hash,static_cast<uint64_t>(n)};
@@ -117,20 +124,19 @@ S get(const S& url,size_t limit,bool follow){
 #endif
  initialize_network();
  Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}
-struct Sink{std::ofstream f;uint64_t left;};
-size_t write(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Sink*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.left)return 0;x.f.write(p,n);if(!x.f)return 0;x.left-=n;return n;}
 void validate_file(const fs::path& p,const Manifest& m){
  need(platform::storage::size(p)==m.size,"Update file size mismatch");
- std::ifstream f(p,std::ios::binary);need(bool(f),"Cannot open update package");char magic[4]{};f.read(magic,4);need(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"Not a PS4 PKG header");f.seekg(0);
+ std::ifstream f(p,std::ios::binary);need(bool(f),"Cannot open update package");char magic[4]{};f.read(magic,4);need(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"Not a PS4 PKG header");
+ char cid[36]{};
+ f.seekg(64);f.read(cid,sizeof(cid));
+ need(f.gcount()==sizeof(cid)&&std::memcmp(cid,contentId,sizeof(cid))==0,"Wrong update Content ID");
+ f.seekg(0);
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
  need(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"Hash initialization failed");std::vector<char> b(65536);while(f.read(b.data(),b.size())||f.gcount())need(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"Hash update failed");need(f.eof()&&!f.bad(),"Package read failed");
  unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;need(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"Hash finalization failed");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);need(s.str()==m.sha,"Update SHA-256 mismatch");
 }
 bool missing(const fs::path& p){return !platform::storage::exists(p);}
 void safe_directory(const fs::path& p){platform::storage::directory(p);}
-void save(const fs::path& p,const S& bytes){
- std::ofstream f(p,std::ios::binary|std::ios::trunc);need(bool(f),"Cannot write update metadata");f.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));f.close();need(bool(f),"Cannot save update metadata");
-}
 void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest,const S& sig){
  auto dir=root/"updates";safe_directory(dir);auto final=dir/m.tag;
  if(!missing(final)){safe_directory(final);validate_file(final/filename,m);need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");return;}
@@ -141,9 +147,14 @@ void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest
     if(!missing(old)){platform::storage::size(old);need(fs::remove(old),"Не удалось очистить загрузку");}
  }
  if(auto space=platform::storage::space(tmp))need(*space>=m.size,"Insufficient space for update");
- auto p=tmp/filename;Sink s{std::ofstream(p,std::ios::binary|std::ios::trunc),m.size};need(bool(s.f),"Cannot create update package");
- {auto c=connect(url,600,true);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,write);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&s);perform(c.get());}
- s.f.close();need(bool(s.f)&&s.left==0,"Incomplete update download");validate_file(p,m);save(tmp/"dementre-update.json",manifest);save(tmp/"dementre-update.sig",sig);need(missing(final),"Update destination already exists");fs::rename(tmp,final);
+ auto p=tmp/filename;
+ Transfer transfer;
+ need(dementre::download(url,p,m.size,0,transfer)==DownloadResult::Complete,"Incomplete update download");
+ validate_file(p,m);
+ platform::storage::replace(tmp/"dementre-update.json",manifest);
+ platform::storage::replace(tmp/"dementre-update.sig",sig);
+ need(missing(final),"Update destination already exists");
+ fs::rename(tmp,final);
 }
 }
 Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig,const fs::path& package){
@@ -178,6 +189,53 @@ std::string candidate(const S& bytes,const S& selected,const S& current){
  }
  return best==current?S():best;
 }
+Result export_update(const fs::path& root,const S& firmware){
+ try{
+    namespace io=platform::storage;
+    auto tag=read(root/"updates.highest",64);
+    need(channel(tag)==update_channel(root)&&tag.front()=='v',"Проверьте канал обновлений");
+    auto dir=root/"updates";
+    need(io::exists(dir),"Сначала скачайте обновление");safe_directory(dir);
+    dir/=tag;need(io::exists(dir),"Нет проверенного обновления этой версии");safe_directory(dir);
+    const auto manifest=read(dir/"dementre-update.json",65536);
+    auto m=verify(update_key(root),tag,firmware,manifest,read(dir/"dementre-update.sig",64));
+    const auto src=dir/filename;
+    validate_file(src,m);
+#ifdef DEMENTRE_ORBIS
+    const fs::path dest="/data/pkg";
+#else
+    const auto dest=root/"pkg";
+#endif
+    safe_directory(dest);
+    const auto target=dest/("Dementre-Store-PS4-"+tag+".pkg");
+    if(io::exists(target))validate_file(target,m);
+    else{
+        if(auto free=io::space(dest))need(*free>=m.size,"Недостаточно места для копии");
+        // Never open a public destination for truncation. Recheck the copy
+        // inside preview storage before handing it to the system installer.
+        const auto tmp=dir/"handoff.tmp";
+        int fd=::open(tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
+        need(fd>=0,"Не удалось создать временную копию");
+        try{
+            std::ifstream in(src,std::ios::binary);
+            std::vector<char> buf(64*1024);
+            uint64_t remaining=m.size;
+            while(remaining){
+                const auto n=std::min<uint64_t>(remaining,buf.size());
+                in.read(buf.data(),n);
+                need(uint64_t(in.gcount())==n&&::write(fd,buf.data(),n)==ssize_t(n),"Ошибка копирования");
+                remaining-=n;
+            }
+            need(::fsync(fd)==0,"Не удалось сохранить обновление");
+            ::close(fd);fd=-1;
+            validate_file(tmp,m);
+            need(missing(target),"Целевой файл уже есть");
+            fs::rename(tmp,target);
+        }catch(...){if(fd>=0)::close(fd);::unlink(tmp.c_str());throw;}
+    }
+    return {true,"PKG "+tag+" в /data/pkg. Закройте магазин и откройте установщик"};
+ }catch(const std::exception& e){return {false,e.what()};}
+}
 Result github_update(const fs::path& root,const S& firmware,bool download){
  try{
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
@@ -194,7 +252,7 @@ Result github_update(const fs::path& root,const S& firmware,bool download){
   S notes;
   if(json_object_object_get_ex(metadata.get(),"changes",&changes))notes=" "+str(metadata.get(),"changes");
   if(!download)return {true,"Доступно обновление "+m.tag+notes};
-  stage(root,m,base+filename,manifest,sig);return {true,"Пакет проверен "+m.tag+". Требуется установка вручную"};
+  stage(root,m,base+filename,manifest,sig);return {true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
 }

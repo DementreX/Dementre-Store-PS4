@@ -142,7 +142,8 @@ std::vector<Row> UiModel::rows() const {
     {"Синхронизация каталога",data.prefs.syncMinutes?std::to_string(data.prefs.syncMinutes)+" мин":"Только вручную","Индекс и включённые источники, пока открыт магазин"},
     {"Скорость загрузки",speed(data.prefs.downloadKiB),"Для следующих загрузок из очереди"},
     {"Скорость отдачи P2P",speed(data.prefs.uploadKiB),"Только для доступного торрент-клиента"},
-    {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"}};
+    {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"},
+    {"Передать обновление в /data/pkg","Повторная проверка подписи и файла","После передачи закройте магазин и откройте установщик"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
@@ -241,7 +242,7 @@ std::optional<Command> UiModel::input(Input k){
  }
  if(!exportId.empty()){
     if(k==Input::Back){exportId.clear();status="Экспорт отменён";}
-    if(k==Input::Confirm&&!busy){auto id=exportId;exportId.clear();return Command{"export-pkg",id,firmware};}
+    if(k==Input::Confirm&&!busy){auto id=exportId;exportId.clear();if(id=="@update")return Command{"update-export",firmware};return Command{"export-pkg",id,firmware};}
     return {};
  }
  if(keyboard){
@@ -344,6 +345,7 @@ std::optional<Command> UiModel::input(Input k){
     case 13:return Command{"settings","download_kib"};
     case 14:return Command{"settings","upload_kib"};
     case 15:return Command{"settings","defaults"};
+    case 16:exportId="@update";status="Проверить и передать обновление в /data/pkg?";break;
     case 11:confirmRestore=true;status="Вернуть прошлое состояние базы? Текущий файл будет сохранён";break;
  }
  if(tab==Tab::Diagnostics&&k==Input::Confirm){

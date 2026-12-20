@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as t:
     for k,v in [('app','Other'),('platform','linux'),('filename','../bad.pkg'),('sha256','x'*64),('size',1),('size',2**40),('schema',2)]:
         sign(dict(data,**{k:v}));verify(ok=False)
     sign(data);sig.write_bytes(b'0'*64);verify(ok=False)
-    pkg=p/'Dementre-Store-PS4.pkg';payload=b'\x7fCNT'+b'A'*8188;pkg.write_bytes(payload)
+    pkg=p/'Dementre-Store-PS4.pkg';payload=b'\x7fCNT'+b'A'*60+b'IV0000-DMTR00700_00-DEMENTRESTORE000'+b'A'*8092;pkg.write_bytes(payload)
     sign(dict(data,sha256=hashlib.sha256(payload).hexdigest()))
     assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(manifest),str(sig),str(pkg))
     pkg.write_bytes(payload[:-1]+b'B')
@@ -41,6 +41,28 @@ with tempfile.TemporaryDirectory() as t:
     script=pathlib.Path(__file__).resolve().parents[1]/'tools'/'sign_update.py'
     subprocess.run([sys.executable,str(script),'--pkg',str(pkg),'--version',newer,'--min-fw','5.05','--key',str(key),'--out',str(out)],check=True)
     assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(out/'dementre-update.json'),str(out/'dementre-update.sig'),str(pkg))
+    wrong=payload.replace(b'DMTR00700',b'DMTR00600')
+    pkg.write_bytes(wrong)
+    sign(dict(data,sha256=hashlib.sha256(wrong).hexdigest()))
+    assert 'Content ID' in run('update-verify','v'+newer,'12.02',manifest,sig,pkg,ok=False)
+    tag='v'+newer
+    staged=root/'updates'/tag
+    staged.mkdir(parents=True)
+    (root/'updates.highest').write_text(tag)
+    for name in ['dementre-update.json','dementre-update.sig']:
+        (staged/name).write_bytes((out/name).read_bytes())
+    (staged/pkg.name).write_bytes(wrong)
+    run("update-export","12.02",ok=False)
+    (staged/pkg.name).write_bytes(payload)
+    run("update-export","4.00",ok=False)
+    run("update-export","12.02")
+    copied=root/'pkg'/f'Dementre-Store-PS4-{tag}.pkg'
+    assert copied.read_bytes()==payload
+    copied.write_bytes(b'preserve')
+    run("update-export","12.02",ok=False)
+    assert copied.read_bytes()==b'preserve'
+    (root/'updates.highest').write_text('../../outside')
+    run("update-export","12.02",ok=False)
     sign(dict(data,version=newer+'-alpha.1',channel='beta'));verify(tag='v'+newer+'-alpha.1',ok=False)
     sign(dict(data,version=newer+'-alpha.1',channel='alpha'));verify(tag='v'+newer+'-alpha.1')
     for ch in ['alpha','beta','stable']:
