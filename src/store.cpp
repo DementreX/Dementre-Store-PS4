@@ -23,6 +23,9 @@
 #include <cerrno>
 #include <cstring>
 #include <cstdlib>
+#include <mutex>
+#include "platform.hpp"
+namespace io=dementre::platform::storage;
 namespace fs=std::filesystem;
 using S=std::string;
 static void require(bool b,const S& s){if(!b)throw std::runtime_error(s);}
@@ -38,7 +41,49 @@ struct SqliteError : std::runtime_error {
  }
 };
 
-struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){int rc=sqlite3_open(f.string().c_str(),&p);if(rc!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw SqliteError(rc,e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
+struct DB {
+ sqlite3* p=nullptr;
+ fs::path file;
+ bool image=false;
+ explicit DB(const fs::path& path):file(path) {
+#ifdef DEMENTRE_ORBIS
+    image=true;
+#else
+    image=std::getenv("DEMENTRE_TEST_DB_IMAGE")!=nullptr;
+#endif
+    try {
+        int rc=sqlite3_open(image?":memory:":file.c_str(),&p);
+        if(rc!=SQLITE_OK)throw SqliteError(rc,p?sqlite3_errmsg(p):"open database");
+        sqlite3_busy_timeout(p,5000);
+        sqlite3_db_config(p,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
+        exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON");
+        if(image&&io::exists(file)){
+            for(auto ext:{"-wal","-shm","-journal"})
+                require(!io::exists(file.string()+ext),"SQLite: требуется восстановление журнала");
+            auto bytes=io::read(file,32*1024*1024);
+            require(bytes.size()>=100&&std::memcmp(bytes.data(),"SQLite format 3",16)==0,
+                    "SQLite: повреждён заголовок, файл сохранён");
+            auto* mem=static_cast<unsigned char*>(sqlite3_malloc64(bytes.size()));
+            if(!mem)throw std::bad_alloc();
+            std::memcpy(mem,bytes.data(),bytes.size());
+            rc=sqlite3_deserialize(p,"main",mem,bytes.size(),bytes.size(),
+                                   SQLITE_DESERIALIZE_FREEONCLOSE|SQLITE_DESERIALIZE_RESIZEABLE);
+            if(rc!=SQLITE_OK)throw SqliteError(rc,sqlite3_errmsg(p));
+        }
+    } catch(...) {sqlite3_close(p);throw;}
+ }
+ DB(const DB&)=delete;
+ ~DB(){sqlite3_close(p);}
+ void save(){
+    if(!image)return;
+    require(sqlite3_get_autocommit(p),"SQLite: незавершённая транзакция");
+    sqlite3_int64 bytes=0;
+    std::unique_ptr<unsigned char,decltype(&sqlite3_free)> data(sqlite3_serialize(p,"main",&bytes,0),sqlite3_free);
+    require(data&&bytes>=100&&bytes<=32*1024*1024,"SQLite: недопустимый размер");
+    if(io::exists(file))io::replace(file.string()+".bak",io::read(file,32*1024*1024));
+    io::replace(file,reinterpret_cast<const char*>(data.get()),bytes);
+ }
+ void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
 struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw SqliteError(rc,msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);if(r!=SQLITE_ROW&&r!=SQLITE_DONE)throw SqliteError(r,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
 struct Item{S id,title,version,fw,license,kind,uri,sha;int64_t size=0;};
 static bool match(const S& s,const char* p){return std::regex_match(s,std::regex(p));}
@@ -54,13 +99,7 @@ static void check_database(DB& d){
 
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
-static S read_bounded(const fs::path& path,size_t limit){
- require(fs::is_regular_file(path),"expected regular file");
- std::ifstream f(path,std::ios::binary);require(bool(f),"cannot open file");
- S bytes(limit+1,'\0');f.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
- require(!f.bad(),"file read error");bytes.resize(static_cast<size_t>(f.gcount()));
- require(bytes.size()<=limit,"file exceeds size limit");return bytes;
-}
+static S read_bounded(const fs::path& path,size_t limit){return io::read(path,limit);}
 static void import_bytes(DB& d,const S& bytes){
  auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);
  require(bool(tok),"JSON parser init");json_tokener_set_flags(tok.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
@@ -90,24 +129,52 @@ static void https(const Item& x,const fs::path& dst){dementre::initialize_networ
 #ifdef DEMENTRE_TORRENT
 void torrent_download(const S&,bool,const fs::path&,int64_t);
 #endif
-static void run(DB& d,const fs::path& root,const S& id){auto x=get(d,id);{St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");require(s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}auto dir=root/"packages";fs::create_directories(dir);require(fs::space(dir).available>=static_cast<uint64_t>(x.size),"insufficient space");auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");require(fs::symlink_status(dst).type()==fs::file_type::not_found,"destination exists; inspect manually");require(fs::symlink_status(tmp).type()==fs::file_type::not_found,"staging exists; recover or inspect manually");state(d,id,"downloading");try{if(x.kind=="local"){require(fs::is_regular_file(x.uri)&&fs::file_size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");fs::copy_file(x.uri,tmp,fs::copy_options::overwrite_existing);}else if(x.kind=="https")https(x,tmp);else{
+static void run(DB& d,const fs::path& root,const S& id){auto x=get(d,id);{St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");require(s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}auto dir=root/"packages";io::directory(dir);auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size),"insufficient space");auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");require(!io::exists(dst),"destination exists; inspect manually");require(!io::exists(tmp),"staging exists; recover or inspect manually");state(d,id,"downloading");d.save();try{if(x.kind=="local"){require(fs::is_regular_file(x.uri)&&fs::file_size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");fs::copy_file(x.uri,tmp,fs::copy_options::overwrite_existing);}else if(x.kind=="https")https(x,tmp);else{
 #ifdef DEMENTRE_TORRENT
  torrent_download(x.uri,x.kind=="magnet",tmp,x.size);
 #else
  throw std::runtime_error("torrent backend not built");
 #endif
-}state(d,id,"verifying");require(fs::file_size(tmp)==static_cast<uint64_t>(x.size),"size mismatch");require(sha256(tmp)==x.sha,"SHA-256 mismatch");std::ifstream f(tmp,std::ios::binary);unsigned char magic[4]{};f.read(reinterpret_cast<char*>(magic),4);require(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"not a PS4 PKG header");f.close();fs::rename(tmp,dst);state(d,id,"verified");std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";}catch(const std::exception& e){state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;}}
+}state(d,id,"verifying");require(io::size(tmp)==static_cast<uint64_t>(x.size),"size mismatch");require(sha256(tmp)==x.sha,"SHA-256 mismatch");std::ifstream f(tmp,std::ios::binary);unsigned char magic[4]{};f.read(reinterpret_cast<char*>(magic),4);require(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"not a PS4 PKG header");f.close();fs::rename(tmp,dst);state(d,id,"verified");std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";}catch(const std::exception& e){state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;}}
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
 static void discover(DB& d,const S& location,bool remote){auto entries=parse_site(location,remote);discovered_schema(d);d.exec("BEGIN IMMEDIATE");try{St del(d,"DELETE FROM discovered WHERE source=?");del.set(1,location);del.step();for(const auto& x:entries){St s(d,"INSERT INTO discovered VALUES(?,?,?,?,?,?,?,?)");s.set(1,x.source);s.set(2,x.key);s.set(3,x.title);s.set(4,x.description);s.set(5,x.cover);s.set(6,x.title_id);s.set(7,x.version);s.set(8,x.min_fw);s.step();}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}std::cout<<"Metadata records: "<<entries.size()<<"; no download entries imported.\n";}
 static void list_discovered(DB& d,const S& query){discovered_schema(d);St s(d,"SELECT title,title_id,version,fw,source FROM discovered WHERE instr(lower(title),lower(?))>0 OR ?='' ORDER BY title,source");s.set(1,query);s.set(2,query);while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.str(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\n';}
 
 // A single writer protects package staging and queue transitions on Linux.
+#ifdef DEMENTRE_ORBIS
+// One native process. The SDK's flock shim is not a usable cross-thread lock.
+struct StoreLock {
+ inline static std::mutex writer;
+ std::lock_guard<std::mutex> guard;
+ explicit StoreLock(const fs::path&):guard(writer){}
+};
+#else
 struct StoreLock {
  int fd=-1;
  explicit StoreLock(const fs::path& root){fd=::open((root/".lock").c_str(),O_CREAT|O_RDWR|O_CLOEXEC,0600);require(fd>=0,"cannot open store lock");if(flock(fd,LOCK_EX|LOCK_NB)!=0){::close(fd);fd=-1;throw std::runtime_error("store is busy");}}
  ~StoreLock(){if(fd>=0)::close(fd);}
 };
+#endif
 static void source_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS sources(name TEXT PRIMARY KEY,location TEXT NOT NULL,kind TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,last_sync TEXT NOT NULL DEFAULT '',last_error TEXT NOT NULL DEFAULT '');");}
+static bool migrate(DB& d) {
+ check_database(d);
+ int rev=0;
+ {St q(d,"PRAGMA user_version");require(q.step(),"SQLite: версия схемы");rev=q.num(0);}
+ require(rev<=1,"SQLite: база создана более новой версией");
+ if(rev==1)return false;
+ d.exec("BEGIN IMMEDIATE");
+ try{
+    schema(d);source_schema(d);discovered_schema(d);
+    d.exec("CREATE INDEX IF NOT EXISTS idx_content ON discovered(title_id,version);"
+           "CREATE INDEX IF NOT EXISTS idx_sources ON sources(enabled,name);"
+           "CREATE INDEX IF NOT EXISTS idx_jobs ON queue(state);"
+           "CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
+           "CREATE TABLE IF NOT EXISTS sync_history(id INTEGER PRIMARY KEY, source TEXT NOT NULL, ok INTEGER NOT NULL, at INTEGER NOT NULL);"
+           "PRAGMA user_version=1; COMMIT;");
+ }catch(...){d.exec("ROLLBACK");throw;}
+ d.save();
+ return true;
+}
 static void source_add(DB& d,const S& name,const S& kind,const S& location){
  require(match(name,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid source name");
  require(location.size()<=4096,"source location too long");
@@ -117,8 +184,8 @@ static void source_add(DB& d,const S& name,const S& kind,const S& location){
  St s(d,"INSERT INTO sources(name,location,kind) VALUES(?,?,?)");s.set(1,name);s.set(2,location);s.set(3,kind);s.step();
 }
 static void source_import(DB& d,const fs::path& path){
- require(fs::file_size(path)<=1024*1024,"source manifest exceeds 1 MiB");
- std::unique_ptr<json_object,decltype(&json_object_put)> j(json_object_from_file(path.c_str()),json_object_put);
+ auto text=io::read(path,1024*1024);
+ std::unique_ptr<json_object,decltype(&json_object_put)> j(json_tokener_parse(text.c_str()),json_object_put);
  require(j&&json_object_get_type(j.get())==json_type_object,"invalid source JSON");
  require(json_object_get_int(field(j.get(),"schema",json_type_int))==1,"unsupported source schema");
  auto arr=field(j.get(),"sources",json_type_array);require(json_object_array_length(arr)<=200,"too many sources");
@@ -147,7 +214,7 @@ static int fetch_all(DB& d,const fs::path& root){std::vector<S> ids;{St s(d,"SEL
 static void recover(DB& d,const fs::path& root){
  std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state IN ('downloading','verifying')");while(s.step())ids.push_back(s.str(0));}
  for(const auto& id:ids){auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
-  if(fs::is_regular_file(dst)&&!fs::is_symlink(dst)&&fs::file_size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
+  if(io::exists(dst)&&io::size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
   state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");
  }
@@ -185,23 +252,23 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
  return 0;
 }
 Result command(const fs::path& root,const std::vector<S>& args){
- try{fs::create_directories(root);StoreLock lock(root);
+ try{io::directory(root);StoreLock lock(root);
  if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
  bool check=args[0]=="update-toggle";auto p=root/(check?"updates.disabled":"updates.auto-download");
- if(fs::symlink_status(p).type()!=fs::file_type::not_found){require(fs::is_regular_file(p)&&!fs::is_symlink(p),"Unsafe update setting");require(fs::remove(p),"Cannot remove update setting");return {true,check?"Automatic checks enabled":"Automatic downloads disabled"};}
+ if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Automatic checks enabled":"Automatic downloads disabled"};}
  std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Automatic checks disabled":"Automatic downloads enabled"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");schema(d);source_schema(d);int rc=dispatch(d,root,args);return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
- fs::create_directories(root);StoreLock lock(root);DB d(root/"store.db");schema(d);source_schema(d);discovered_schema(d);Snapshot v;
+ io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;
  {St s(d,"SELECT id,title,version,fw,kind,size FROM items ORDER BY title,id");while(s.step())v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)});}
  {St s(d,"SELECT title,title_id,version,fw,source FROM discovered ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
- v.available=fs::space(root).available;return v;
+ auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
 }
 int cli(int argc,char** argv){
  if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}
