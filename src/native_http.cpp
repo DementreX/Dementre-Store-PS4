@@ -1,3 +1,4 @@
+#include "endpoints.hpp"
 #include "platform.hpp"
 #include <stdexcept>
 #ifdef DEMENTRE_ORBIS
@@ -10,8 +11,7 @@ namespace dementre::platform {
 std::string nativeMetadata(const std::string& url,size_t limit) {
 #ifdef DEMENTRE_ORBIS
     // Fixed GitHub endpoints only. No SSL exception callback, cookies or credentials.
-    if(url.rfind("https://api.github.com/repos/DementreX/Dementre-Store-PS4/",0)!=0 &&
-       url.rfind("https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/",0)!=0)
+    if(!endpoints::allowed(url))
         throw std::runtime_error("Недопустимый источник");
     struct Context {
         int net=-1,ssl=-1,http=-1;
@@ -30,7 +30,7 @@ std::string nativeMetadata(const std::string& url,size_t limit) {
     // These pools are shared for the lifetime of the app. No guessed sceSslTerm ABI.
     static const Context ctx;
     auto check=[](int code,const char* stage) {
-        if(code<0)throw std::runtime_error(std::string(stage)+" "+std::to_string(code));
+        if(code<0)throw NativeError(stage,code);
         return code;
     };
     check(systemInfo().networkError,"SceNet");
@@ -49,7 +49,7 @@ std::string nativeMetadata(const std::string& url,size_t limit) {
     check(sceHttpSendRequest(r.req,nullptr,0),"HTTPS send");
     int32_t status=0;
     check(sceHttpGetStatusCode(r.req,&status),"HTTP status");
-    if(status!=200)throw std::runtime_error("GitHub HTTP "+std::to_string(status));
+    if(status!=200)throw NativeError("GitHub HTTP",status);
     std::string result,buffer(16384,'\0');
     for(;;) {
         int n=check(sceHttpReadData(r.req,buffer.data(),buffer.size()),"HTTPS read");

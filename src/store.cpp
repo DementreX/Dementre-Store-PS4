@@ -1,3 +1,4 @@
+#include "endpoints.hpp"
 #include "network_runtime.hpp"
 #include "site_parser.hpp"
 #include "store.hpp"
@@ -360,7 +361,7 @@ namespace dementre {
 static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer* progress){
  require(!a.empty(),"missing command");const auto& cmd=a[0];auto n=a.size();
  if(cmd=="catalog-sync"&&n==1){
-    const S url="https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/ps4-index.html";
+    const S url=platform::endpoints::index;
 #ifdef DEMENTRE_ORBIS
     auto rows=parse_metadata(platform::nativeMetadata(url,2097152),"Dementre PS4");
 #else

@@ -1,3 +1,4 @@
+#include "endpoints.hpp"
 #include "platform.hpp"
 #include "network_runtime.hpp"
 #include "updater.hpp"
@@ -25,7 +26,7 @@ fs::path update_key(const fs::path& root){
 namespace {
 using S=std::string;
 constexpr const char* filename="Dementre-Store-PS4.pkg";
-constexpr const char* api="https://api.github.com/repos/" DEMENTRE_UPDATE_REPO "/releases?per_page=20";
+constexpr const char* api=platform::endpoints::releases;
 constexpr const char* releases="https://github.com/" DEMENTRE_UPDATE_REPO "/releases/download/";
 constexpr uint64_t max_package=512ULL*1024*1024;
 void need(bool x,const S& s){if(!x)throw std::runtime_error(s);}

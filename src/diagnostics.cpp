@@ -1,3 +1,4 @@
+#include "endpoints.hpp"
 #include "diagnostics.hpp"
 #include "store.hpp"
 #include "site_parser.hpp"
@@ -100,7 +101,9 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(!selected(id))return;
         auto start=steady_clock::now();
         ReportRow row{name,"NOT TESTED","",backend,0};
-        try{fn(row);}catch(const std::exception&){row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;}
+        try{fn(row);}
+        catch(const platform::NativeError& e){row.status="FAIL";row.detail=e.what();row.code=e.code;}
+        catch(const std::exception&){row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;}
         auto* j=json_object_new_object();
         field(j,"id",id);field(j,"name",name);field(j,"status",row.status);
         field(j,"backend",row.backend);field(j,"detail",row.detail);
@@ -165,7 +168,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     });
     run("github","GitHub API по HTTPS",os,[](auto& r){
 #ifdef DEMENTRE_ORBIS
-        auto body=platform::nativeMetadata("https://api.github.com/repos/DementreX/Dementre-Store-PS4",256*1024);
+        auto body=platform::nativeMetadata(platform::endpoints::repository,256*1024);
         Json repo(json_tokener_parse(body.c_str()),json_object_put);
         json_object* id=nullptr;
         r.status=repo&&json_object_object_get_ex(repo.get(),"full_name",&id)&&json_object_is_type(id,json_type_string)&&

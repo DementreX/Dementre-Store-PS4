@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 namespace dementre::platform {
@@ -21,6 +22,11 @@ struct System {
     std::optional<bool> link;
 };
 const System& systemInfo();
+struct NativeError : std::runtime_error {
+    int code;
+    NativeError(const char* stage, int value)
+        : std::runtime_error(std::string(stage)+" "+std::to_string(value)),code(value){}
+};
 std::string nativeMetadata(const std::string& url,size_t limit);
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {

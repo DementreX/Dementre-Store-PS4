@@ -1,3 +1,4 @@
+#include "endpoints.hpp"
 #include "updater.hpp"
 #include "controller.hpp"
 #include "platform.hpp"
@@ -7,6 +8,14 @@
 using namespace dementre;
 void check(bool v){if(!v)throw std::runtime_error("platform regression");}
 int main(){
+    using namespace platform::endpoints;
+    check(allowed(repository)&&allowed(releases)&&allowed(index));
+    for(auto invalid:{std::string(repository)+"-other",std::string(repository)+"/../other",
+                      std::string(index)+"?more",std::string(releases)+"&page=2",
+                      std::string("http://api.github.com/repos/DementreX/Dementre-Store-PS4"),
+                      std::string(repository)+std::string(1,'\0')+"x"})
+        check(!allowed(invalid));
+    check(platform::NativeError("HTTP",-123).code==-123);
     std::string list=R"([{"tag_name":"v1.2.0-beta.3","draft":false,"prerelease":true,"assets":[{"name":"Dementre-Store-PS4.pkg"},{"name":"dementre-update.json"},{"name":"dementre-update.sig"}]},{"tag_name":"v1.2.0","draft":false,"prerelease":false,"assets":[]}])";
     check(candidate(list,"beta","1.2.0-alpha.4")=="v1.2.0-beta.3");
     check(candidate(list,"stable","0.1.1").empty());
