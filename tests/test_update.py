@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory() as t:
     script=pathlib.Path(__file__).resolve().parents[1]/'tools'/'sign_update.py'
     subprocess.run([sys.executable,str(script),'--pkg',str(pkg),'--version',newer,'--min-fw','5.05','--key',str(key),'--out',str(out)],check=True)
     assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(out/'dementre-update.json'),str(out/'dementre-update.sig'),str(pkg))
+    sign(dict(data,version=newer+'-alpha.1',channel='beta'));verify(tag='v'+newer+'-alpha.1',ok=False)
+    sign(dict(data,version=newer+'-alpha.1',channel='alpha'));verify(tag='v'+newer+'-alpha.1')
+    for ch in ['alpha','beta','stable']:
+        run('update-channel')
+        assert (root/'updates.channel').read_text()==ch
     sign(data);pub.unlink();assert 'trust' in run('update-check','12.02',ok=False)
     run('update-toggle');assert (root/'updates.enabled').exists()
     run('update-toggle');assert not (root/'updates.enabled').exists()

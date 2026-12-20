@@ -378,6 +378,11 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
 }
 Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress){
  try{io::directory(root);StoreLock lock(root);
+ if(args.size()==1&&args[0]=="update-channel"){
+    auto current=update_channel(root);
+    S next=current=="stable"?"alpha":current=="alpha"?"beta":"stable";
+    io::replace(root/"updates.channel",next);return {true,"Канал "+next};
+ }
  if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
  bool check=args[0]=="update-toggle";auto p=root/(check?"updates.enabled":"updates.auto-download");
  if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
@@ -400,7 +405,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
  }catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
- io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;
+ io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
  {St s(d,"SELECT id,title,version,fw,kind,size,license,catalog_origin FROM items ORDER BY title,id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});

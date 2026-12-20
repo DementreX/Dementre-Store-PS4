@@ -87,10 +87,10 @@ std::vector<Row> UiModel::rows() const {
     break;
  case Tab::Settings:
     out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases"},
-    {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка","Переключить при запуске"},
-    {"Автозагрузка","Переключить загрузку после проверки"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
+    {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
+    {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
-    {"Обновить список","Локальная база"},{"Закрыть магазин","Завершить работу"}};
+    {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
@@ -207,7 +207,8 @@ std::optional<Command> UiModel::input(Input k){
     case 6:return Command{"source-import",(root/"sources-inbox.json").string()};
     case 7:return Command{"recover"};
     case 8:return Command{"@refresh"};
-    case 9:exit=true;break;
+    case 9:return Command{"update-channel"};
+    case 10:exit=true;break;
  }
  if(tab==Tab::Diagnostics&&k==Input::Confirm){
     if(row.id=="logs"){logs=true;selected=0;}

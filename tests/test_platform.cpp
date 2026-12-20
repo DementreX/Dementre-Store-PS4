@@ -1,3 +1,4 @@
+#include "updater.hpp"
 #include "controller.hpp"
 #include "platform.hpp"
 #include "text.hpp"
@@ -6,6 +7,11 @@
 using namespace dementre;
 void check(bool v){if(!v)throw std::runtime_error("platform regression");}
 int main(){
+    std::string list=R"([{"tag_name":"v1.2.0-beta.3","draft":false,"prerelease":true,"assets":[{"name":"Dementre-Store-PS4.pkg"},{"name":"dementre-update.json"},{"name":"dementre-update.sig"}]},{"tag_name":"v1.2.0","draft":false,"prerelease":false,"assets":[]}])";
+    check(candidate(list,"beta","1.2.0-alpha.4")=="v1.2.0-beta.3");
+    check(candidate(list,"stable","0.1.1").empty());
+    check(candidate(list,"alpha","0.1.1").empty());
+    check(candidate(list,"beta","1.2.0").empty());
     platform::Edges e;
     check(e.pressed(4,true,0));check(!e.pressed(4,true,1010));check(!e.pressed(4,false,1200));check(e.pressed(4,true,1201));
     check(e.pressed(2,true,100));check(!e.pressed(2,true,480));check(e.pressed(2,true,490));
