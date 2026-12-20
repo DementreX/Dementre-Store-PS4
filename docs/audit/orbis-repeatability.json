@@ -1,0 +1,62 @@
+{
+  "builds": {
+    "50671797899": {
+      "artifacts": [
+        17384731268,
+        17383893602,
+        17383639405
+      ],
+      "dependencies": {
+        "libcrypto.a": "6536065254804b0be749ec8ca06115146021735af83840d3771ab66ce53497a6",
+        "libcurl.a": "d821036cc2f31e250397da870349aa1bf29a5429e6f8e92e5afe5dd884a4e023",
+        "libjson-c.a": "1c39c0c97efd0b68f6401402f95bc81f0d2e6c3c117e02d34ba9d1d1c1b22fda",
+        "libsqlite3.a": "33ce8a51e7ee7c36b307177a90ee3131531055f78a21f71be6e175430327b94c",
+        "libssl.a": "2d7f8d17f6546e392da8dce984abfcd84a56d18a09d26564244f285bf11a3163",
+        "libxml2.a": "6ee91641034a932d771b6111f2e940bc5ea52cfffdc9467dedb0e48b54fa3b24"
+      },
+      "inventory-package": {
+        "eboot": "ecfa81ef6441fac13cbcb14f1a6701ad90fe27926413554065d0e3cf853023a7",
+        "elf": "848a1e65b302e2ed5b9d96646f54dd6c193a5ee7689336273bcb6ecafc75fe19",
+        "number_of_imports": 128,
+        "pkg": "aed067da8fb8810d95ad635b88c2dec0dcd6d72fd735689c3bf8fecc1e70cb6c"
+      },
+      "package": {
+        "eboot": "8297e81a0264864a8b62d6bf6253c73f04f035106dd5597d03bc1a0d001af9be",
+        "elf": "7365e1775639648c16e42c515d2f999b742ab1e49acff139df10a49604bf7b94",
+        "number_of_imports": 169,
+        "pkg": "d607acc26d4168a1052533e2c1786ac50a1925566249ed176cabb0c28fde0ce0"
+      }
+    },
+    "50672204093": {
+      "artifacts": [
+        17384392630,
+        17384299782,
+        17384013492
+      ],
+      "dependencies": {
+        "libcrypto.a": "6536065254804b0be749ec8ca06115146021735af83840d3771ab66ce53497a6",
+        "libcurl.a": "d821036cc2f31e250397da870349aa1bf29a5429e6f8e92e5afe5dd884a4e023",
+        "libjson-c.a": "1c39c0c97efd0b68f6401402f95bc81f0d2e6c3c117e02d34ba9d1d1c1b22fda",
+        "libsqlite3.a": "33ce8a51e7ee7c36b307177a90ee3131531055f78a21f71be6e175430327b94c",
+        "libssl.a": "2d7f8d17f6546e392da8dce984abfcd84a56d18a09d26564244f285bf11a3163",
+        "libxml2.a": "6ee91641034a932d771b6111f2e940bc5ea52cfffdc9467dedb0e48b54fa3b24"
+      },
+      "inventory-package": {
+        "eboot": "ecfa81ef6441fac13cbcb14f1a6701ad90fe27926413554065d0e3cf853023a7",
+        "elf": "848a1e65b302e2ed5b9d96646f54dd6c193a5ee7689336273bcb6ecafc75fe19",
+        "number_of_imports": 128,
+        "pkg": "aed067da8fb8810d95ad635b88c2dec0dcd6d72fd735689c3bf8fecc1e70cb6c"
+      },
+      "package": {
+        "eboot": "8297e81a0264864a8b62d6bf6253c73f04f035106dd5597d03bc1a0d001af9be",
+        "elf": "7365e1775639648c16e42c515d2f999b742ab1e49acff139df10a49604bf7b94",
+        "number_of_imports": 169,
+        "pkg": "d607acc26d4168a1052533e2c1786ac50a1925566249ed176cabb0c28fde0ce0"
+      }
+    }
+  },
+  "commit": "0cb8274a1c4b711603097a94e2c70f6a5c8348b8",
+  "firmware": "NOT TESTED",
+  "identical_package_bytes": true,
+  "scope": "Same commit, two clean GitHub Actions runners, not the public Alpha 3 release"
+}
