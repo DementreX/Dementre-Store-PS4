@@ -262,10 +262,11 @@ static bool migrate(DB& d) {
  check_database(d);
  int rev=0;
  {St q(d,"PRAGMA user_version");require(q.step(),"SQLite: версия схемы");rev=q.num(0);}
- require(rev<=2,"SQLite: база создана более новой версией");
- if(rev==2)return false;
+ require(rev<=3,"SQLite: база создана более новой версией");
+ if(rev==3)return false;
  d.exec("BEGIN IMMEDIATE");
  try{
+    if(rev<2){
     schema(d);source_schema(d);discovered_schema(d);
     d.exec("CREATE INDEX IF NOT EXISTS idx_content ON discovered(title_id,version);"
            "CREATE INDEX IF NOT EXISTS idx_sources ON sources(enabled,name);"
@@ -277,7 +278,11 @@ static bool migrate(DB& d) {
         d.exec((S("ALTER TABLE discovered ADD COLUMN ")+name+" TEXT NOT NULL DEFAULT ''").c_str());
     d.exec("ALTER TABLE sources ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;"
            "CREATE INDEX IF NOT EXISTS idx_category ON discovered(category,vr);"
-           "PRAGMA user_version=2; COMMIT;");
+           "PRAGMA user_version=2;");
+    }
+    d.exec("ALTER TABLE sources ADD COLUMN etag TEXT NOT NULL DEFAULT '';"
+           "ALTER TABLE sources ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;"
+           "PRAGMA user_version=3; COMMIT;");
  }catch(...){d.exec("ROLLBACK");throw;}
  d.save();
  return true;
@@ -301,11 +306,25 @@ static void source_import(DB& d,const fs::path& path){
 static void source_enable(DB& d,const S& name,bool enabled){St s(d,"UPDATE sources SET enabled=? WHERE name=?");s.set(1,int64_t(enabled));s.set(2,name);s.step();require(sqlite3_changes(d.p)==1,"unknown source");}
 static void source_list(DB& d){St s(d,"SELECT name,kind,enabled,location,last_sync,last_error FROM sources ORDER BY name");while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.num(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\t'<<s.str(5)<<'\n';}
 static int source_sync(DB& d,const S& name){
- struct Source{S name,kind,location;};std::vector<Source> all;
- {St s(d,"SELECT name,kind,location FROM sources WHERE enabled=1 AND (?='' OR name=?) ORDER BY priority DESC,name");s.set(1,name);s.set(2,name);while(s.step())all.push_back({s.str(0),s.str(1),s.str(2)});}
+ struct Source{S name,kind,location,etag;};std::vector<Source> all;
+ {St s(d,"SELECT name,kind,location,etag FROM sources WHERE enabled=1 AND (?='' OR name=?) ORDER BY priority DESC,name");s.set(1,name);s.set(2,name);while(s.step())all.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  if(!name.empty())require(!all.empty(),"source missing or disabled");
  int failures=0;
- for(const auto& x:all){S error;try{discover(d,x.location,x.kind=="https");}catch(const std::exception& e){error=e.what();++failures;}
+ for(const auto& x:all){
+ S error;
+ try{
+    if(x.kind=="https"){
+        St cooldown(d,"UPDATE sources SET retry_at=unixepoch()+30 WHERE name=? AND retry_at<=unixepoch()");
+        cooldown.set(1,x.name);cooldown.step();
+        require(sqlite3_changes(d.p)==1,"Повторите позже");
+        auto doc=fetch_metadata(x.location,x.etag);
+        if(!doc.unchanged){
+            save_metadata(d,x.location,parse_metadata(doc.bytes,x.location));
+            St cache(d,"UPDATE sources SET etag=? WHERE name=?");
+            cache.set(1,doc.etag);cache.set(2,x.name);cache.step();
+        }
+    }else discover(d,x.location,false);
+ }catch(const std::exception& e){error=e.what();++failures;}
  St history(d,"INSERT INTO sync_history(source,ok,at) VALUES(?,?,strftime('%s','now'))");
  history.set(1,x.name);history.set(2,int64_t(error.empty()));history.step();
  d.exec("DELETE FROM sync_history WHERE id <= (SELECT max(id)-500 FROM sync_history)");
@@ -363,6 +382,15 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="recover"&&n==1)recover(d,root);
  else if(cmd=="storage"&&n==1)storage(root);
  else if(cmd=="source-add"&&n==4)source_add(d,a[1],a[2],a[3]);
+ else if(cmd=="github-source"&&n==2){
+    require(match(a[1],"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,38}"),"Укажите владелец/проект");
+    S name=a[1];name[name.find('/')]='.';
+    source_add(d,name,"https","https://api.github.com/repos/"+a[1]+"/releases?per_page=20");
+ }
+ else if(cmd=="source-priority"&&n==2){
+    St rank(d,"UPDATE sources SET priority=(SELECT coalesce(max(priority),0)+1 FROM sources) WHERE name=?");
+    rank.set(1,a[1]);rank.step();require(sqlite3_changes(d.p)==1,"Не найден источник");
+ }
  else if(cmd=="source-import"&&n==2)source_import(d,a[1]);
  else if(cmd=="sources"&&n==1)source_list(d);
  else if(cmd=="source-enable"&&n==3){require(a[2]=="0"||a[2]=="1","use 0 or 1");source_enable(d,a[1],a[2]=="1");}
@@ -412,10 +440,10 @@ Snapshot snapshot(const fs::path& root){
  }}
  {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type "
     "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
-    "ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
+    "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
     s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
- {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
+ {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY priority DESC,name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
 }
 int cli(int argc,char** argv){

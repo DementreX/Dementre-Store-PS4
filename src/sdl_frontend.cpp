@@ -68,7 +68,7 @@ void draw(SDL_Renderer* r,const UiModel& m){
  auto title=m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
  text(r,338,119,title,3,830,123,218,216);
  if(m.keyboard){
-    text(r,341,167,m.query+"_",2,850);
+    text(r,341,167,(m.editingRepo?m.repository:m.query)+"_",2,850);
     for(size_t i=0;i<50;++i){
         int x=340+(i%10)*88,y=207+(i/10)*68;
         bool active=m.key==i;

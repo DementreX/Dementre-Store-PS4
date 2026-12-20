@@ -26,6 +26,9 @@ int main(){try{
  m.busy=true;check(!m.input(Input::Secondary)&&!m.exit,"busy lock");m.input(Input::Left);check(m.tab==Tab::Search,"navigation while busy");
  m.finish({false,"failure"});check(m.status.find("failure")!=std::string::npos,"result");
  m.open(Tab::Sources);m.input(Input::Down);a=m.input(Input::Secondary);check(a&&*a==Command{"source-enable","source","0"},"toggle");
+ a=m.input(Input::Options);check(a&&*a==Command{"source-priority","source"},"priority");
+ m.input(Input::Down);m.input(Input::Confirm);check(m.editingRepo,"source editor");
+ m.repository="owner/project";a=m.input(Input::Options);check(a&&*a==Command{"github-source","owner/project"},"github");
  m.input(Input::Options);m.input(Input::Confirm);check(m.logs,"log submenu");m.input(Input::Back);check(!m.logs,"back");
  m.open(Tab::Diagnostics);a=m.input(Input::Confirm);check(a&&*a==Command{"diagnostics","all"},"tests");
  m.open(Tab::Settings);for(int i=0;i<6;++i)m.input(Input::Down);a=m.input(Input::Confirm);check(a&&(*a)[0]=="source-import","source import");

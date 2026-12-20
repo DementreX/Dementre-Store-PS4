@@ -3,6 +3,14 @@ exe=sys.argv[1]
 payload=b'\x7fCNT'+b'TEST ONLY - NOT INSTALLABLE'*2048
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path=='/catalog':
+            if self.headers.get("If-None-Match")=='"rev1"':
+                self.send_response(304);self.end_headers();return
+            self.send_response(200);self.send_header("Content-Type","application/json")
+            body=b'{"items":[{"title":"Test catalog"}]}'
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("ETag",'"rev1"');self.end_headers()
+            self.wfile.write(body);return
         if self.path=='/range':
             assert self.headers['Range']=='bytes=101-'
             self.send_response(206)
@@ -52,5 +60,13 @@ with tempfile.TemporaryDirectory() as t:
         (root/'packages/resume.part').write_bytes(payload[:101])
         run('recover');assert 'resume\tpaused' in run('queue')
         run('fetch','resume');assert (root/'packages/resume.pkg').read_bytes()==payload
+        run("source-add","tls","https",base+"/catalog")
+        run("source-sync","tls")
+        run("source-sync","tls",ok=False)
+        with sqlite3.connect(root/"store.db") as d:
+            assert d.execute("select etag from sources where name='tls'").fetchone()[0]=='"rev1"'
+            d.execute("update sources set retry_at=0")
+        run("source-sync","tls");assert "Test catalog" in run("discovered")
+        run("github-source","owner/project");run("github-source","../bad",ok=False)
         print('PASS: TLS trusted and untrusted, hostname, HTTPS redirect, HTTP downgrade rejection, truncated transfer, oversized transfer, wrong hash, 404')
     finally:srv.shutdown();srv.server_close();thread.join()

@@ -84,6 +84,7 @@ std::vector<Row> UiModel::rows() const {
  case Tab::Sources:
     out.emplace_back("Индекс PS4 на GitHub","Встроенный источник описаний","Обновить без изменения списка пакетов");
     for(auto& x:data.sources)out.emplace_back(x.name,x.enabled?"Включён":"Отключён",x.error.empty()?x.last_sync:x.error,x.name);
+    out.emplace_back("Добавить проект GitHub","Введите владелец/проект","Только данные релизов. Загрузка файлов не включается");
     break;
  case Tab::Settings:
     out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases"},
@@ -129,22 +130,34 @@ S UiModel::letter(size_t i)const{
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
 }
 std::optional<Command> UiModel::input(Input k){
+ if(!removeSource.empty()){
+    if(k==Input::Back){removeSource.clear();status="Удаление отменено";}
+    if(k==Input::Confirm&&!busy){auto id=removeSource;removeSource.clear();return Command{"source-remove",id};}
+    return {};
+ }
  if(!exportId.empty()){
     if(k==Input::Back){exportId.clear();status="Экспорт отменён";}
     if(k==Input::Confirm&&!busy){auto id=exportId;exportId.clear();return Command{"export-pkg",id,firmware};}
     return {};
  }
  if(keyboard){
+    auto& value=editingRepo?repository:query;
     if(k==Input::Left)key=(key+49)%50;
     if(k==Input::Right)key=(key+1)%50;
     if(k==Input::Up)key=(key+40)%50;
     if(k==Input::Down)key=(key+10)%50;
     if(k==Input::Refresh)latin=!latin;
-    if(k==Input::Secondary&&!query.empty()){
-        size_t pos=query.size()-1;while(pos&&(query[pos]&192)==128)--pos;query.erase(pos);
+    if(k==Input::Secondary&&!value.empty()){
+        size_t pos=value.size()-1;while(pos&&(value[pos]&192)==128)--pos;value.erase(pos);
     }
-    if(k==Input::Back||k==Input::Options||(k==Input::Confirm&&key==49)){keyboard=false;selected=rows().size()>1?1:0;}
-    else if(k==Input::Confirm&&query.size()<100)query+=key==48?" ":letter(key);
+    if(k==Input::Back||k==Input::Options||(k==Input::Confirm&&key==49)){keyboard=false;
+        if(editingRepo){
+            editingRepo=false;
+            if(k!=Input::Back&&!value.empty())return Command{"github-source",value};
+            return {};
+        }
+        selected=rows().size()>1?1:0;}
+    else if(k==Input::Confirm&&value.size()<100)value+=key==48?" ":letter(key);
     return {};
  }
  if(card){
@@ -157,6 +170,14 @@ std::optional<Command> UiModel::input(Input k){
     return {};
  }
  if(k==Input::Back){if(logs){logs=false;selected=0;}else if(tab!=Tab::Home)open(Tab::Home);else if(!busy)exit=true;return {};}
+ if(!logs&&tab==Tab::Sources&&selected>0&&selected<=data.sources.size()&&!busy){
+    if(k==Input::Options)return Command{"source-priority",data.sources[selected-1].name};
+    if(k==Input::Touch){
+        removeSource=data.sources[selected-1].name;
+        status="Удалить источник "+removeSource+" и его описания?";
+        return {};
+    }
+ }
  if(k==Input::Options){open(Tab::Settings);return {};}
  if(k==Input::Touch){open(Tab::Search);selected=0;keyboard=true;return {};}
  if(k==Input::Left||k==Input::Right){open(static_cast<Tab>((static_cast<int>(tab)+(k==Input::Left?9:1))%10));return {};}
@@ -193,6 +214,10 @@ std::optional<Command> UiModel::input(Input k){
  }
  if(tab==Tab::Sources){
     if(!selected){if(k==Input::Confirm)return Command{"catalog-sync"};return {};}
+    if(selected>data.sources.size()){
+        if(k==Input::Confirm){keyboard=editingRepo=latin=true;key=0;repository.clear();}
+        return {};
+    }
     auto& x=data.sources[selected-1];
     if(k==Input::Confirm&&x.enabled)return Command{"source-sync",x.name};
     if(k==Input::Secondary)return Command{"source-enable",x.name,x.enabled?"0":"1"};
@@ -217,6 +242,7 @@ std::optional<Command> UiModel::input(Input k){
  return {};
 }
 S UiModel::actions()const{
+ if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card)return card->id.empty()?"Только описание   Круг - назад":"Крест - в очередь   Круг - назад";
@@ -225,7 +251,7 @@ S UiModel::actions()const{
  switch(tab){
  case Tab::Search:case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
  case Tab::Queue:return "Крест - загрузить   Квадрат - убрать из очереди";
- case Tab::Sources:return "Крест - обновить   Квадрат - переключить   Треугольник - обновить все";
+ case Tab::Sources:return selected&&selected<=data.sources.size()?"Крест - обновить   Квадрат - вкл/выкл   Options - первым   Сенсор - удалить":"Крест - выбрать   Треугольник - обновить пользовательские источники";
  default:return "Крест - выбрать   Круг - назад   L1/R1 - разделы   Options - настройки";
  }
 }

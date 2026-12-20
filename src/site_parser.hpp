@@ -6,3 +6,9 @@ struct GameMetadata {
 };
 std::vector<GameMetadata> parse_site(const std::string& location, bool remote);
 std::vector<GameMetadata> parse_metadata(const std::string& bytes,const std::string& location);
+
+struct SourceResponse {
+    std::string bytes,etag;
+    bool unchanged=false;
+};
+SourceResponse fetch_metadata(const std::string& location,const std::string& etag);

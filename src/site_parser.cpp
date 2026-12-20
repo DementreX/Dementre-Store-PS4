@@ -23,8 +23,19 @@ bool tag(xmlNode* n,const char* t){return n->type==XML_ELEMENT_NODE&&xmlStrcasec
 S url(const S& raw,const S& base){if(raw.empty())return {};auto p=xmlBuildURI(BAD_CAST raw.c_str(),BAD_CAST base.c_str());S s=p?reinterpret_cast<const char*>(p):raw;xmlFree(p);if(s.rfind("https://",0)!=0||s.size()>4096)return {};return s;}
 S id(S s){std::smatch m;static const std::regex r("(?:^|[^A-Za-z0-9])((?:CUSA|PPSA)[0-9]{5})(?:$|[^A-Za-z0-9])",std::regex::icase);if(!std::regex_search(s,m,r))return {};s=m[1];for(char& c:s)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return s;}
 S valid_version(S s){static const std::regex r("[0-9]{1,2}\\.[0-9]{2}");return std::regex_match(s,r)?s:S();}
-size_t append(char* p,size_t a,size_t b,void* context){auto& s=*static_cast<S*>(context);if(a&&b>limit/a)return 0;size_t n=a*b;if(n>limit-s.size())return 0;s.append(p,n);return n;}
-S fetch(const S& location){check(location.rfind("https://",0)==0,"HTTPS page required");dementre::initialize_network();std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);check(bool(c),"curl handle");S result;curl_easy_setopt(c.get(),CURLOPT_URL,location.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"DementreStore/0.2 metadata parser");curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&result);auto r=curl_easy_perform(c.get());if(r!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(r));long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);check(status==200,"expected HTTP 200; redirects not followed");char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);check(type&&(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"Unsupported content type");return result;}
+size_t append(char* p,size_t a,size_t b,void* context){auto& s=*static_cast<S*>(context);if(a&&b>limit/a)return 0;size_t n=a*b;if(n>limit-s.size())return 0;try{s.append(p,n);return n;}catch(...){return 0;}}
+size_t header(char* ptr,size_t width,size_t count,void* arg){
+    if(width&&count>SIZE_MAX/width)return 0;
+    auto length=width*count;
+    try{
+        if(length>5&&length<=260) {
+            S name(ptr,5);
+            for(char& c:name)c=std::tolower(static_cast<unsigned char>(c));
+            if(name=="etag:")*static_cast<S*>(arg)=clip(S(ptr+5,length-5),250);
+        }
+        return length;
+    }catch(...){return 0;}
+}
 S local(const S& location){std::ifstream f(location,std::ios::binary);check(bool(f),"cannot open HTML");S s(limit+1,'\0');f.read(s.data(),s.size());check(!f.bad(),"HTML read failed");s.resize(f.gcount());check(s.size()<=limit,"HTML exceeds 2 MiB");return s;}
 S jstr(json_object* j,const char* key){json_object* v=nullptr;if(j&&json_object_object_get_ex(j,key,&v)&&v&&json_object_get_type(v)==json_type_string)return clip(S(json_object_get_string(v),json_object_get_string_len(v)));return {};}
 void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
@@ -137,6 +148,48 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  }
  check(!out.empty(),"no metadata found");return out;
 }
+SourceResponse fetch_metadata(const S& location,const S& etag){
+    check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
+    check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
+    dementre::initialize_network();
+    std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
+    check(bool(c),"curl handle");
+    SourceResponse doc;
+    std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> headers(nullptr,curl_slist_free_all);
+    if(!etag.empty()){
+        headers.reset(curl_slist_append(nullptr,("If-None-Match: "+etag).c_str()));
+        check(bool(headers),"Invalid header");curl_easy_setopt(c.get(),CURLOPT_HTTPHEADER,headers.get());
+    }
+    curl_easy_setopt(c.get(),CURLOPT_URL,location.c_str());
+    curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");
+    curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,0L);
+    curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);
+    curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,30L);
+    curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);
+    curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);
+#ifdef DEMENTRE_ORBIS
+    curl_easy_setopt(c.get(),CURLOPT_CAINFO,"/app0/ssl/cacert.pem");
+#else
+    if(const char* ca=std::getenv("DEMENTRE_CA_BUNDLE"))curl_easy_setopt(c.get(),CURLOPT_CAINFO,ca);
+#endif
+    curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"DementreStore/" DEMENTRE_VERSION);
+    curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);
+    curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&doc.bytes);
+    curl_easy_setopt(c.get(),CURLOPT_HEADERFUNCTION,header);
+    curl_easy_setopt(c.get(),CURLOPT_HEADERDATA,&doc.etag);
+    auto rc=curl_easy_perform(c.get());
+    if(rc!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(rc));
+    long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
+    if(status==304&&!etag.empty()){doc.unchanged=true;return doc;}
+    check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
+    check(status==200,"Сервер не вернул данные");
+    char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);
+    check(type&&(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
+        S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
+        S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"Unsupported content type");
+    return doc;
+}
 std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
- return parse_metadata(remote?fetch(location):local(location),location);
+ return parse_metadata(remote?fetch_metadata(location,"").bytes:local(location),location);
 }
