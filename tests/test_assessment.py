@@ -25,6 +25,22 @@ class Assessment(unittest.TestCase):
         self.assertIn("pad", result["missing"])
         self.assertEqual(result["stable_release"], "BLOCKED")
 
+    def test_interrupted_device(self):
+        started = dict(self.report, tests=[], phase="running", active_test="dns", started_at=999)
+        first = assess(*self.build, started, "Slim")
+        self.assertEqual(first["observed"], {})
+        self.assertEqual(first["last_checkpoint"], "dns")
+        self.assertIn("dns", first["missing"])
+        later = dict(started, tests=[self.test], active_test="github")
+        result = assess(*self.build, later, "Slim")
+        self.assertEqual(result["observed"]["dns"]["code"], -5)
+        self.assertIn("github", result["missing"])
+        self.assertEqual(result["stable_release"], "BLOCKED")
+        for bad in (dict(later, active_test="dns"), dict(started, active_test="invalid"),
+                    dict(later, phase="complete"), dict(started, started_at=0)):
+            with self.assertRaises(ValueError):
+                assess(*self.build, bad, "Pro")
+
     def test_mismatch_and_duplicates(self):
         for bad in (dict(self.report, target="host"), dict(self.report, version="1.0.0"),
                     dict(self.report, tests=[self.test, self.test]),

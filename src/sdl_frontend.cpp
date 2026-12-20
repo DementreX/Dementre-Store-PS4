@@ -7,6 +7,7 @@
 #include "text.hpp"
 #include <SDL.h>
 #include <array>
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -85,12 +86,20 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  SDL_RenderPresent(r);
 }
 struct Work{Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
-Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer){
+Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer,
+             std::atomic<const char*>* probe){
  Work w;
  try {
     if(args[0]=="diagnostics"){
-        w.tests=diagnose(root,args.at(1),device);
-        w.result={true,"Отчёт сохранён. Результаты под списком тестов"};
+        // Each displayed name is a string literal, valid across frames.
+        w.tests=diagnose(root,args.at(1),device,[probe](const char* name){probe->store(name);});
+        int passed=0,failed=0;
+        for(const auto& row:w.tests){
+            passed+=row.status=="PASS";
+            failed+=row.status=="FAIL";
+        }
+        w.result={failed==0,"Пройдено "+std::to_string(passed)+"  Ошибок "+std::to_string(failed)+
+            "  Без проверки "+std::to_string(w.tests.size()-passed-failed)+". Отчёт сохранён"};
         return w;
     }
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
@@ -137,6 +146,7 @@ int main(int argc,char** argv){try{
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
  Transfer transfer;std::string active;
+ std::atomic<const char*> probe{nullptr};
  std::future<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
@@ -147,7 +157,8 @@ int main(int argc,char** argv){try{
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         m.busy=true;m.status="Выполняется запрос";
-        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer);
+        probe=nullptr;
+        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer,&probe);
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.
@@ -184,6 +195,9 @@ int main(int argc,char** argv){try{
   if(close_requested&&!m.busy)break;
   if(!close_requested&&!smoke){
     if(auto scheduled=m.scheduled(now))start(*scheduled);
+  }
+  if(m.busy){
+    if(const char* name=probe.exchange(nullptr))m.status=std::string("Проверка  ")+name;
   }
   if(m.busy&&transfer.total){
     if(close_requested)transfer.pause=true;

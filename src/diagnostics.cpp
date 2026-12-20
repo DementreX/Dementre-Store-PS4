@@ -69,7 +69,7 @@ void Log::exportTo(const fs::path& usb)const {
         auto name=filename(i);
         if(io::exists(dir/name))io::replace(target/name,io::read(dir/name,limit));
     }
-    for(auto name:{"diagnostics.json","inventory.json"}){
+    for(auto name:{"diagnostics.json","diagnostics.previous.json","inventory.json"}){
         auto report=dir.parent_path()/"diagnostics"/name;
         if(io::exists(report))io::replace(target/report.filename(),io::read(report,limit));
     }
@@ -81,7 +81,8 @@ std::string statusRu(const std::string& status) {
     if(status=="BUILD ONLY")return "Только сборка";
     return "Не проверено";
 }
-std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Device device) {
+std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Device device,
+                                const ProbeStarted& started) {
     using namespace std::chrono;
     std::vector<ReportRow> results;
     Json doc(json_object_new_object(),json_object_put);
@@ -103,9 +104,31 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     field(doc.get(),"target","host");
     const char* os="FALLBACK";
 #endif
+    const auto directory=root/"diagnostics";
+    const auto report=directory/"diagnostics.json";
+    field(doc.get(),"version",DEMENTRE_VERSION);
+    field(doc.get(),"commit",DEMENTRE_GIT_SHA);
+    field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);
+    field(doc.get(),"phase","running");
+    json_object_object_add(doc.get(),"started_at",json_object_new_int64(std::time(nullptr)));
+    auto save=[&]{
+        const char* json=json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PLAIN);
+        if(!json||std::char_traits<char>::length(json)>limit)
+            throw std::runtime_error("Не удалось сформировать отчёт");
+        io::replace(report,json);
+    };
     auto selected=[&](const std::string& id){return test=="all"||test==id;};
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
+        // A native fault can terminate the process before the next C++ statement.
+        // Publish only completed results and the next step, never a speculative PASS.
+        if(results.empty()){
+            io::directory(directory);
+            if(io::exists(report))io::replace(directory/"diagnostics.previous.json",io::read(report,limit));
+        }
+        field(doc.get(),"active_test",id);
+        save();
+        if(started)started(name);
         auto start=steady_clock::now();
         ReportRow row{name,"NOT TESTED","",backend,0};
         try{fn(row);}
@@ -159,7 +182,16 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="PASS";r.detail=std::to_string(data.games.size()+data.discovered.size())+" записей";
     });
     run("search","Поиск на русском","FALLBACK",[](auto& r){
-        r.status=folded("Игры ПС4").find(folded("игры"))==0?"PASS":"FAIL";
+        Snapshot sample;
+        sample.discovered.resize(2);
+        sample.discovered[0].title="Космическая станция";
+        sample.discovered[0].developer="Тестовая студия";
+        sample.discovered[1].title="Другая станция";
+        SearchIndex index(sample);
+        if(!index.indexed()){r.status="BLOCKED";r.detail="FTS5 недоступен";return;}
+        const auto& hits=index.matches("СТАНЦ тестов");
+        const bool ok=hits.size()==2&&hits[0]&&!hits[1]&&folded("Игры ПС4").find(folded("игры"))==0;
+        r.status=ok?"PASS":"FAIL";r.detail="FTS5 и поиск по подстроке";
     });
     run("parser","Парсер описаний","FALLBACK",[](auto& r){
         auto rows=parse_metadata("<rss><channel><item><title>Тест</title></item></channel></rss>","diagnostic");
@@ -215,9 +247,6 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     struct Pending{const char* id;const char* name;};
     for(auto item:{Pending{"torrent","Торрент"},Pending{"installer","Установщик"},Pending{"installed_apps","Список приложений"},Pending{"sleep","Режим сна"}})
         run(item.id,item.name,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
-    field(doc.get(),"version",DEMENTRE_VERSION);
-    field(doc.get(),"commit",DEMENTRE_GIT_SHA);
-    field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);
     auto* libs=json_object_new_array();
     json_object_object_add(doc.get(),"libraries",libs);
     for(const char* name:{"libkernel","libSceLibcInternal","libSceSysmodule","libSceNet","libSceNetCtl",
@@ -251,8 +280,9 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         json_object_array_add(libs,j);
     }
     if(results.empty())throw std::runtime_error("Неизвестный тест");
-    io::directory(root/"diagnostics");
-    io::replace(root/"diagnostics"/"diagnostics.json",json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PRETTY));
+    json_object_object_del(doc.get(),"active_test");
+    field(doc.get(),"phase","complete");
+    save();
     return results;
 }
 }

@@ -20,6 +20,8 @@ int main(){
     auto file=root/"diagnostics/diagnostics.json";
     auto* report=json_object_from_file(file.c_str());
     check(report!=nullptr);
+    check(std::string(json_object_get_string(json_object_object_get(report,"phase")))=="complete");
+    check(!json_object_object_get(report,"active_test"));
     auto libs=json_object_object_get(report,"libraries");
     check(json_object_array_length(libs)==20);
     for(size_t i=0;i<20;++i){
@@ -39,9 +41,37 @@ int main(){
         if(id=="sqlite"||id=="search"||id=="storage")check(status=="PASS");
     }
     json_object_put(report);
+    auto read=[&](auto path){return platform::storage::read(path,512*1024);};
+    const auto previous=root/"diagnostics/diagnostics.previous.json";
+    const auto complete=read(file);
+    // Interrupt between durable checkpoint and probe. This models the absence
+    // of further writes without terminating the test process or any device.
+    struct Stop {};
+    int probes=0;
+    try {
+        diagnose(root,"all",{},[&](const char*){if(++probes==2)throw Stop{};});
+        check(false);
+    }catch(const Stop&){}
+    check(read(previous)==complete);
+    const auto interrupted=read(file);
+    report=json_object_from_file(file.c_str());
+    check(report!=nullptr);
+    check(std::string(json_object_get_string(json_object_object_get(report,"phase")))=="running");
+    check(std::string(json_object_get_string(json_object_object_get(report,"active_test")))=="graphics");
+    auto* done=json_object_object_get(report,"tests");
+    check(json_object_array_length(done)==1);
+    check(std::string(json_object_get_string(json_object_object_get(json_object_array_get_idx(done,0),"id")))=="firmware");
+    json_object_put(report);
+    try {diagnose(root,"invalid",{});check(false);}catch(const std::runtime_error& e){
+        check(std::string(e.what())=="Неизвестный тест");
+    }
+    check(read(file)==interrupted&&read(previous)==complete);
     check(diagnose(root,"sqlite",{}).size()==1);
+    check(read(previous)==interrupted);
     fs::create_directory(root/"usb");
     Log logger(root);logger.exportTo(root/"usb");
-    check(fs::exists(fs::directory_iterator(root/"usb")->path()/"diagnostics.json"));
+    auto exported=fs::directory_iterator(root/"usb")->path();
+    check(read(exported/"diagnostics.json")==read(file));
+    check(read(exported/"diagnostics.previous.json")==interrupted);
     fs::remove_all(root);
 }

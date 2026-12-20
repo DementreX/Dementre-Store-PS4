@@ -1,5 +1,6 @@
 #pragma once
 #include "platform.hpp"
+#include <functional>
 #include <vector>
 namespace dementre {
 struct ReportRow {
@@ -22,6 +23,8 @@ public:
     bool active()const{return enabled;}
     void exportTo(const std::filesystem::path& usb)const;
 };
-std::vector<ReportRow> diagnose(const std::filesystem::path& root,const std::string& test,Device device);
+using ProbeStarted = std::function<void(const char* name)>;
+std::vector<ReportRow> diagnose(const std::filesystem::path& root,const std::string& test,
+                                Device device,const ProbeStarted& started={});
 std::string statusRu(const std::string& code);
 }

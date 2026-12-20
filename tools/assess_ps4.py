@@ -59,8 +59,19 @@ def assess(commit, version, digest, report=None, model=None):
     require(report.get("commit") == commit and report.get("version") == version, "different build")
     firmware = report.get("firmware")
     require(firmware in {"12.00", "12.02"}, "firmware outside target matrix")
+    # Published Alpha 2 predates checkpoints. Its reports contain only finished tests.
+    phase = report.get("phase", "complete")
+    require(type(phase) is str and phase in {"running", "complete"}, "invalid report phase")
+    if "phase" in report:
+        require(type(report.get("started_at")) is int and report["started_at"] > 0,
+                "missing start time")
+    if phase == "running":
+        require(type(report.get("active_test")) is str and report["active_test"] in TESTS,
+                "invalid test checkpoint")
+    else:
+        require("active_test" not in report, "finished report with active test")
     tests = report.get("tests")
-    require(type(tests) is list and 0 < len(tests) <= 128, "invalid test list")
+    require(type(tests) is list and len(tests) <= 128 and (tests or phase == "running"), "invalid test list")
     observed = {}
     for entry in tests:
         require(type(entry) is dict, "invalid test")
@@ -76,6 +87,11 @@ def assess(commit, version, digest, report=None, model=None):
         if status == "PASS":
             require(entry["backend"] != "UNAVAILABLE", "unavailable component marked PASS")
         observed[name] = {"status": status, "code": entry["code"], "duration_ms": entry["duration_ms"]}
+    result["phase"] = phase
+    if phase == "running":
+        active = report["active_test"]
+        require(active not in observed, "active test already recorded")
+        result["last_checkpoint"] = active
     result["observed"] = observed
     result["missing"] = sorted(TESTS - observed.keys())
     result["hardware"] = "REVIEW REQUIRED"
