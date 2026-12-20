@@ -1,3 +1,4 @@
+#include "network_runtime.hpp"
 #include "updater.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
@@ -13,6 +14,13 @@
 #include <cstdint>
 namespace fs=std::filesystem;
 namespace dementre {
+fs::path update_key(const fs::path& root){
+#ifdef DEMENTRE_ORBIS
+ (void)root; return "/app0/update-trust.pem";
+#else
+ return root/"update-trust.pem";
+#endif
+}
 namespace {
 using S=std::string;
 constexpr const char* filename="Dementre-Store-PS4.pkg";
@@ -62,7 +70,7 @@ Manifest verify(const fs::path& key,const S& tag,const S& firmware,const S& byte
  auto n=json_object_get_int64(field(j.get(),"size",json_type_int));need(n>=4096&&static_cast<uint64_t>(n)<=max_package,"Update size outside limits");
  return {tag,hash,static_cast<uint64_t>(n)};
 }
-struct CurlGlobal{CurlGlobal(){need(curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK,"Network initialization failed");}~CurlGlobal(){curl_global_cleanup();}};
+
 using Curl=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>;
 Curl connect(const S& url,long timeout,bool follow){
  Curl c(curl_easy_init(),curl_easy_cleanup);need(bool(c),"Network handle initialization failed");
@@ -73,6 +81,9 @@ Curl connect(const S& url,long timeout,bool follow){
  curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,4L);
  curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);
  curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);
+#ifdef DEMENTRE_ORBIS
+  curl_easy_setopt(c.get(),CURLOPT_CAINFO,"/app0/ssl/cacert.pem");
+#endif
  curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,5L);
  curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,timeout);
@@ -112,16 +123,16 @@ void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest
 }
 }
 Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig,const fs::path& package){
- try{auto m=verify(root/"update-trust.pem",tag,firmware,read(manifest,65536),read(sig,64));if(!package.empty())validate_file(package,m);return {true,package.empty()?"Verified manifest for "+m.tag:"Verified package for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
+ try{auto m=verify(update_key(root),tag,firmware,read(manifest,65536),read(sig,64));if(!package.empty())validate_file(package,m);return {true,package.empty()?"Verified manifest for "+m.tag:"Verified package for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
 }
 Result github_update(const fs::path& root,const S& firmware,bool download){
  try{
-  need(fs::is_regular_file(root/"update-trust.pem")&&!fs::is_symlink(root/"update-trust.pem"),"Update trust key is not provisioned");
-  fw(firmware);CurlGlobal global;auto release=parse(get(api,1024*1024,false));
+  need(fs::is_regular_file(update_key(root))&&!fs::is_symlink(update_key(root)),"Update trust key is not provisioned");
+  fw(firmware);initialize_network();auto release=parse(get(api,1024*1024,false));
   need(!json_object_get_boolean(field(release.get(),"draft",json_type_boolean))&&!json_object_get_boolean(field(release.get(),"prerelease",json_type_boolean)),"Not a stable published release");
   auto tag=str(release.get(),"tag_name");need(tag[0]=='v',"Invalid release tag");if(version(tag)<=version(DEMENTRE_VERSION))return {true,"No newer stable release"};
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);
-  auto m=verify(root/"update-trust.pem",tag,firmware,manifest,sig);
+  auto m=verify(update_key(root),tag,firmware,manifest,sig);
   if(!download)return {true,"Verified update available: "+m.tag};
   stage(root,m,base+filename,manifest,sig);return {true,"Update staged: "+m.tag+"; console installer not implemented"};
  }catch(const std::exception& e){return {false,e.what()};}

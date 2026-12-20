@@ -1,3 +1,4 @@
+#include "network_runtime.hpp"
 #include "site_parser.hpp"
 #include "store.hpp"
 #include "updater.hpp"
@@ -25,13 +26,32 @@
 namespace fs=std::filesystem;
 using S=std::string;
 static void require(bool b,const S& s){if(!b)throw std::runtime_error(s);}
-struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){if(sqlite3_open(f.string().c_str(),&p)!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw std::runtime_error(e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; if(sqlite3_exec(p,q,nullptr,nullptr,&e)!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw std::runtime_error(msg);}}};
-struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){require(sqlite3_prepare_v2(d.p,q,-1,&p,nullptr)==SQLITE_OK,sqlite3_errmsg(d.p));}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);require(r==SQLITE_ROW||r==SQLITE_DONE,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
+struct SqliteError : std::runtime_error {
+ int code;
+ SqliteError(int rc,const S& message)
+  : std::runtime_error(
+     "SQLite ["+std::to_string(rc)+"]: "+message),
+    code(rc) {}
+ bool corrupted() const noexcept {
+  return (code & 255)==SQLITE_CORRUPT ||
+         (code & 255)==SQLITE_NOTADB;
+ }
+};
+
+struct DB{sqlite3* p=nullptr; explicit DB(const fs::path& f){int rc=sqlite3_open(f.string().c_str(),&p);if(rc!=SQLITE_OK){S e=p?sqlite3_errmsg(p):"open database";sqlite3_close(p);throw SqliteError(rc,e);}sqlite3_busy_timeout(p,5000);}~DB(){sqlite3_close(p);}void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
+struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw SqliteError(rc,msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);if(r!=SQLITE_ROW&&r!=SQLITE_DONE)throw SqliteError(r,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
 struct Item{S id,title,version,fw,license,kind,uri,sha;int64_t size=0;};
 static bool match(const S& s,const char* p){return std::regex_match(s,std::regex(p));}
 static int firmware(const S& s){require(match(s,"[0-9]{1,2}\\.[0-9]{2}"),"invalid firmware");auto n=s.find('.');return std::stoi(s.substr(0,n))*100+std::stoi(s.substr(n+1));}
 static json_object* field(json_object* j,const char* k,json_type t){json_object* v=nullptr;require(json_object_object_get_ex(j,k,&v)&&v&&json_object_get_type(v)==t,S("invalid field: ")+k);return v;}
 static S str(json_object* j,const char* k){auto v=field(j,k,json_type_string);S s(json_object_get_string(v),json_object_get_string_len(v));require(!s.empty()&&s.size()<=4096&&s.find('\0')==S::npos,S("invalid text: ")+k);return s;}
+static void check_database(DB& d){
+ St q(d,"PRAGMA quick_check(1)");
+ require(q.step(),"Database check returned no result");
+ auto result=q.str(0);
+ if(result!="ok")throw SqliteError(SQLITE_CORRUPT,"Database check failed: "+result);
+}
+
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
 static S read_bounded(const fs::path& path,size_t limit){
@@ -66,7 +86,7 @@ static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"U
 static S sha256(const fs::path& p){std::ifstream f(p,std::ios::binary);require(bool(f),"cannot read package");auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA init");char b[65536];while(f.read(b,sizeof b)||f.gcount()){require(EVP_DigestUpdate(ctx.get(),b,static_cast<size_t>(f.gcount()))==1,"SHA update");}require(f.eof()&&!f.bad(),"read error");unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;require(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"SHA final");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);return s.str();}
 struct Sink{std::ofstream f;uint64_t left;};
 static size_t write_cb(char* ptr,size_t a,size_t b,void* arg){auto& s=*static_cast<Sink*>(arg);if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>s.left)return 0;s.f.write(ptr,n);if(!s.f)return 0;s.left-=n;return n;}
-static void https(const Item& x,const fs::path& dst){require(curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK,"curl global init");struct Cleanup{~Cleanup(){curl_global_cleanup();}} cleanup;auto c=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>(curl_easy_init(),curl_easy_cleanup);require(bool(c),"curl init");Sink sink{std::ofstream(dst,std::ios::binary|std::ios::trunc),static_cast<uint64_t>(x.size)};require(bool(sink.f),"cannot open staging file");curl_easy_setopt(c.get(),CURLOPT_URL,x.uri.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_REDIR_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,1L);curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,5L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);if(const char* ca=std::getenv("DEMENTRE_CA_BUNDLE"))curl_easy_setopt(c.get(),CURLOPT_CAINFO,ca);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_TIME,60L);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,write_cb);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&sink);auto r=curl_easy_perform(c.get());require(r==CURLE_OK,curl_easy_strerror(r));long status=0;require(curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status)==CURLE_OK&&status==200,"expected HTTP 200");sink.f.close();require(bool(sink.f)&&sink.left==0,"incomplete download");}
+static void https(const Item& x,const fs::path& dst){dementre::initialize_network();auto c=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>(curl_easy_init(),curl_easy_cleanup);require(bool(c),"curl init");Sink sink{std::ofstream(dst,std::ios::binary|std::ios::trunc),static_cast<uint64_t>(x.size)};require(bool(sink.f),"cannot open staging file");curl_easy_setopt(c.get(),CURLOPT_URL,x.uri.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_REDIR_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,1L);curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,5L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);if(const char* ca=std::getenv("DEMENTRE_CA_BUNDLE"))curl_easy_setopt(c.get(),CURLOPT_CAINFO,ca);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_TIME,60L);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,write_cb);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&sink);auto r=curl_easy_perform(c.get());require(r==CURLE_OK,curl_easy_strerror(r));long status=0;require(curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status)==CURLE_OK&&status==200,"expected HTTP 200");sink.f.close();require(bool(sink.f)&&sink.left==0,"incomplete download");}
 #ifdef DEMENTRE_TORRENT
 void torrent_download(const S&,bool,const fs::path&,int64_t);
 #endif
