@@ -25,6 +25,7 @@ const char* state(const S& s) {
     if(s=="paused")return "Приостановлено";
     return "Ошибка";
 }
+S speed(unsigned limit){return limit?std::to_string(limit)+" КиБ/с":"Без ограничения";}
 S meta(const S& id,const S& v,const S& fw){
     S result=id;
     if(!v.empty())result+="  версия "+v;
@@ -49,7 +50,8 @@ std::vector<Row> UiModel::rows() const {
     {"Только с пакетом",packagesOnly?"Да":"Нет"},{"Порядок",sorts[sort]},{"Сбросить фильтры"},{"К результатам"}};
  if(logs)return {{"Сеансы приложения",logActive?"Запись включена":"Запись недоступна","Последние 10 запусков, по 512 КиБ"},
                   {"Экспорт на USB","Журналы и отчёт JSON","Носитель USB0"},
-                  {"Открыть диагностику","Тесты компонентов"}};
+                  {"Открыть диагностику","Тесты компонентов"},
+                  {"Уровень записи",data.prefs.logLevel==2?"Подробный":data.prefs.logLevel?"Обычный":"Только ошибки"}};
  switch(tab){
  case Tab::Home:{
     auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
@@ -136,7 +138,11 @@ std::vector<Row> UiModel::rows() const {
     {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
     {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
-    {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"}};
+    {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"},
+    {"Синхронизация каталога",data.prefs.syncMinutes?std::to_string(data.prefs.syncMinutes)+" мин":"Только вручную","Индекс и включённые источники, пока открыт магазин"},
+    {"Скорость загрузки",speed(data.prefs.downloadKiB),"Для следующих загрузок из очереди"},
+    {"Скорость отдачи P2P",speed(data.prefs.uploadKiB),"Только для доступного торрент-клиента"},
+    {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
@@ -175,6 +181,26 @@ S UiModel::letter(size_t i)const{
     if(!latin&&i<33)return ru.substr(i*2,2);
     if(latin&&i<26)return en.substr(i,1);
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
+}
+std::optional<Command> UiModel::scheduled(uint32_t now){
+    if(data.prefs.syncMinutes!=interval){
+        interval=data.prefs.syncMinutes;
+        due=now+interval*60000u;
+        syncCursor=0;
+    }
+    if(!interval||busy||keyboard||card||filters||logs||confirmRestore||exit||
+       !removeSource.empty()||!exportId.empty()||static_cast<int32_t>(now-due)<0)return {};
+    // One operation per turn. Leave the UI available between sources and
+    // never start a second worker during an existing transfer.
+    Command result;
+    if(!syncCursor)result={"catalog-sync"};
+    else if(syncCursor<=data.sources.size()&&data.sources[syncCursor-1].enabled)result={"source-sync",data.sources[syncCursor-1].name};
+    ++syncCursor;
+    while(syncCursor<=data.sources.size()&&!data.sources[syncCursor-1].enabled)++syncCursor;
+    if(syncCursor>data.sources.size())syncCursor=0;
+    due=now+(syncCursor?60000u:interval*60000u);
+    if(result.empty())return {};
+    return result;
 }
 void UiModel::changeFilter(){
     if(selected==0)filter=(filter+1)%7;
@@ -266,6 +292,7 @@ std::optional<Command> UiModel::input(Input k){
  if(logs){
     if(k==Input::Confirm&&selected==1)return Command{"export"};
     if(k==Input::Confirm&&selected==2)open(Tab::Diagnostics);
+    if(k==Input::Confirm&&selected==3)return Command{"settings","log_level"};
     return {};
  }
  if(k==Input::Refresh&&tab==Tab::Search){filters=true;selected=0;return {};}
@@ -313,6 +340,10 @@ std::optional<Command> UiModel::input(Input k){
     case 8:return Command{"@refresh"};
     case 9:return Command{"update-channel"};
     case 10:exit=true;break;
+    case 12:return Command{"settings","sync_minutes"};
+    case 13:return Command{"settings","download_kib"};
+    case 14:return Command{"settings","upload_kib"};
+    case 15:return Command{"settings","defaults"};
     case 11:confirmRestore=true;status="Вернуть прошлое состояние базы? Текущий файл будет сохранён";break;
  }
  if(tab==Tab::Diagnostics&&k==Input::Confirm){

@@ -14,9 +14,11 @@ class Log {
     std::filesystem::path dir;
     size_t written=0;
     bool enabled=false;
+    unsigned level=1;
 public:
     explicit Log(const std::filesystem::path& root) noexcept;
     void event(const std::string& action,int result=0) noexcept;
+    void setLevel(unsigned value){level=value;}
     bool active()const{return enabled;}
     void exportTo(const std::filesystem::path& usb)const;
 };

@@ -54,7 +54,7 @@ void paragraph(SDL_Renderer* r,std::string_view value,int y,int lines){
     text(r,372,y+26*i,part.substr(0,part.size()-value.size()),2,826,191,213,236);
  }
 }
-void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows){
+void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer){
  SDL_SetRenderDrawColor(r,10,19,34,255);SDL_RenderClear(r);
  rect(r,0,0,1280,93,15,32,55);
  text(r,50,33,"DEMENTRE STORE",4,550);
@@ -98,7 +98,10 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows){
     if(m.selected<rows.size())text(r,338,553,rows[m.selected].details,2,881,176,208,239);
  }
  rect(r,45,589,1182,2,43,66,95);
- text(r,50,609,m.actions(),2,1180,151,192,238);
+ const auto total=transfer.total.load();
+ const bool loading=m.busy&&total;
+ if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
+ text(r,50,609,loading?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
  static std::optional<bool> connected;
@@ -154,6 +157,7 @@ int main(int argc,char** argv){try{
 #endif
  log.event("db");
  try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.event("failure",-1);}
+ log.setLevel(m.data.prefs.logLevel);
  log.event("video");
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
@@ -198,7 +202,7 @@ int main(int argc,char** argv){try{
   if(work.valid()&&work.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
     try{
         auto w=work.get();dirty=true;
-        if(w.data)m.replace(std::move(*w.data));
+        if(w.data){m.replace(std::move(*w.data));log.setLevel(m.data.prefs.logLevel);}
         if(!w.tests.empty()){
             m.report=std::move(w.tests);
             if(m.tab==Tab::Diagnostics&&!m.logs)m.selected=m.rows().size()-m.report.size();
@@ -208,11 +212,17 @@ int main(int argc,char** argv){try{
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
   }
   if(close_requested&&!m.busy)break;
+  if(!close_requested&&!smoke){
+    if(auto scheduled=m.scheduled(now))start(*scheduled);
+  }
   if(m.busy&&transfer.total){
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
-    m.status=active+"  "+std::to_string(int(100.0*b/transfer.total.load()))+"%   "+
-       std::to_string(b/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с  Крест - пауза   Квадрат - отмена";
+    auto total=transfer.total.load(),peers=transfer.peers.load();
+    m.status=active+" "+std::to_string(int(100.0*b/total))+"%  "+
+       std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
+    if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
+    if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
   }
   if(!nativeActive&&s.pad){
     auto axis=[&](auto key){return SDL_GameControllerGetAxis(s.pad,key);};
@@ -234,12 +244,18 @@ int main(int argc,char** argv){try{
             if(i==4){transfer.pause=true;continue;}
             if(i==5){transfer.cancel=true;continue;}
         }
-        dirty=true;auto a=m.input(static_cast<Input>(i));if(a)start(*a);break;
+        dirty=true;
+        const auto section=m.tab;
+        auto a=m.input(static_cast<Input>(i));
+        if(m.tab!=section)log.event("section",int(m.tab));
+        else log.event("focus",int(m.selected));
+        if(a)start(*a);
+        break;
     }
   }
   m.logActive=log.active();
   if(dirty){visibleRows=m.rows();dirty=false;}
-  draw(s.r,m,visibleRows);
+  draw(s.r,m,visibleRows,transfer);
   if(smoke&&frames>=3)break;
   SDL_Delay(16);
  }

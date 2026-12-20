@@ -43,9 +43,11 @@ Log::Log(const fs::path& root) noexcept {
 }
 void Log::event(const std::string& action,int result) noexcept {
     if(!enabled)return;
+    if(!level&&!result&&action!="quit"&&action!="shutdown")return;
+    if(level<2&&(action=="section"||action=="focus"))return;
     try {
         // Never log arguments, user-provided strings, exception messages or URLs.
-        static const std::vector<std::string> events={"db","video","pad","disconnect","quit","worker","finish","open",
+        static const std::vector<std::string> events={"db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-toggle","update-auto-download",
             "github-source","source-priority","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};

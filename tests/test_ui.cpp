@@ -43,5 +43,15 @@ int main(){try{
  m.input(Input::Confirm);check(m.input(Input::Secondary)==Command{"restore-db"},"restore action");
  m.replace({});m.input(Input::Back);check(m.tab==Tab::Home,"home");
  auto p=root/"sources-inbox.json";{std::ofstream f(p);f<<R"({"schema":1,"sources":[{"name":"demo","kind":"file","location":"/tmp/demo.html"}]})";}check(command(root,{"source-import",p.string()}).ok,"import sources");auto s=snapshot(root);check(s.sources.size()==1&&s.sources[0].name=="demo","source snapshot");{std::ofstream f(p);f<<R"({"schema":1,"sources":[{"name":"new","kind":"file","location":"/tmp/new.html"},{"name":"demo","kind":"file","location":"/tmp/demo.html"}]})";}check(!command(root,{"source-import",p.string()}).ok,"duplicate import fails");check(snapshot(root).sources.size()==1,"atomic rollback");
+ check(command(root,{"settings","sync_minutes"}).ok,"set interval");
+ check(command(root,{"settings","download_kib"}).ok,"download rate");
+ check(!command(root,{"settings","seed"}).ok,"invalid setting");
+ m.replace(snapshot(root));check(m.data.prefs.syncMinutes==15&&m.data.prefs.downloadKiB==512,"saved settings");
+ check(!m.scheduled(100),"no immediate auto-sync");
+ m.busy=true;check(!m.scheduled(900101),"defer auto-sync");
+ m.busy=false;check(m.scheduled(900101)==Command{"catalog-sync"},"scheduled index");
+ check(!m.scheduled(900102),"throttle");
+ check(m.scheduled(960101)==Command{"source-sync","demo"},"scheduled source");
+ check(command(root,{"settings","defaults"}).ok&&snapshot(root).prefs.syncMinutes==0,"reset");
  std::cout<<"PASS: in-process service, UI navigation, metadata isolation, busy state, source import atomicity\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

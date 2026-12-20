@@ -24,6 +24,7 @@
 #include <cerrno>
 #include <cstring>
 #include <cstdlib>
+#include <algorithm>
 #include <mutex>
 #include "platform.hpp"
 namespace io=dementre::platform::storage;
@@ -406,9 +407,49 @@ static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prot
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
+namespace {
+struct Setting {
+    const char* name;
+    unsigned Preferences::*member;
+    std::vector<unsigned> options;
+};
+const std::vector<Setting>& choices(){
+    static const std::vector<Setting> all={
+        {"sync_minutes",&Preferences::syncMinutes,{0,15,60,360,1440}},
+        {"download_kib",&Preferences::downloadKiB,{0,512,1024,2048,5120,10240}},
+        {"upload_kib",&Preferences::uploadKiB,{0,64,128,256,512,1024}},
+        {"log_level",&Preferences::logLevel,{1,2,0}}
+    };
+    return all;
+}
+Preferences preferences(DB& db){
+    Preferences result;
+    St s(db,"SELECT key,value FROM app_settings WHERE key IN ('sync_minutes','download_kib','upload_kib','log_level')");
+    while(s.step()){
+        for(const auto& item:choices())if(s.str(0)==item.name)
+            for(unsigned value:item.options)if(s.str(1)==std::to_string(value))result.*item.member=value;
+    }
+    return result;
+}
+void changeSetting(DB& db,const S& key){
+    if(key=="defaults"){
+        db.exec("DELETE FROM app_settings WHERE key IN ('sync_minutes','download_kib','upload_kib','log_level')");
+        return;
+    }
+    for(const auto& item:choices())if(key==item.name){
+        const auto current=preferences(db).*item.member;
+        auto pos=std::find(item.options.begin(),item.options.end(),current);
+        if(pos==item.options.end()||++pos==item.options.end())pos=item.options.begin();
+        St set(db,"INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)");
+        set.set(1,key);set.set(2,std::to_string(*pos));set.step();return;
+    }
+    throw std::runtime_error("Неизвестный параметр");
+}
+}
 static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer* progress){
  require(!a.empty(),"missing command");const auto& cmd=a[0];auto n=a.size();
- if(cmd=="catalog-sync"&&n==1){
+ if(cmd=="settings"&&n==2)changeSetting(d,a[1]);
+ else if(cmd=="catalog-sync"&&n==1){
     const S url=platform::endpoints::index;
 #ifdef DEMENTRE_ORBIS
     auto rows=parse_metadata(platform::nativeMetadata(url,2097152),"Dementre PS4");
@@ -425,7 +466,13 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="list"&&(n==1||n==2))list_items(d,n==2?a[1]:"");
  else if(cmd=="enqueue"&&n==3)enqueue(d,a[1],a[2]);
  else if(cmd=="queue"&&n==1)queue_list(d);
- else if(cmd=="fetch"&&n==2)run(d,root,a[1],progress);
+ else if(cmd=="fetch"&&n==2){
+    Transfer local;auto& transfer=progress?*progress:local;
+    auto prefs=preferences(d);
+    transfer.limit=prefs.downloadKiB*1024;
+    transfer.uploadLimit=prefs.uploadKiB*1024;
+    run(d,root,a[1],&transfer);
+ }
  else if(cmd=="export-pkg"&&n==3)export_package(d,root,a[1],a[2]);
  else if(cmd=="fetch-all"&&n==1)return fetch_all(d,root)?1:0;
  else if(cmd=="recover"&&n==1)recover(d,root);
@@ -470,7 +517,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  io::replace(p,"1\n");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {
@@ -486,7 +533,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
  }catch(const std::exception& e){return {false,e.what()};}
 }
 Snapshot snapshot(const fs::path& root){
- io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
+ io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
  {St s(d,"SELECT id,title,version,fw,kind,size,license,catalog_origin FROM items ORDER BY title,id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});
