@@ -1,35 +1,223 @@
 #include "ui_model.hpp"
+#include "text.hpp"
 #include <algorithm>
+#include <set>
 #include <utility>
 namespace dementre {
+namespace {
+using S=std::string;
+const char* state(const S& s) {
+    if(s=="queued")return "В очереди";
+    if(s=="downloading")return "Загрузка";
+    if(s=="verifying")return "Проверка";
+    if(s=="verified")return "Файл проверен";
+    if(s=="paused")return "Приостановлено";
+    return "Ошибка";
+}
+S meta(const S& id,const S& v,const S& fw){
+    S result=id;
+    if(!v.empty())result+="  версия "+v;
+    if(!fw.empty())result+="  от FW "+fw;
+    return result;
+}
+const char* category(const S& type,const S& vr){
+    if(type=="UTILITY")return "Утилита";
+    if(type=="VR_GAME")return vr=="optional"?"PS VR по желанию":vr=="required"?"Нужна PS VR":"PS VR";
+    if(type=="GAME")return "Игра PS4";
+    return "Категория не указана";
+}
+bool section(Tab tab,const S& type,const S& vr){
+    return tab==Tab::Search||(tab==Tab::Games&&(type=="GAME"||vr=="optional"))||
+           (tab==Tab::VR&&type=="VR_GAME")||(tab==Tab::Utilities&&type=="UTILITY");
+}
+}
 std::vector<Row> UiModel::rows() const {
  std::vector<Row> out;
+ if(logs)return {{"Сеансы приложения",logActive?"Запись включена":"Запись недоступна","Последние 10 запусков, по 512 КиБ"},
+                  {"Экспорт на USB","Журналы и отчёт JSON","Носитель USB0"},
+                  {"Открыть диагностику","Тесты компонентов"}};
  switch(tab){
- case Tab::Catalog: for(auto& x:data.games)out.push_back({x.title,x.id+" | v"+x.version+" | FW "+x.firmware,x.kind+" | "+std::to_string(x.size)+" bytes"});break;
- case Tab::Discovered: for(auto& x:data.discovered)out.push_back({x.title,x.title_id+" | v"+x.version+" | FW "+x.firmware,"Metadata only | "+x.source});break;
- case Tab::Queue: for(auto& x:data.jobs)out.push_back({x.title,x.id+" | "+x.state,x.error.empty()?(x.state=="verified"?"Verified file; not installed":"Package queue"):x.error});break;
- case Tab::Sources: for(auto& x:data.sources)out.push_back({x.name,x.kind+" | "+(x.enabled?"enabled":"disabled"),x.error.empty()?x.location:x.error});break;
- case Tab::Settings:out={{"Import trusted catalog","catalog-inbox.json","Explicit import from store directory"},{"Import source list","sources-inbox.json","Explicit import of authorized metadata sources"},{"Recover interrupted jobs","Recovery","Check completed staging or mark failed"},{"Refresh local view","Local database","No network access"},{"Exit","Close Dementre Store","Wait for any active task first"},{"Import signed catalog","catalog-inbox.json + catalog-inbox.sig","Verify against local catalog-trust.pem"},{"Check app update","GitHub Releases","Verify signed PS4 update manifest"},{"Download app update","GitHub Releases","Stage verified package; no installation"},{"Toggle auto-check",std::filesystem::exists(root/"updates.disabled")?"Disabled":"Enabled","Requires update-trust.pem"},{"Toggle auto-download",std::filesystem::exists(root/"updates.auto-download")?"Enabled":"Disabled","Download verified app update on startup"}};break;
- }return out;
+ case Tab::Home:{
+    auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
+    out={{"Игры PlayStation 4",std::to_string(data.games.size())+" пакетов в каталоге","Открыть список игр"},
+         {"Игры PS VR","Обязательная и дополнительная поддержка"},
+         {"Утилиты","Приложения и инструменты"},
+         {"Поиск по всем записям",std::to_string(data.discovered.size())+" описаний","Включая записи без категории"},
+         {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
+         {"Источники",std::to_string(active)+" пользовательских включено","Встроенный каталог доступен без сети"},
+         {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,"GitHub Releases"}};
+    break;
+ }
+ case Tab::Games:case Tab::VR:case Tab::Utilities:case Tab::Search:{
+    auto term=tab==Tab::Search?folded(query):std::u32string();
+    auto match=[&](const S& text){return term.empty()||folded(text).find(term)!=std::u32string::npos;};
+    if(tab==Tab::Search)out.emplace_back(query.empty()?"Ввести запрос":query,"Экранная клавиатура","Название, описание, ID, категория, регион или разработчик");
+    for(auto& x:data.games) {
+        if(!section(tab,x.category,""))continue;
+        S info=meta(x.id,x.version,x.firmware);
+        S desc=category(x.category,"");
+        desc+="  "+x.developer+"  "+x.license;
+        if(!match(x.title+" "+info+" "+desc))continue;
+        if(x.id=="OTYR00001")desc+=". Две версии Tyrian с бесплатными данными.";
+        if(x.id=="JZEP01994"||x.id=="PSYD00001")desc+=". Нужны собственные игровые данные.";
+        if(x.id=="PSYD00001")desc+=" Тестовая сборка.";
+        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);
+    }
+    std::set<S> seen;
+    if(!packagesOnly)for(auto& x:data.discovered) {
+        if(!section(tab,x.category,x.vr))continue;
+        auto info=meta(x.title_id,x.version,x.firmware);
+        S desc=category(x.category,x.vr);
+        desc+="  "+x.developer+" "+x.region+" "+x.license+" "+x.description+"  "+x.source;
+        if(!match(x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
+        if(!x.title_id.empty()&&!seen.insert(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type).second)continue;
+        out.emplace_back(x.title,"Описание  "+info,desc);
+    }
+    if(out.empty()&&tab!=Tab::Search)out.emplace_back("Записей нет",packagesOnly?"Квадрат - показать описания":"Проверьте источники","Нет доступных записей в категории");
+    break;
+ }
+ case Tab::Queue:
+    for(auto& x:data.jobs)out.emplace_back(x.title,x.id+"  "+state(x.state),x.error.empty()?(x.state=="verified"?"PKG проверен. Системная установка не подтверждена":"Крест - загрузить"):x.error,x.id);
+    break;
+ case Tab::Installed:
+    out.emplace_back("Системный список недоступен","AppInstUtil не проверен","Проверенный файл не означает установку");break;
+ case Tab::Sources:
+    out.emplace_back("Индекс PS4 на GitHub","Встроенный источник описаний","Обновить без изменения списка пакетов");
+    for(auto& x:data.sources)out.emplace_back(x.name,x.enabled?"Включён":"Отключён",x.error.empty()?x.last_sync:x.error,x.name);
+    break;
+ case Tab::Settings:
+    out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases"},
+    {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка","Переключить при запуске"},
+    {"Автозагрузка","Переключить загрузку после проверки"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
+    {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
+    {"Обновить список","Локальная база"},{"Закрыть магазин","Завершить работу"}};
+    break;
+ case Tab::Diagnostics:
+    out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
+         {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
+         {"Файловая система","","","storage"},{"Свободное место","","","space"},{"SQLite","","","sqlite"},
+         {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},
+         {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"GitHub по HTTPS","","","github"},
+         {"Журнал и экспорт","Последние 10 запусков","","logs"}};
+    for(auto& r:report)out.emplace_back(r.name,statusRu(r.status)+"  "+r.backend,r.detail+"  Код "+std::to_string(r.code),"result");
+    break;
+ }
+ return out;
 }
-void UiModel::replace(Snapshot next){data=std::move(next);auto count=rows().size();selected=count?std::min(selected,count-1):0;}
-void UiModel::finish(Result r){busy=false;status=(r.ok?"OK: ":"ERROR: ")+r.message;}
-std::optional<std::vector<std::string>> UiModel::input(Input key){
- if(busy)return {};
- if(key==Input::Left||key==Input::Right){int k=static_cast<int>(tab);tab=static_cast<Tab>((k+(key==Input::Left?4:1))%5);selected=0;return {};}
- auto count=rows().size();if(key==Input::Up){if(selected) --selected;return {};}
- if(key==Input::Down){if(selected+1<count)++selected;return {};}
- if(key==Input::Back){if(tab!=Tab::Catalog){tab=Tab::Catalog;selected=0;}else exit=true;return {};}
- if(key==Input::Refresh){if(tab==Tab::Sources)return std::vector<std::string>{"source-sync"};return std::vector<std::string>{"@refresh"};}
- if(!count||selected>=count)return {};
- if(tab==Tab::Catalog&&key==Input::Confirm)return std::vector<std::string>{"enqueue",data.games[selected].id,firmware};
- if(tab==Tab::Queue){auto& j=data.jobs[selected];if(key==Input::Confirm&&(j.state=="queued"||j.state=="failed"))return std::vector<std::string>{"fetch",j.id};if(key==Input::Secondary&&(j.state=="queued"||j.state=="failed"||j.state=="verified"))return std::vector<std::string>{"remove",j.id};}
- if(tab==Tab::Sources){auto& x=data.sources[selected];if(key==Input::Confirm&&x.enabled)return std::vector<std::string>{"source-sync",x.name};if(key==Input::Secondary)return std::vector<std::string>{"source-enable",x.name,x.enabled?"0":"1"};}
- if(tab==Tab::Settings&&key==Input::Confirm){switch(selected){case 0:return std::vector<std::string>{"import",(root/"catalog-inbox.json").string()};case 1:return std::vector<std::string>{"source-import",(root/"sources-inbox.json").string()};case 2:return std::vector<std::string>{"recover"};case 3:return std::vector<std::string>{"@refresh"};case 4:exit=true;break;case 5:return std::vector<std::string>{"import-signed",(root/"catalog-inbox.json").string(),(root/"catalog-inbox.sig").string()};case 6:return std::vector<std::string>{"update-check",firmware};case 7:return std::vector<std::string>{"update-stage",firmware};case 8:return std::vector<std::string>{"update-toggle"};case 9:return std::vector<std::string>{"update-auto-download"};}}
+void UiModel::replace(Snapshot next){
+    data=std::move(next);auto count=rows().size();selected=count?std::min(selected,count-1):0;
+}
+void UiModel::finish(Result r){
+    busy=false;
+    if(r.message=="Completed")r.message="Готово";
+    status=(r.ok?"":"Ошибка  ")+r.message;
+}
+void UiModel::open(Tab next){
+    focus[static_cast<size_t>(tab)]=selected;
+    tab=next;selected=focus[static_cast<size_t>(tab)];
+    card.reset();keyboard=logs=false;
+    if(selected>=rows().size())selected=0;
+}
+S UiModel::letter(size_t i)const{
+    static const S ru="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
+    static const S en="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if(i==48)return "Пробел";
+    if(i==49)return "Готово";
+    if(i>=38)return std::to_string(i-38);
+    if(!latin&&i<33)return ru.substr(i*2,2);
+    if(latin&&i<26)return en.substr(i,1);
+    return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
+}
+std::optional<Command> UiModel::input(Input k){
+ if(keyboard){
+    if(k==Input::Left)key=(key+49)%50;
+    if(k==Input::Right)key=(key+1)%50;
+    if(k==Input::Up)key=(key+40)%50;
+    if(k==Input::Down)key=(key+10)%50;
+    if(k==Input::Refresh)latin=!latin;
+    if(k==Input::Secondary&&!query.empty()){
+        size_t pos=query.size()-1;while(pos&&(query[pos]&192)==128)--pos;query.erase(pos);
+    }
+    if(k==Input::Back||k==Input::Options||(k==Input::Confirm&&key==49)){keyboard=false;selected=rows().size()>1?1:0;}
+    else if(k==Input::Confirm&&query.size()<100)query+=key==48?" ":letter(key);
+    return {};
+ }
+ if(card){
+    if(k==Input::Back){card.reset();return {};}
+    if(k==Input::Confirm&&!busy){
+        if(card->id.empty()){status="Нет разрешённого пакета для этой записи";return {};}
+        if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
+        auto id=card->id;card.reset();return Command{"enqueue",id,firmware};
+    }
+    return {};
+ }
+ if(k==Input::Back){if(logs){logs=false;selected=0;}else if(tab!=Tab::Home)open(Tab::Home);else if(!busy)exit=true;return {};}
+ if(k==Input::Options){open(Tab::Settings);return {};}
+ if(k==Input::Touch){open(Tab::Search);selected=0;keyboard=true;return {};}
+ if(k==Input::Left||k==Input::Right){open(static_cast<Tab>((static_cast<int>(tab)+(k==Input::Left?9:1))%10));return {};}
+ auto list=rows();
+ if(k==Input::Up||k==Input::PageUp){auto jump=k==Input::Up?1u:7u;selected=selected>jump?selected-jump:0;return {};}
+ if(k==Input::Down||k==Input::PageDown){if(!list.empty())selected=std::min(list.size()-1,selected+(k==Input::Down?1u:7u));return {};}
+ if(busy||selected>=list.size())return {};
+ if(logs){
+    if(k==Input::Confirm&&selected==1)return Command{"export"};
+    if(k==Input::Confirm&&selected==2)open(Tab::Diagnostics);
+    return {};
+ }
+ if(k==Input::Refresh)return Command{tab==Tab::Sources?"source-sync":"@refresh"};
+ auto& row=list[selected];
+ if(tab==Tab::Home&&k==Input::Confirm){
+    constexpr Tab dest[]={Tab::Games,Tab::VR,Tab::Utilities,Tab::Search,Tab::Queue,Tab::Sources};
+    if(selected==6)return Command{"update-check",firmware};
+    open(dest[selected]);return {};
+ }
+ if(tab==Tab::Search||tab==Tab::Games||tab==Tab::VR||tab==Tab::Utilities){
+    if(k==Input::Secondary){packagesOnly=!packagesOnly;selected=0;status=packagesOnly?"Только загрузки":"Все записи";return {};}
+    if(k==Input::Confirm){
+        if(tab==Tab::Search&&!selected){keyboard=true;key=0;}
+        else if(row.title!="Записей нет")card=row;
+    }
+ }
+ if(tab==Tab::Queue){
+    auto& j=data.jobs[selected];
+    if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"))return Command{"fetch",j.id};
+    if(k==Input::Confirm&&j.state=="verified")status="Установка не проверена. PKG в папке preview/packages";
+    if(k==Input::Secondary)return Command{"remove",j.id};
+ }
+ if(tab==Tab::Sources){
+    if(!selected){if(k==Input::Confirm)return Command{"catalog-sync"};return {};}
+    auto& x=data.sources[selected-1];
+    if(k==Input::Confirm&&x.enabled)return Command{"source-sync",x.name};
+    if(k==Input::Secondary)return Command{"source-enable",x.name,x.enabled?"0":"1"};
+ }
+ if(tab==Tab::Settings&&k==Input::Confirm)switch(selected){
+    case 0:logs=true;selected=0;break;
+    case 1:return Command{"update-check",firmware};
+    case 2:return Command{"update-stage",firmware};
+    case 3:return Command{"update-toggle"};
+    case 4:return Command{"update-auto-download"};
+    case 5:return Command{"import-signed",(root/"catalog-inbox.json").string(),(root/"catalog-inbox.sig").string()};
+    case 6:return Command{"source-import",(root/"sources-inbox.json").string()};
+    case 7:return Command{"recover"};
+    case 8:return Command{"@refresh"};
+    case 9:exit=true;break;
+ }
+ if(tab==Tab::Diagnostics&&k==Input::Confirm){
+    if(row.id=="logs"){logs=true;selected=0;}
+    else if(row.id!="result")return Command{"diagnostics",row.id};
+ }
  return {};
 }
-std::string UiModel::actions()const{
- if(busy)return "Working... Please do not close.";
- switch(tab){case Tab::Catalog:return "Cross: Queue package | Triangle: Refresh";case Tab::Discovered:return "Metadata only | Triangle: Refresh";case Tab::Queue:return "Cross: Fetch / retry | Square: Remove job | Triangle: Refresh";case Tab::Sources:return "Cross: Sync selected | Square: Toggle | Triangle: Sync all";case Tab::Settings:return "Cross: Select | Triangle: Refresh";}return "";
+S UiModel::actions()const{
+ if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
+ if(card)return card->id.empty()?"Только описание   Круг - назад":"Крест - в очередь   Круг - назад";
+ if(busy)return "Выполняется операция. Можно просматривать другие разделы";
+ if(logs)return "Крест - выбрать   Круг - назад";
+ switch(tab){
+ case Tab::Search:case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
+ case Tab::Queue:return "Крест - загрузить   Квадрат - убрать из очереди";
+ case Tab::Sources:return "Крест - обновить   Квадрат - переключить   Треугольник - обновить все";
+ default:return "Крест - выбрать   Круг - назад   L1/R1 - разделы   Options - настройки";
+ }
 }
 }

@@ -1,20 +1,37 @@
 #pragma once
 #include "store.hpp"
+#include "diagnostics.hpp"
 #include <array>
 #include <optional>
 namespace dementre {
-enum class Tab {Catalog, Discovered, Queue, Sources, Settings};
+enum class Tab {Home,Games,VR,Utilities,Search,Queue,Installed,Sources,Settings,Diagnostics};
+constexpr std::array<const char*,10> sections={"Главная","Игры PS4","Игры PS VR","Утилиты","Поиск","Загрузки","Установлено","Источники","Настройки","Диагностика"};
 enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch};
-struct Row {std::string title,subtitle,details;};
+using Command=std::vector<std::string>;
+struct Row {
+ std::string title,subtitle,details,id;
+ Row(std::string t,std::string s="",std::string d="",std::string key="")
+    :title(std::move(t)),subtitle(std::move(s)),details(std::move(d)),id(std::move(key)){}
+};
 struct UiModel {
- Tab tab=Tab::Catalog; std::size_t selected=0; bool busy=false,exit=false; std::string status="Ready"; std::string firmware="12.02";
+ Tab tab=Tab::Home;
+ std::size_t selected=0,key=0;
+ bool busy=false,exit=false,keyboard=false,logs=false,latin=false,logActive=false;
+ std::string status="Готово",firmware,query;
+ std::optional<Row> card;
  Snapshot data;
+ std::vector<ReportRow> report;
  std::filesystem::path root;
- explicit UiModel(std::filesystem::path root_,std::string fw):firmware(std::move(fw)),root(std::move(root_)){}
+ explicit UiModel(std::filesystem::path path,std::string fw):firmware(std::move(fw)),root(std::move(path)){}
  std::vector<Row> rows() const;
- std::optional<std::vector<std::string>> input(Input input);
+ std::optional<Command> input(Input input);
  void replace(Snapshot next);
  void finish(Result r);
  std::string actions() const;
+ std::string letter(size_t i)const;
+ void open(Tab next);
+private:
+ std::array<size_t,10> focus{};
+ bool packagesOnly=false;
 };
 }

@@ -299,9 +299,9 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
 Result command(const fs::path& root,const std::vector<S>& args){
  try{io::directory(root);StoreLock lock(root);
  if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
- bool check=args[0]=="update-toggle";auto p=root/(check?"updates.disabled":"updates.auto-download");
- if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Automatic checks enabled":"Automatic downloads disabled"};}
- std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Automatic checks disabled":"Automatic downloads enabled"};}
+ bool check=args[0]=="update-toggle";auto p=root/(check?"updates.enabled":"updates.auto-download");
+ if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
+ std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
