@@ -51,6 +51,7 @@ for name in ("ps4-index.html","homebrew.json","homebrew.sig","homebrew.pem"):
 subprocess.run("openssl pkeyutl -verify -pubin -inkey catalog/homebrew.pem -rawin -in catalog/homebrew.json -sigfile catalog/homebrew.sig".split(),check=True)
 if probe:
     files={k:v for k,v in files.items() if k=="eboot.bin" or k.startswith(("sce_sys/","sce_module/"))}
+files["THIRD_PARTY.txt"]=Path("ps4/THIRD_PARTY.txt")
 stamp = int(subprocess.check_output(["git","log","-1","--format=%ct"]))
 ts = datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 with tempfile.TemporaryDirectory(dir=root) as tmp:

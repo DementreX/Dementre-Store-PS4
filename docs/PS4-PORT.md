@@ -1,22 +1,25 @@
-# PS4 target — implementation gap
+# Порт на Orbis OS
 
-Target: PS4 Fat/Slim/Pro with GoldHEN, FW 12.02 first. The current build is a Linux C++17 prototype, not an Orbis executable. Do not rename the Linux binary to eboot.bin or .pkg.
+Цель — нативный x86-64 PKG для PS4 Fat, Slim, Pro под GoldHEN. Обе прошивки 12.00 и 12.02 требуют проверки. Входные библиотеки в таблице измерены локально до линковки, в байтах. Сумма размеров архивов не равна размеру PKG. Для всех строк производительность, пиковые RAM, CPU и стабильность на физической консоли ещё не измерены.
 
-## Port gates
+| Вход | Лицензия | Размер | Выбор и результат |
+|---|---|---:|---|
+| OpenOrbis 0.5.3, инструменты LLVM 18 | GPL-3.0 проекта SDK, Apache-2.0 с исключениями LLVM | На хосте | Сборка SELF, SFO, GP4, PKG и проверка контейнера |
+| musl и libc++ поставки SDK | MIT и Apache-2.0 с исключениями LLVM | 2 466 712 и 5 412 224 | Совместимый C/C++ runtime вместо Linux libc и неизвестного ABI внутренних интерфейсов. Линковка пройдена |
+| SDL 2.0.9 по заголовкам SDK | zlib | 2 758 916 | Рендеринг и резервное управление до подтверждения прямого графического конвейера. Компоновка пройдена |
+| SDL_image 2.0.6 по заголовкам SDK | zlib | 161 142 | В команде линковки образца SDK. Отображение внешних обложек ещё не реализовано |
+| SQLite 3.50.4 с FTS5 | public domain | 1 932 708 | Нет проверенного системного SQLite. Компоновка, отдельно тесты образа и поиска на хосте |
+| json-c 0.18 | MIT | 372 122 | Строгий JSON и отчёты, нет проверенного ABI SceJson2. Компоновка и дополнительные тесты разбора |
+| libxml2 2.15.4 | MIT, оговорки отдельных исходников | 2 156 388 | Ограниченный разбор HTML, XML и RSS, нет равноценного проверенного нативного HTML API. Компоновка и фикстуры |
+| OpenSSL 3.5.10 | Apache-2.0 | 10 125 450 crypto и 1 444 010 ssl | Ed25519, SHA-256, энтропия и TLS libcurl. Нет подтверждённых полных системных интерфейсов. Компоновка и тесты на хосте |
+| curl 8.24.0 | curl | 1 821 068 | Range, ETag и ограниченные HTTPS-переходы, недостаточны объявления SDK. Компоновка и локальный тест TLS |
+| libtorrent 2.0.11, Boost 1.83 | BSD-3-Clause, BSL-1.0 | В PKG отсутствуют | Нет системного BitTorrent-клиента с проверенным API. Локальный тест передачи пройден. Orbis BLOCKED на Asio |
+| Доверенные CA Mozilla от 19.03.2026 | MPL-2.0 для данных Mozilla | 226 168 | Для OpenSSL, системное хранилище не подключено к libcurl. Проверен SHA-256 |
 
-1. Install and pin the OpenOrbis toolchain and compatible libraries. Reference: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain and its SDL2 sample. Cross-compile sqlite3, json-c, libxml2, libcurl, OpenSSL and the C++ runtime. The current Linux flock and filesystem APIs need verification/replacement on Orbis.
-2. The 0.4.0 source now includes an in-process C++ store service and an SDL2 front end (`src/sdl_frontend.cpp`), with game controller polling. Adapt and verify it against OpenOrbis SDL2. Do not rely on Python or subprocesses on PS4. Map DualShock controls and implement console-safe text input, graphics, lifecycle, and writable paths. Test C++ filesystem and TLS certificate loading.
-3. Evaluate the PS4-native torrent engine or a compatible port of libtorrent. Test metadata, network, disk limits, resume and shutdown. Current optional libtorrent adapter is not compiled or verified in this environment.
-4. Provide a platform package installation adapter for authorized homebrew packages, validate real PKG metadata and trust before invoking the platform installer. Only mark installation complete after a confirmed platform result. Never equate four header bytes or SHA-256 with full authenticity.
-5. Create Orbis executable and package using the actual SDK tools, validated SFO/GP4/assets, then test on physical PS4 12.02. Test cancel, full disk, malformed content, network interruption, sleep, shutdown, reboot, unsupported package, and background restrictions.
+[Тексты уведомлений](../ps4/THIRD_PARTY.txt). В PKG включены открытые модули из src/modules SDK. Системные libSce и libkernel используются через импорты. Исполняемый ELF Linux не входит в пакет. Сведения о вызовах и пробелах сигнатур приведены в [NATIVE-API](NATIVE-API.md).
 
-The first release is not complete until these gates pass. No automatic installation, persistent background service, verified PS4-native build, or PS4 package is included in this archive. The SDL2 frontend is a Linux-tested prototype. There is no own network server; HTTPS source synchronization and torrent transfer still depend on external data providers/peers.
+## Проверка исторических проблем
 
+Ранние снимки показывали ошибки журналов SQLite, заголовка БД, определения места, проверки файлов и HTTPS. Новая изолированная база уменьшает зависимость от stat и внешних журналов. Ошибка определения места не маскируется числом. Проблема CE-34878-0 требует воспроизведения. Она не имеет одной доказанной причины. Старые логи из предыдущей сессии в рабочем каталоге отсутствовали.
 
-## 0.4.0 port checkpoint
-
-- Official upstream SDL2 Makefile: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/blob/master/samples/SDL2/Makefile
-- The application core is now a static library. No `fork`, `exec` or Python is needed by `dementre_sdl`.
-- The `DEMENTRE_ORBIS` conditional selects `/data/DementreStore`; this is an intended path only, not a validated Orbis sandbox path. No PS4 build flag or fake package is shipped.
-- Run `tools/check_ps4_sdk.sh` with `OO_PS4_TOOLCHAIN` pointing to an installed SDK. It reports basic SDK availability; passing it does not prove dependencies or ABI compatibility.
-- On a real SDK use the upstream SDL2 sample and its exact SDK revision as the linker/package template. Verify official headers and compile the app core against target-specific dependencies, not host `.so` files. Validate SDL game-controller mapping or implement an Orbis pad adapter. Verify SDL text entry, Cyrillic, filesystem access, certificate store, thread support and teardown before enabling network operations. Test the installer separately with authorized Homebrew.
+Приоритетная проверка — запуск без сети, ScePad и повторное открытие, затем DNS, HTTPS, управление очередью и выход. Для AppInstUtil подготовлена отдельная диагностическая программа. Подробный [порядок испытаний](PS4-TESTING.md).

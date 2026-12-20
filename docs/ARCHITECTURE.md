@@ -1,21 +1,22 @@
-# Dementre Store PS4
+# Архитектура Preview
 
-## Target
-Native PS4 homebrew storefront for GoldHEN environments, with Russian UI and controller navigation. Distribute only homebrew, freely licensed content and packages authorized by their rights holders.
+Весь пользовательский путь работает внутри одного C++17 приложения. Интерфейс не запускает вспомогательные процессы. У экспериментальной проверки установленных приложений собственный исполняемый файл и Title ID.
 
-## Modules
-- UI: catalog, search, details, download queue, settings.
-- Catalog: normalized JSON manifest, source adapters, license and provenance metadata.
-- Downloads: resumable HTTPS and optional BitTorrent for authorized content; storage checks, cancellation, SHA-256 verification.
-- Installation: platform adapter for supported packages, explicit confirmation and error handling.
-- Updates: GitHub Releases, version comparison, signed manifest verification, staged download and rollback strategy.
-- Platform: OpenOrbis toolchain candidate; validate actual SDK compatibility before packaging.
+| Область | Файлы | Обязанности |
+|---|---|---|
+| Представление | sdl_frontend.cpp, display.hpp, ui_model.cpp, text.hpp | Рендеринг, кириллица, карточки, клавиатура, фильтры, меню и фокус |
+| Платформа | platform.cpp, controller.hpp, native_http.cpp, network_runtime.hpp | Возможности, файловые операции, ScePad, сеть, системный HTTPS и резервные библиотеки |
+| Хранилище | store.cpp | Схема, миграция, транзакции, сохранение, проверка и восстановление SQLite |
+| Синхронизация | store.cpp, site_parser.cpp, endpoints.hpp | Источники, ETag, независимая обработка ошибок, разбор и сверка подписанных конфигураций |
+| Каталог | store.cpp, search.cpp | Объединение разрешённых записей и справочника в снимке для UI, полнотекстовый индекс |
+| Очередь | store.cpp, transfer.cpp, torrent.cpp | Переходы состояний, HTTPS, пауза, проверка, дополнительный libtorrent на хосте |
+| PKG и обновления | store.cpp, updater.cpp | Тип файла, размер, идентификатор, подписи, хеш, версия, промежуточный каталог, ручная передача |
+| Проверки | diagnostics.cpp, ps4/inventory_probe.cpp | Лог сеанса, отчёт, USB и отдельное исследование AppInstUtil |
 
-## Milestones
-1. Host-testable catalog and queue core.
-2. PS4 rendering and controller input.
-3. Authorized source adapters and download integration.
-4. Package installation and update integration.
-5. CI, console testing and release.
+## Выполнение
 
-No PS4 binary or hardware compatibility has been verified yet.
+После открытия рабочего каталога запускается журнал. Затем определяются версия системы и сеть, импортируется встроенный индекс, восстанавливаются прерванные задания и создаётся первый снимок. Прошивка и первичная инициализация сети общие, состояние линка опрашивается повторно. Создание снимка при первом запуске синхронное, его длительность нужно измерить на PS4.
+
+Основной поток обрабатывает контроллер и SDL. Сетевые действия и проверки запускаются через std::async с одним активным заданием. Процент и скорости передаются через атомарные счётчики. После завершения обновляется снимок данных для экрана. Доступ к SQLite сериализован. Закрытие запрашивает паузу загрузки и ожидает завершения работ. Планировщик пропускает занятые периоды. Экспорт журнала на USB синхронный.
+
+Выбор реализации сейчас распределён по платформенному слою, адаптеру ввода и точкам вызова протоколов. Универсального динамического переключения всех 14 служб пока нет. Список реализаций отражён в отчёте. Пользовательские адреса и записи API не предоставляют право установки.

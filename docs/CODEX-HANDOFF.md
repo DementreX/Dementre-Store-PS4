@@ -1,3 +1,5 @@
+> Архивное состояние 0.6.0. Актуальный статус находится в [DEVELOPMENT-STATUS](DEVELOPMENT-STATUS.md), сборка в [BUILD](BUILD.md).
+
 # Codex handoff — Dementre Store PS4
 
 ## Mission
