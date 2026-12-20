@@ -46,11 +46,11 @@ struct DB {
  sqlite3* p=nullptr;
  fs::path file;
  bool image=false;
- explicit DB(const fs::path& path):file(path) {
+ explicit DB(const fs::path& path,const S* snapshot=nullptr):file(path) {
 #ifdef DEMENTRE_ORBIS
     image=true;
 #else
-    image=std::getenv("DEMENTRE_TEST_DB_IMAGE")!=nullptr;
+    image=snapshot||std::getenv("DEMENTRE_TEST_DB_IMAGE")!=nullptr;
 #endif
     try {
         int rc=sqlite3_open(image?":memory:":file.c_str(),&p);
@@ -58,10 +58,11 @@ struct DB {
         sqlite3_busy_timeout(p,5000);
         sqlite3_db_config(p,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
         exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON");
-        if(image&&io::exists(file)){
+        if(image&&(snapshot||io::exists(file))){
             for(auto ext:{"-wal","-shm","-journal"})
                 require(!io::exists(file.string()+ext),"SQLite: требуется восстановление журнала");
-            auto bytes=io::read(file,32*1024*1024);
+            const S fileBytes=snapshot?S():io::read(file,32*1024*1024);
+            const S& bytes=snapshot?*snapshot:fileBytes;
             require(bytes.size()>=100&&std::memcmp(bytes.data(),"SQLite format 3",16)==0,
                     "SQLite: повреждён заголовок, файл сохранён");
             auto* mem=static_cast<unsigned char*>(sqlite3_malloc64(bytes.size()));
@@ -288,6 +289,44 @@ static bool migrate(DB& d) {
  d.save();
  return true;
 }
+// Only invoked on explicit confirmation, with StoreLock held. Validate the very
+// bytes we will use, never open a possibly damaged file for writing in SQLite.
+static void restore_db(const fs::path& root) {
+ const auto live=root/"store.db", backup=root/"store.db.bak";
+ constexpr size_t limit=32*1024*1024;
+ for(const auto* ext:{"-wal","-shm","-journal"})
+    require(!io::exists(live.string()+ext),"Сначала сохраните базу и журнал SQLite");
+ require(io::exists(backup),"Резервная копия не найдена");
+ const S bytes=io::read(backup,limit);
+ {
+    DB candidate(backup,&bytes);
+    check_database(candidate);
+    St ver(candidate,"PRAGMA user_version");
+    require(ver.step()&&ver.num(0)==3,"Версия резервной копии не поддерживается");
+    St layout(candidate,"SELECT i.catalog_origin,q.state,s.etag,d.category,a.value,h.ok FROM items i,queue q,sources s,discovered d,app_settings a,sync_history h LIMIT 0");
+    layout.step();
+    St fk(candidate,"PRAGMA foreign_key_check");
+    require(!fk.step(),"Нарушена целостность связей в копии");
+ }
+ if(io::exists(live)){
+    const S old=io::read(live,limit);
+    if(bytes==old)return;
+    if(old.size()>=64&&std::memcmp(old.data(),"SQLite format 3",16)==0){
+        DB active(live,&old);
+        St ver(active,"PRAGMA user_version");
+        require(ver.step()&&ver.num(0)<=3,"Нельзя заменить более новую схему");
+    }
+    fs::path retained;
+    for(int i=1;i<=10;++i){
+        auto path=root/("store.db.before-restore."+std::to_string(i));
+        if(!io::exists(path)){retained=path;break;}
+    }
+    require(!retained.empty(),"Сохраните предыдущие копии базы");
+    io::replace(retained,old);
+    require(io::read(retained,limit)==old,"Не удалось проверить сохранённую базу");
+ }
+ io::replace(live,bytes);
+}
 static void source_add(DB& d,const S& name,const S& kind,const S& location){
  require(match(name,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid source name");
  require(location.size()<=4096,"source location too long");
@@ -343,7 +382,9 @@ static void queue_list(DB& d){St s(d,"SELECT id,state,error FROM queue ORDER BY 
 static int fetch_all(DB& d,const fs::path& root){std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state='queued' ORDER BY rowid");while(s.step())ids.push_back(s.str(0));}int failures=0;for(auto& id:ids){try{run(d,root,id);}catch(const std::exception& e){++failures;std::cerr<<id<<": "<<e.what()<<'\n';}}return failures;}
 static void recover(DB& d,const fs::path& root){
  std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state IN ('downloading','verifying')");while(s.step())ids.push_back(s.str(0));}
- for(const auto& id:ids){auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
+ for(const auto& id:ids){
+  require(match(id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"Недопустимый ID в очереди");
+  auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
   if(io::exists(dst)&&io::size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
   if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
@@ -407,6 +448,10 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
 }
 Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress){
  try{io::directory(root);StoreLock lock(root);
+ if(args.size()==1&&args[0]=="restore-db"){
+    restore_db(root);
+    return {true,"Копия восстановлена. Проверьте очередь"};
+ }
  if(args.size()==1&&args[0]=="update-channel"){
     auto current=update_channel(root);
     S next=current=="stable"?"alpha":current=="alpha"?"beta":"stable";
@@ -415,7 +460,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
  bool check=args[0]=="update-toggle";auto p=root/(check?"updates.enabled":"updates.auto-download");
  if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
- std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
+ io::replace(p,"1\n");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}

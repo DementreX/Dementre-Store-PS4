@@ -32,6 +32,9 @@ int main(){try{
  m.input(Input::Options);m.input(Input::Confirm);check(m.logs,"log submenu");m.input(Input::Back);check(!m.logs,"back");
  m.open(Tab::Diagnostics);a=m.input(Input::Confirm);check(a&&*a==Command{"diagnostics","all"},"tests");
  m.open(Tab::Settings);for(int i=0;i<6;++i)m.input(Input::Down);a=m.input(Input::Confirm);check(a&&(*a)[0]=="source-import","source import");
+ m.selected=11;m.input(Input::Confirm);check(m.confirmRestore&&!m.input(Input::Confirm),"restore consent");
+ m.input(Input::Back);check(!m.confirmRestore,"cancel restore");
+ m.input(Input::Confirm);check(m.input(Input::Secondary)==Command{"restore-db"},"restore action");
  m.replace({});m.input(Input::Back);check(m.tab==Tab::Home,"home");
  auto p=root/"sources-inbox.json";{std::ofstream f(p);f<<R"({"schema":1,"sources":[{"name":"demo","kind":"file","location":"/tmp/demo.html"}]})";}check(command(root,{"source-import",p.string()}).ok,"import sources");auto s=snapshot(root);check(s.sources.size()==1&&s.sources[0].name=="demo","source snapshot");{std::ofstream f(p);f<<R"({"schema":1,"sources":[{"name":"new","kind":"file","location":"/tmp/new.html"},{"name":"demo","kind":"file","location":"/tmp/demo.html"}]})";}check(!command(root,{"source-import",p.string()}).ok,"duplicate import fails");check(snapshot(root).sources.size()==1,"atomic rollback");
  std::cout<<"PASS: in-process service, UI navigation, metadata isolation, busy state, source import atomicity\n";return 0;

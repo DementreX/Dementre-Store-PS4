@@ -20,7 +20,7 @@ struct UiModel {
  std::string status="Готово",firmware,query;
  std::optional<Row> card;
  std::string exportId,repository,removeSource;
- bool editingRepo=false;
+ bool editingRepo=false,confirmRestore=false;
  Snapshot data;
  std::vector<ReportRow> report;
  std::filesystem::path root;

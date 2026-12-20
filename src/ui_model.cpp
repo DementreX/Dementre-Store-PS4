@@ -91,7 +91,7 @@ std::vector<Row> UiModel::rows() const {
     {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
     {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
-    {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"}};
+    {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
@@ -132,6 +132,11 @@ S UiModel::letter(size_t i)const{
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
 }
 std::optional<Command> UiModel::input(Input k){
+ if(confirmRestore) {
+    if(k==Input::Back){confirmRestore=false;status="Восстановление отменено";}
+    if(k==Input::Secondary&&!busy){confirmRestore=false;return Command{"restore-db"};}
+    return {};
+ }
  if(!removeSource.empty()){
     if(k==Input::Back){removeSource.clear();status="Удаление отменено";}
     if(k==Input::Confirm&&!busy){auto id=removeSource;removeSource.clear();return Command{"source-remove",id};}
@@ -236,6 +241,7 @@ std::optional<Command> UiModel::input(Input k){
     case 8:return Command{"@refresh"};
     case 9:return Command{"update-channel"};
     case 10:exit=true;break;
+    case 11:confirmRestore=true;status="Вернуть прошлое состояние базы? Текущий файл будет сохранён";break;
  }
  if(tab==Tab::Diagnostics&&k==Input::Confirm){
     if(row.id=="logs"){logs=true;selected=0;}
@@ -244,6 +250,7 @@ std::optional<Command> UiModel::input(Input k){
  return {};
 }
 S UiModel::actions()const{
+ if(confirmRestore)return "Квадрат - восстановить базу   Круг - отменить";
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
