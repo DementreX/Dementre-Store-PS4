@@ -1,69 +1,67 @@
-name: OpenOrbis target diagnostic
+name: OpenOrbis PS4 Preview
 on:
   push:
-    paths:
-      - 'ps4/**'
-      - 'src/**'
-      - 'tools/orbis_probe.sh'
-      - 'tools/orbis_data_probe.sh'
-      - 'tools/orbis_xml_probe.sh'
-      - 'tools/orbis_net_probe.sh'
-      - 'tools/orbis_store_probe.sh'
-      - '.github/workflows/orbis-probe.yml'
+    branches: ['development/orbis-first', main]
+    paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: orbis-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   target:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    env:
-      SDK_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/toolchain-llvm-18.2.zip
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - name: Install host tools
-        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18 file unzip cmake perl make ca-certificates
-      - name: Download and verify pinned SDK
-        shell: bash
+      - name: Repository validation
         run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 --silent --show-error "$SDK_URL" -o /tmp/orbis-sdk.zip
-          echo '5006bb8629a40093b712fac971456fa4d5ad3fafaadb16d11c10b8a93b8b496f  /tmp/orbis-sdk.zip' | sha256sum -c -
-          unzip -q /tmp/orbis-sdk.zip -d "$RUNNER_TEMP/orbis-outer"
-          archive="$(find "$RUNNER_TEMP/orbis-outer" -type f -name toolchain-llvm-18.tar.gz -print -quit)"
-          test -n "$archive"
-          mkdir -p "$RUNNER_TEMP/orbis-sdk"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/orbis-sdk"
-          link="$(find "$RUNNER_TEMP/orbis-sdk" -type f -name link.x -print -quit)"
-          test -n "$link"
-          sdk="$(dirname "$link")"
-          echo "OO_PS4_TOOLCHAIN=$sdk" >> "$GITHUB_ENV"
-      - name: Compile target diagnostic and UI objects
+          git rev-parse HEAD | tee COMMIT
+          test -s ps4/update-trust.pem
+          test ! -f update-private.pem
+          for script in tools/*.sh; do bash -n "$script"; done
+      - name: OpenOrbis toolchain
         run: |
-          mkdir -p "$RUNNER_TEMP/llvm-tools"
-          ln -s "$(command -v clang++-18)" "$RUNNER_TEMP/llvm-tools/clang++"
-          ln -s "$(command -v ld.lld-18)" "$RUNNER_TEMP/llvm-tools/ld.lld"
-          PATH="$RUNNER_TEMP/llvm-tools:$PATH" bash tools/orbis_probe.sh
-      - name: Compile SQLite and JSON target dependencies
-        run: bash tools/orbis_data_probe.sh
-      - name: Compile libxml2 HTML parser target dependency
-        if: always() && env.OO_PS4_TOOLCHAIN != ''
-        run: bash tools/orbis_xml_probe.sh
-      - name: Compile OpenSSL and libcurl target dependencies
-        if: always() && env.OO_PS4_TOOLCHAIN != ''
-        run: bash tools/orbis_net_probe.sh
-      - name: Link actual store core and SDL frontend (without torrent)
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 file unzip cmake perl make ca-certificates
+          bash tools/prepare_orbis.sh
+          cat build-orbis-probe/host/paths >> "$GITHUB_ENV"
+      - name: Native API validation
+        run: python3 tools/native_api.py > openorbis.json
+      - name: Target dependencies
+        run: |
+          bash tools/orbis_data_probe.sh
+          bash tools/orbis_xml_probe.sh > build-orbis-probe/xml-build.log 2>&1 || { tail -60 build-orbis-probe/xml-build.log; exit 1; }
+          bash tools/orbis_net_probe.sh
+      - name: Native build and link
         run: bash tools/orbis_store_probe.sh
+      - name: ELF, OELF, SELF and PKG round trip
+        run: |
+          python3 tools/orbis_package.py | tee build-orbis-probe/packaging.log
+          cd build-orbis-probe/package
+          sha256sum -c SHA256SUMS
+        shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: orbis-diagnostic-NOT-store-PKG
+          name: orbis-build-report-${{ github.sha }}
           path: |
-            build-orbis-probe/
-            !build-orbis-probe/data/src/**
-            !build-orbis-probe/data/json-build/**
-            !build-orbis-probe/xml/src/**
-            !build-orbis-probe/xml/build/**
-            !build-orbis-probe/net/src/**
-            !build-orbis-probe/net/curl-build/**
-          if-no-files-found: ignore
+            COMMIT
+            openorbis.json
+            build-orbis-probe/*.log
+            build-orbis-probe/data/*.log
+            build-orbis-probe/xml/*.log
+            build-orbis-probe/net/*.log
+            build-orbis-probe/store/*.log
+            build-orbis-probe/store/*.txt
+            build-orbis-probe/package/*.txt
+            build-orbis-probe/package/*.gp4
+            build-orbis-probe/package/*.sfo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps4-preview-NOT-TESTED-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            build-orbis-probe/package/Dementre-Store-PS4.pkg
+            build-orbis-probe/package/SHA256SUMS
