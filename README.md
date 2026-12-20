@@ -2,7 +2,7 @@
 
 Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 2 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
 
-[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.2) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
+[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.2) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка пакета](docs/PREVIEW-RESULTS.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
 
 ## Первое знакомство
 

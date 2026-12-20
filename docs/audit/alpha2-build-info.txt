@@ -1,0 +1,19 @@
+0eab36baa05678f87e28a1d21c66d30ad2e15843
+Ubuntu clang version 18.1.3 (1ubuntu1)
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /usr/bin
+Target: OpenOrbis 0.5.3, x86-64, BUILD ONLY
+Physical PS4 12.00 and 12.02: NOT TESTED
+6ee91641034a932d771b6111f2e940bc5ea52cfffdc9467dedb0e48b54fa3b24  build-orbis-probe/xml/deps/lib/libxml2.a
+33ce8a51e7ee7c36b307177a90ee3131531055f78a21f71be6e175430327b94c  build-orbis-probe/data/deps/lib/libsqlite3.a
+1c39c0c97efd0b68f6401402f95bc81f0d2e6c3c117e02d34ba9d1d1c1b22fda  build-orbis-probe/data/deps/lib/libjson-c.a
+d821036cc2f31e250397da870349aa1bf29a5429e6f8e92e5afe5dd884a4e023  build-orbis-probe/net/deps/lib/libcurl.a
+2d7f8d17f6546e392da8dce984abfcd84a56d18a09d26564244f285bf11a3163  build-orbis-probe/net/deps/lib/libssl.a
+e09fc6116b6f9cae07ec1adbed412c60cd884d73d754a62fae675157a5386acd  build-orbis-probe/net/deps/lib/libcrypto.a
+2156452 build-orbis-probe/xml/deps/lib/libxml2.a
+1932708 build-orbis-probe/data/deps/lib/libsqlite3.a
+363218 build-orbis-probe/data/deps/lib/libjson-c.a
+1821356 build-orbis-probe/net/deps/lib/libcurl.a
+1444130 build-orbis-probe/net/deps/lib/libssl.a
+10127978 build-orbis-probe/net/deps/lib/libcrypto.a
