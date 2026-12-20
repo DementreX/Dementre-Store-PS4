@@ -21,6 +21,7 @@ struct System {
     std::optional<bool> link;
 };
 const System& systemInfo();
+std::string nativeMetadata(const std::string& url,size_t limit);
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);

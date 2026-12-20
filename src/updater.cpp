@@ -97,7 +97,12 @@ Curl connect(const S& url,long timeout,bool follow){
 void perform(CURL* c){auto rc=curl_easy_perform(c);long status=0;curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);if(status==404)throw std::runtime_error("GitHub release unavailable: repository is private or has no release");need(rc==CURLE_OK,curl_easy_strerror(rc));need(status==200,"Expected HTTP 200");}
 struct Buffer{S bytes;size_t limit;};
 size_t append(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Buffer*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.limit-x.bytes.size())return 0;try{x.bytes.append(p,n);return n;}catch(...){return 0;}}
-S get(const S& url,size_t limit,bool follow){Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}
+S get(const S& url,size_t limit,bool follow){
+#ifdef DEMENTRE_ORBIS
+ if(!follow)return platform::nativeMetadata(url,limit);
+#endif
+ initialize_network();
+ Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}
 struct Sink{std::ofstream f;uint64_t left;};
 size_t write(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Sink*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.left)return 0;x.f.write(p,n);if(!x.f)return 0;x.left-=n;return n;}
 void validate_file(const fs::path& p,const Manifest& m){
@@ -129,7 +134,7 @@ Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,c
 Result github_update(const fs::path& root,const S& firmware,bool download){
  try{
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
-  fw(firmware);initialize_network();auto release=parse(get(api,1024*1024,false));
+  fw(firmware);auto release=parse(get(api,1024*1024,false));
   need(!json_object_get_boolean(field(release.get(),"draft",json_type_boolean))&&!json_object_get_boolean(field(release.get(),"prerelease",json_type_boolean)),"Not a stable published release");
   auto tag=str(release.get(),"tag_name");need(tag[0]=='v',"Invalid release tag");if(version(tag)<=version(DEMENTRE_VERSION))return {true,"No newer stable release"};
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);

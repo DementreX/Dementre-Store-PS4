@@ -19,7 +19,7 @@ flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBI
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'
  -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")
 objects=()
-for src in platform store site_parser updater ui_model sdl_frontend; do
+for src in native_http platform store site_parser updater ui_model sdl_frontend; do
  echo "Compile $src.cpp"
  clang++-18 "${flags[@]}" -c "src/$src.cpp" -o "$out/$src.o" 2>&1 | tee "$out/$src.log"
  objects+=("$out/$src.o")
@@ -28,7 +28,7 @@ ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
  -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
  --start-group "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
  "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a" --end-group \
- -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
+ -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceHttp -lSceSsl -lSceUserService -lSceVideoOut \
  -lSceAudioOut -lScePad -lSceSysmodule -lSceFreeType -lSDL2 -lSDL2_image \
  -o "$out/store.elf" 2>&1 | tee "$out/link.log"
 "$sdk/bin/linux/create-fself" -in="$out/store.elf" -out="$out/store.oelf" \
