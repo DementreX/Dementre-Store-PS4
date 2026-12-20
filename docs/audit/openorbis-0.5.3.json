@@ -1,0 +1,466 @@
+[
+  {
+    "library": "libkernel",
+    "header": true,
+    "stub": true,
+    "exports": 981,
+    "functions": {
+      "sceKernelOpen": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelOpen(const char *, int32_t, OrbisKernelMode);"
+      },
+      "sceKernelLseek": {
+        "export_stub": true,
+        "declaration": "off_t sceKernelLseek(int32_t, off_t, int);"
+      },
+      "sceKernelRename": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelRename(const char *oldfilename, const char *newfilename);"
+      },
+      "sceKernelFsync": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelFsync(int32_t);"
+      },
+      "sceKernelGetSystemSwVersion": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelGetSystemSwVersion(OrbisKernelSwVersion *version);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceLibcInternal",
+    "header": true,
+    "stub": true,
+    "exports": 2999,
+    "functions": {
+      "malloc": {
+        "export_stub": true,
+        "declaration": "void malloc();"
+      },
+      "free": {
+        "export_stub": true,
+        "declaration": "void free();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceSysmodule",
+    "header": true,
+    "stub": true,
+    "exports": 17,
+    "functions": {
+      "sceSysmoduleLoadModule": {
+        "export_stub": true,
+        "declaration": "int32_t sceSysmoduleLoadModule(enum OrbisSysModule moduleId);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceNet",
+    "header": true,
+    "stub": true,
+    "exports": 211,
+    "functions": {
+      "sceNetInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetInit();"
+      },
+      "sceNetPoolCreate": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetPoolCreate(const char *name, int32_t size, int32_t flags);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceNetCtl",
+    "header": true,
+    "stub": true,
+    "exports": 44,
+    "functions": {
+      "sceNetCtlInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetCtlInit();"
+      },
+      "sceNetCtlGetInfo": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetCtlGetInfo(int32_t, OrbisNetCtlInfo *);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceHttp",
+    "header": true,
+    "stub": true,
+    "exports": 117,
+    "functions": {
+      "sceHttpInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpInit(int32_t memId, int32_t sslId, size_t poolSize);"
+      },
+      "sceHttpCreateTemplate": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpCreateTemplate(int32_t httpCtxId, const char*userAgent, int32_t httpVer, int32_t proxy);"
+      },
+      "sceHttpSendRequest": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpSendRequest(int32_t reqId, const void *postData, size_t size);"
+      },
+      "sceHttpSetAutoRedirect": {
+        "export_stub": true,
+        "declaration": "void sceHttpSetAutoRedirect();"
+      },
+      "sceHttpSetResponseHeaderMaxSize": {
+        "export_stub": true,
+        "declaration": "void sceHttpSetResponseHeaderMaxSize();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceSsl",
+    "header": true,
+    "stub": true,
+    "exports": 209,
+    "functions": {
+      "sceSslInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceSslInit(size_t poolSize);"
+      },
+      "sceSslTerm": {
+        "export_stub": true,
+        "declaration": "void sceSslTerm();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceRandom",
+    "header": true,
+    "stub": true,
+    "exports": 3,
+    "functions": {
+      "sceRandomGetRandomNumber": {
+        "export_stub": true,
+        "declaration": "void sceRandomGetRandomNumber();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libScePad",
+    "header": true,
+    "stub": true,
+    "exports": 87,
+    "functions": {
+      "scePadInit": {
+        "export_stub": true,
+        "declaration": "int32_t scePadInit(void);"
+      },
+      "scePadOpen": {
+        "export_stub": true,
+        "declaration": "int32_t scePadOpen(int32_t userID, int32_t type, int32_t index, void *param);"
+      },
+      "scePadReadState": {
+        "export_stub": true,
+        "declaration": "int32_t scePadReadState(int32_t handle, OrbisPadData *data);"
+      },
+      "scePadClose": {
+        "export_stub": true,
+        "declaration": "int32_t scePadClose(int32_t handle);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceUserService",
+    "header": true,
+    "stub": true,
+    "exports": 342,
+    "functions": {
+      "sceUserServiceInitialize": {
+        "export_stub": true,
+        "declaration": "int32_t sceUserServiceInitialize(void *);"
+      },
+      "sceUserServiceGetInitialUser": {
+        "export_stub": true,
+        "declaration": "int32_t sceUserServiceGetInitialUser(int32_t *);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceSystemService",
+    "header": true,
+    "stub": true,
+    "exports": 78,
+    "functions": {
+      "sceSystemServiceGetStatus": {
+        "export_stub": true,
+        "declaration": "void sceSystemServiceGetStatus();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceVideoOut",
+    "header": true,
+    "stub": true,
+    "exports": 131,
+    "functions": {
+      "sceVideoOutOpen": {
+        "export_stub": true,
+        "declaration": "int32_t sceVideoOutOpen(OrbisUserServiceUserId, int32_t, int32_t, const void *);"
+      },
+      "sceVideoOutSubmitFlip": {
+        "export_stub": true,
+        "declaration": "int32_t sceVideoOutSubmitFlip(int32_t, int32_t, uint32_t, int64_t);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceGnmDriver",
+    "header": true,
+    "stub": true,
+    "exports": 202,
+    "functions": {
+      "sceGnmSubmitCommandBuffers": {
+        "export_stub": true,
+        "declaration": "int32_t sceGnmSubmitCommandBuffers(\n\tuint32_t count, void* dcbaddrs[], uint32_t* dcbbytesizes,\n\tvoid* ccbaddrs[], uint32_t* ccbbytesizes\n);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceAudioOut",
+    "header": true,
+    "stub": true,
+    "exports": 68,
+    "functions": {
+      "sceAudioOutInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceAudioOutInit(void);"
+      },
+      "sceAudioOutOpen": {
+        "export_stub": true,
+        "declaration": "int32_t sceAudioOutOpen(OrbisUserServiceUserId UserId, enum OrbisAudioOutPort, int32_t, uint32_t length, uint32_t sample_rate, uint32_t param_type);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceIme",
+    "header": true,
+    "stub": true,
+    "exports": 53,
+    "functions": {
+      "sceImeOpen": {
+        "export_stub": true,
+        "declaration": "void sceImeOpen();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceImeDialog",
+    "header": true,
+    "stub": true,
+    "exports": 17,
+    "functions": {
+      "sceImeDialogInit": {
+        "export_stub": true,
+        "declaration": "int32_t sceImeDialogInit(const OrbisImeDialogSetting *param, OrbisImeSettingsExtended* paramExtended);"
+      },
+      "sceImeDialogGetResult": {
+        "export_stub": true,
+        "declaration": "int32_t sceImeDialogGetResult(OrbisDialogResult *result);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceMsgDialog",
+    "header": true,
+    "stub": true,
+    "exports": 12,
+    "functions": {
+      "sceMsgDialogOpen": {
+        "export_stub": true,
+        "declaration": "int32_t sceMsgDialogOpen(const OrbisMsgDialogParam *param);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceCommonDialog",
+    "header": true,
+    "stub": true,
+    "exports": 19,
+    "functions": {
+      "sceCommonDialogInitialize": {
+        "export_stub": true,
+        "declaration": "int32_t sceCommonDialogInitialize();"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceAppInstUtil",
+    "header": true,
+    "stub": true,
+    "exports": 79,
+    "functions": {
+      "sceAppInstUtilInitialize": {
+        "export_stub": true,
+        "declaration": "int32_t sceAppInstUtilInitialize(void);"
+      },
+      "sceAppInstUtilAppInstallPkg": {
+        "export_stub": true,
+        "declaration": "int32_t sceAppInstUtilAppInstallPkg(const char* pkgPath, void* reserved);"
+      },
+      "sceAppInstUtilAppExists": {
+        "export_stub": true,
+        "declaration": "int32_t sceAppInstUtilAppExists(const char* titleId, int32_t* exists);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceBgft",
+    "header": true,
+    "stub": true,
+    "exports": 87,
+    "functions": {
+      "sceBgftServiceInit": {
+        "export_stub": true,
+        "declaration": null
+      },
+      "sceBgftServiceDownloadGetProgress": {
+        "export_stub": true,
+        "declaration": "int32_t sceBgftServiceDownloadGetProgress(OrbisBgftTaskId taskId, OrbisBgftTaskProgress* progress);"
+      }
+    },
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceJson2",
+    "header": true,
+    "stub": true,
+    "exports": 206,
+    "functions": {},
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceXml",
+    "header": true,
+    "stub": true,
+    "exports": 184,
+    "functions": {},
+    "build": "BUILD ONLY",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  },
+  {
+    "library": "libSceSqlite",
+    "header": false,
+    "stub": false,
+    "exports": 0,
+    "functions": {},
+    "build": "BLOCKED",
+    "firmware": {
+      "12.00": "NOT TESTED",
+      "12.02": "NOT TESTED"
+    }
+  }
+]
