@@ -98,7 +98,9 @@ std::vector<Row> UiModel::rows() const {
          {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
          {"Файловая система","","","storage"},{"Свободное место","","","space"},{"SQLite","","","sqlite"},
          {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},{"Парсер описаний","","","parser"},
-         {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"GitHub по HTTPS","","","github"},
+         {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"DNS GitHub","","","dns"},
+         {"Сертификаты OpenSSL","","","tls_ca"},{"Ключ обновления","","","update_key"},
+         {"GitHub по HTTPS","","","github"},
          {"Журнал и экспорт","Последние 10 запусков","","logs"}};
     for(auto& r:report)out.emplace_back(r.name,statusRu(r.status)+"  "+(r.backend=="NATIVE"?"Системный":r.backend=="FALLBACK"?"Альтернатива":"Недоступно"),r.detail+"  Код "+std::to_string(r.code),"result");
     break;

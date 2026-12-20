@@ -101,7 +101,12 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows){
  text(r,50,609,m.actions(),2,1180,151,192,238);
  text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
- auto connected=platform::systemInfo().link;
+ static std::optional<bool> connected;
+ static Uint32 nextLink=0;
+ if(SDL_TICKS_PASSED(SDL_GetTicks(),nextLink)){
+    connected=platform::currentNetwork().link;
+    nextLink=SDL_GetTicks()+5000;
+ }
  if(connected)link=*connected?"Есть связь":"Нет связи";
  text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"?")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
@@ -208,6 +213,18 @@ int main(int argc,char** argv){try{
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     m.status=active+"  "+std::to_string(int(100.0*b/transfer.total.load()))+"%   "+
        std::to_string(b/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с  Крест - пауза   Квадрат - отмена";
+  }
+  if(!nativeActive&&s.pad){
+    auto axis=[&](auto key){return SDL_GameControllerGetAxis(s.pad,key);};
+    auto button=[&](auto key){return SDL_GameControllerGetButton(s.pad,key)!=0;};
+    input[0]=button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)||axis(SDL_CONTROLLER_AXIS_LEFTX)<-18000;
+    input[1]=button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)||axis(SDL_CONTROLLER_AXIS_LEFTX)>18000;
+    input[2]=axis(SDL_CONTROLLER_AXIS_LEFTY)<-18000;
+    input[3]=axis(SDL_CONTROLLER_AXIS_LEFTY)>18000;
+    input[8]=axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)>16000;
+    input[9]=axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>16000;
+    input[10]=button(SDL_CONTROLLER_BUTTON_START);
+    input[11]=button(SDL_CONTROLLER_BUTTON_BACK);
   }
   const Uint8* k=SDL_GetKeyboardState(nullptr);
   for(unsigned i=0;i<keys.size();++i){

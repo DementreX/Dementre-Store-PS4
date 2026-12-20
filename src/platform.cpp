@@ -19,6 +19,18 @@ const char* label(Backend backend) {
         default: return "UNAVAILABLE";
     }
 }
+namespace {
+void sampleLink(System& s) {
+#ifdef DEMENTRE_ORBIS
+    if(s.linkError)return;
+    OrbisNetCtlInfo link{};
+    s.linkError=sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_LINK,&link);
+    if(!s.linkError)s.link=link.link!=0;
+#else
+    (void)s;
+#endif
+}
+}
 const System& systemInfo() {
     static const System info = [] {
         System s;
@@ -36,15 +48,40 @@ const System& systemInfo() {
         auto ctl=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NETCTL));
         s.networkError=net<0?net:sceNetInit();
         s.linkError=ctl<0?ctl:sceNetCtlInit();
-        if (!s.linkError) {
-            OrbisNetCtlInfo link{};
-            s.linkError=sceNetCtlGetInfo(ORBIS_NET_CTL_INFO_LINK,&link);
-            if (!s.linkError) s.link=link.link!=0;
-        }
 #endif
         return s;
     }();
     return info;
+}
+
+System currentNetwork() {
+    auto info=systemInfo();
+    sampleLink(info);
+    return info;
+}
+
+void resolveGithub(){
+#ifdef DEMENTRE_ORBIS
+    const auto init=systemInfo().networkError;
+    if(init)throw NativeError("SceNet",init);
+    struct Resolver {
+        int pool=-1,id=-1;
+        ~Resolver(){
+            if(id>=0)sceNetResolverDestroy(id);
+            if(pool>=0)sceNetPoolDestroy(pool);
+        }
+    } r;
+    r.pool=sceNetPoolCreate("DementreDNS",128*1024,0);
+    if(r.pool<0)throw NativeError("SceNetPool",r.pool);
+    r.id=sceNetResolverCreate("DementreDNS",r.pool,0);
+    if(r.id<0)throw NativeError("SceNetResolver",r.id);
+    OrbisNetInAddr addr{};
+    const int result=sceNetResolverStartNtoa(r.id,"api.github.com",&addr,0,1,0);
+    if(result<0)throw NativeError("DNS",result);
+    if(!addr.s_addr)throw NativeError("DNS",EADDRNOTAVAIL);
+#else
+    throw std::runtime_error("Требуется Orbis");
+#endif
 }
 
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {

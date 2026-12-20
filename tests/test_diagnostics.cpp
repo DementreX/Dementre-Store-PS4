@@ -20,6 +20,13 @@ int main(){
     auto file=root/"diagnostics/diagnostics.json";
     auto* report=json_object_from_file(file.c_str());
     check(report!=nullptr);
+    auto libs=json_object_object_get(report,"libraries");
+    check(json_object_array_length(libs)==20);
+    for(size_t i=0;i<20;++i){
+        auto lib=json_object_array_get_idx(libs,i);
+        for(auto key:{"library","observed_function","status","code","backend","firmware","loaded"})
+            check(json_object_object_get(lib,key)!=nullptr);
+    }
     auto* tests=json_object_object_get(report,"tests");
     check(json_object_array_length(tests)>10);
     for(size_t i=0;i<json_object_array_length(tests);++i){
@@ -28,7 +35,7 @@ int main(){
             check(json_object_object_get(row,key)!=nullptr);
         auto id=std::string(json_object_get_string(json_object_object_get(row,"id")));
         auto status=std::string(json_object_get_string(json_object_object_get(row,"status")));
-        if(id=="pad"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
+        if(id=="tls_ca"||id=="dns"||id=="update_key"||id=="pad"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
         if(id=="sqlite"||id=="search"||id=="storage")check(status=="PASS");
     }
     json_object_put(report);

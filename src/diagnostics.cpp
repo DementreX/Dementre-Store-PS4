@@ -10,6 +10,9 @@
 #include <stdexcept>
 #include <json-c/json.h>
 #include <openssl/rand.h>
+#include <openssl/ssl.h>
+#include <openssl/pem.h>
+#include "updater.hpp"
 #include <sqlite3.h>
 #ifndef DEMENTRE_GIT_SHA
 #define DEMENTRE_GIT_SHA "unknown"
@@ -45,7 +48,7 @@ void Log::event(const std::string& action,int result) noexcept {
         static const std::vector<std::string> events={"db","video","pad","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","source-import","source-enable","source-remove","recover","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-toggle","update-auto-download",
-            "diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};
+            "github-source","source-priority","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
         if(written+line.size()+128>limit)return;
@@ -88,7 +91,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         field(j,"implementation",service.implementation);field(j,"reason",service.reason);
         json_object_array_add(services,j);
     }
-    auto& sys=platform::systemInfo();
+    auto sys=platform::currentNetwork();
 #ifdef DEMENTRE_ORBIS
     field(doc.get(),"target","orbis");
     const char* os="NATIVE";
@@ -166,13 +169,41 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.code=sys.networkError?sys.networkError:sys.linkError;
         r.status=r.code?"FAIL":sys.link?(*sys.link?"PASS":"FAIL"):"BLOCKED";
     });
-    run("github","GitHub API по HTTPS",os,[](auto& r){
+    run("dns","DNS для api.github.com",os,[](auto& r){
+#ifdef DEMENTRE_ORBIS
+        platform::resolveGithub();r.status="PASS";
+#else
+        r.status="BLOCKED";r.detail="Требуется SceNet";
+#endif
+    });
+    run("tls_ca","Сертификаты OpenSSL","FALLBACK",[](auto& r){
+#ifdef DEMENTRE_ORBIS
+        std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)> tls(SSL_CTX_new(TLS_client_method()),SSL_CTX_free);
+        bool loaded=tls&&SSL_CTX_load_verify_locations(tls.get(),"/app0/ssl/cacert.pem",nullptr)==1;
+        r.status=loaded?"PASS":"FAIL";
+        r.detail=loaded?"Набор CA загружен":"Не загружены доверенные CA";
+#else
+        r.status="BLOCKED";r.detail="Требуется пакет PS4";
+#endif
+    });
+    run("update_key","Ключ обновления","FALLBACK",[&](auto& r){
+        const auto key=update_key(root);
+        if(!io::exists(key)){r.status="BLOCKED";r.detail="Ключ отсутствует";return;}
+        auto pem=io::read(key,16384);
+        std::unique_ptr<BIO,decltype(&BIO_free)> bio(BIO_new_mem_buf(pem.data(),int(pem.size())),BIO_free);
+        std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> pk(bio?PEM_read_bio_PUBKEY(bio.get(),nullptr,nullptr,nullptr):nullptr,EVP_PKEY_free);
+        r.status=pk&&EVP_PKEY_base_id(pk.get())==EVP_PKEY_ED25519?"PASS":"FAIL";
+        r.detail="Формат Ed25519";
+    });
+    bool githubOK=false;
+    run("github","GitHub API по HTTPS",os,[&](auto& r){
 #ifdef DEMENTRE_ORBIS
         auto body=platform::nativeMetadata(platform::endpoints::repository,256*1024);
         Json repo(json_tokener_parse(body.c_str()),json_object_put);
         json_object* id=nullptr;
         r.status=repo&&json_object_object_get_ex(repo.get(),"full_name",&id)&&json_object_is_type(id,json_type_string)&&
             std::string(json_object_get_string(id))==DEMENTRE_UPDATE_REPO?"PASS":"FAIL";
+        githubOK=r.status=="PASS";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
@@ -180,6 +211,9 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     struct Pending{const char* id;const char* name;};
     for(auto item:{Pending{"torrent","Торрент"},Pending{"installer","Установщик"},Pending{"installed_apps","Список приложений"},Pending{"sleep","Режим сна"}})
         run(item.id,item.name,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
+    field(doc.get(),"version",DEMENTRE_VERSION);
+    field(doc.get(),"commit",DEMENTRE_GIT_SHA);
+    field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);
     auto* libs=json_object_new_array();
     json_object_object_add(doc.get(),"libraries",libs);
     for(const char* name:{"libkernel","libSceLibcInternal","libSceSysmodule","libSceNet","libSceNetCtl",
@@ -189,6 +223,14 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         auto* j=json_object_new_object();
         field(j,"library",name);
         std::string observed;
+        int code=0;
+        const std::string lib(name);
+        if(lib=="libSceNet")code=sys.networkError;
+        if(lib=="libSceNetCtl")code=sys.linkError;
+        if(lib=="libScePad")code=device.padError;
+        if(lib=="libkernel")code=sys.versionError;
+        if(lib=="libSceHttp"&&githubOK)observed="sceHttpReadData";
+        if(lib=="libSceSsl"&&githubOK)observed="sceSslInit";
 #ifdef DEMENTRE_ORBIS
         if(std::string(name)=="libkernel"&&!sys.firmware.empty())observed="sceKernelGetSystemSwVersion";
         if(std::string(name)=="libSceNet"&&!sys.networkError)observed="sceNetInit";
@@ -197,7 +239,11 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(device.pad&&std::string(name)=="libSceUserService")observed="sceUserServiceGetInitialUser";
 #endif
         field(j,"observed_function",observed);
-        field(j,"status",observed.empty()?"NOT TESTED":"PASS");
+        field(j,"status",code<0?"FAIL":observed.empty()?"NOT TESTED":"PASS");
+        field(j,"firmware",sys.firmware.empty()?"unknown":sys.firmware);
+        field(j,"loaded",observed.empty()?"NOT TESTED":"PASS");
+        field(j,"backend",observed.empty()?"UNAVAILABLE":"NATIVE");
+        json_object_object_add(j,"code",json_object_new_int(code));
         json_object_array_add(libs,j);
     }
     if(results.empty())throw std::runtime_error("Неизвестный тест");

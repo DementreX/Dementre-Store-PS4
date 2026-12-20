@@ -22,6 +22,8 @@ struct System {
     std::optional<bool> link;
 };
 const System& systemInfo();
+System currentNetwork();
+void resolveGithub();
 struct NativeError : std::runtime_error {
     int code;
     NativeError(const char* stage, int value)
