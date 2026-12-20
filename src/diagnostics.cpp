@@ -1,0 +1,179 @@
+#include "diagnostics.hpp"
+#include "store.hpp"
+#include "site_parser.hpp"
+#include "text.hpp"
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <json-c/json.h>
+#include <openssl/rand.h>
+#include <sqlite3.h>
+#ifndef DEMENTRE_GIT_SHA
+#define DEMENTRE_GIT_SHA "unknown"
+#endif
+namespace dementre {
+namespace fs=std::filesystem;
+namespace io=platform::storage;
+namespace {
+constexpr size_t limit=512*1024;
+std::string filename(int n){return n?"session."+std::to_string(n)+".log":"session.log";}
+std::string now(){return std::to_string(static_cast<long long>(std::time(nullptr)));}
+using Json=std::unique_ptr<json_object,decltype(&json_object_put)>;
+void field(json_object* j,const char* key,const std::string& value) {
+    json_object_object_add(j,key,json_object_new_string(value.c_str()));
+}
+}
+Log::Log(const fs::path& root) noexcept {
+    try {
+        dir=root/"logs";
+        io::directory(dir);
+        for(int i=9;i>0;--i){
+            auto prev=dir/filename(i-1);
+            if(io::exists(prev))fs::rename(prev,dir/filename(i));
+        }
+        io::replace(dir/filename(0),now()+" start " DEMENTRE_VERSION " " DEMENTRE_GIT_SHA "\n");
+        enabled=true;
+    } catch(...) { enabled=false; }
+}
+void Log::event(const std::string& action,int result) noexcept {
+    if(!enabled)return;
+    try {
+        // Never log arguments, user-provided strings, exception messages or URLs.
+        static const std::vector<std::string> events={"db","video","pad","disconnect","quit","worker","finish","open",
+            "source-sync","source-import","source-enable","source-remove","recover","fetch","remove","enqueue",
+            "import","import-signed","catalog-sync","update-check","update-stage","update-toggle","update-auto-download",
+            "diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};
+        bool known=false;for(auto& e:events)if(e==action)known=true;
+        const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
+        if(written+line.size()+128>limit)return;
+        std::ofstream out(dir/filename(0),std::ios::app|std::ios::binary);
+        out<<line;
+        out.close();
+        enabled=bool(out);written+=line.size();
+    }catch(...){enabled=false;}
+}
+void Log::exportTo(const fs::path& usb)const {
+    if(!enabled)throw std::runtime_error("Журнал недоступен");
+    const auto target=usb/("Dementre-"+now());
+    if(!io::exists(usb)||io::exists(target))throw std::runtime_error("Проверьте USB");
+    io::directory(target);
+    for(int i=0;i<10;++i) {
+        auto name=filename(i);
+        if(io::exists(dir/name))io::replace(target/name,io::read(dir/name,limit));
+    }
+    auto report=dir.parent_path()/"diagnostics"/"diagnostics.json";
+    if(io::exists(report))io::replace(target/report.filename(),io::read(report,limit));
+}
+std::string statusRu(const std::string& status) {
+    if(status=="PASS")return "Пройден";
+    if(status=="FAIL")return "Ошибка";
+    if(status=="BLOCKED")return "Недоступно";
+    if(status=="BUILD ONLY")return "Только сборка";
+    return "Не проверено";
+}
+std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Device device) {
+    using namespace std::chrono;
+    std::vector<ReportRow> results;
+    Json doc(json_object_new_object(),json_object_put);
+    auto* rows=json_object_new_array();
+    json_object_object_add(doc.get(),"tests",rows);
+    auto* services=json_object_new_array();
+    json_object_object_add(doc.get(),"services",services);
+    for(const auto& service:platform::services(device.pad,device.sdlPad,device.video)) {
+        auto* j=json_object_new_object();
+        field(j,"id",service.name);field(j,"backend",platform::label(service.backend));
+        field(j,"implementation",service.implementation);field(j,"reason",service.reason);
+        json_object_array_add(services,j);
+    }
+    auto& sys=platform::systemInfo();
+#ifdef DEMENTRE_ORBIS
+    field(doc.get(),"target","orbis");
+    const char* os="NATIVE";
+#else
+    field(doc.get(),"target","host");
+    const char* os="FALLBACK";
+#endif
+    auto selected=[&](const std::string& id){return test=="all"||test==id;};
+    auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
+        if(!selected(id))return;
+        auto start=steady_clock::now();
+        ReportRow row{name,"NOT TESTED","",backend,0};
+        try{fn(row);}catch(const std::exception&){row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;}
+        auto* j=json_object_new_object();
+        field(j,"id",id);field(j,"name",name);field(j,"status",row.status);
+        field(j,"backend",row.backend);field(j,"detail",row.detail);
+        field(j,"version",DEMENTRE_VERSION);field(j,"commit",DEMENTRE_GIT_SHA);
+        field(j,"firmware",sys.firmware.empty()?"unknown":sys.firmware);
+        json_object_object_add(j,"unix_time",json_object_new_int64(std::time(nullptr)));
+        json_object_object_add(j,"duration_ms",json_object_new_int64(duration_cast<milliseconds>(steady_clock::now()-start).count()));
+        json_object_object_add(j,"code",json_object_new_int(row.code));
+        json_object_array_add(rows,j);
+        results.push_back(row);
+    };
+    run("firmware","Версия системы",os,[&](auto& r){
+        r.code=sys.versionError;r.status=sys.firmware.empty()?"BLOCKED":"PASS";r.detail=sys.firmware;
+    });
+    run("graphics","Вывод SDL","FALLBACK",[&](auto& r){r.status=device.video?"PASS":"BLOCKED";});
+    run("pad","Контроллер",device.pad?"NATIVE":device.sdlPad?"FALLBACK":"UNAVAILABLE",[&](auto& r){
+        r.status=device.pad||device.sdlPad?"PASS":"BLOCKED";r.code=device.padError;
+        r.detail=device.pad?"ScePad":device.sdlPad?"SDL2":"Нет данных контроллера";
+    });
+    run("storage","Запись и чтение",os,[&](auto& r){
+        auto path=root/"diagnostics"/"check.bin";
+        io::directory(path.parent_path());
+        if(io::exists(path)){r.status="BLOCKED";r.detail="Файл проверки занят";return;}
+        io::replace(path,"Dementre");
+        bool valid=io::read(path,8)=="Dementre";
+        if(!fs::remove(path)||!valid)throw std::runtime_error("io");
+        r.status="PASS";
+    });
+    run("space","Свободное место",os,[&](auto& r){
+        auto available=io::space(root);
+        r.status=available?"PASS":"BLOCKED";r.detail=available?std::to_string(*available/1048576)+" МиБ":"ОС не вернула размер";
+    });
+    run("sqlite","Проверка SQLite","FALLBACK",[](auto& r){
+        sqlite3* db=nullptr;
+        int code=sqlite3_open(":memory:",&db);
+        if(!code)code=sqlite3_exec(db,"CREATE TABLE verify(x INTEGER); INSERT INTO verify VALUES(7);",nullptr,nullptr,nullptr);
+        sqlite3_stmt* q=nullptr;
+        if(!code)code=sqlite3_prepare_v2(db,"SELECT x FROM verify",-1,&q,nullptr);
+        if(!code&&(sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=7))code=SQLITE_ERROR;
+        sqlite3_finalize(q);sqlite3_close(db);
+        r.code=code;r.status=code?"FAIL":"PASS";
+    });
+    run("catalog","Целостность каталога","FALLBACK",[&](auto& r){
+        if(!io::exists(root/"store.db")){r.status="BLOCKED";return;}
+        auto data=snapshot(root);
+        r.status="PASS";r.detail=std::to_string(data.games.size()+data.discovered.size())+" записей";
+    });
+    run("search","Поиск на русском","FALLBACK",[](auto& r){
+        r.status=folded("Игры ПС4").find(folded("игры"))==0?"PASS":"FAIL";
+    });
+    run("entropy","Системная энтропия","FALLBACK",[](auto& r){
+        unsigned char bytes[32];r.code=RAND_bytes(bytes,sizeof(bytes));r.status=r.code==1?"PASS":"FAIL";
+        if(r.code==1)r.code=0;
+    });
+    run("network","Сетевой интерфейс",os,[&](auto& r){
+        r.code=sys.networkError?sys.networkError:sys.linkError;
+        r.status=r.code?"FAIL":sys.link?(*sys.link?"PASS":"FAIL"):"BLOCKED";
+    });
+    run("github","GitHub API по HTTPS",os,[](auto& r){
+#ifdef DEMENTRE_ORBIS
+        auto body=platform::nativeMetadata("https://api.github.com/repos/DementreX/Dementre-Store-PS4",256*1024);
+        Json repo(json_tokener_parse(body.c_str()),json_object_put);
+        json_object* id=nullptr;
+        r.status=repo&&json_object_object_get_ex(repo.get(),"full_name",&id)&&json_object_is_type(id,json_type_string)&&
+            std::string(json_object_get_string(id))==DEMENTRE_UPDATE_REPO?"PASS":"FAIL";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    for(auto id:{"torrent","installer","installed_apps","sleep"})run(id,id,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
+    if(results.empty())throw std::runtime_error("Неизвестный тест");
+    io::directory(root/"diagnostics");
+    io::replace(root/"diagnostics"/"diagnostics.json",json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PRETTY));
+    return results;
+}
+}
