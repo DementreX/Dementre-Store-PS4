@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Integrate the actual SDL frontend and store core against Orbis static dependencies.
-# Experimental target without libtorrent or native installer. Not a release PKG.
+# Experimental target without libtorrent or direct installation.
 set -euo pipefail
 sdk="$(realpath "$OO_PS4_TOOLCHAIN")"
 root="$(realpath build-orbis-probe)"
@@ -14,6 +14,11 @@ for lib in "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a"
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
+version="$version-alpha.2"
+if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
+ echo "Preview tag does not match package version" >&2
+ exit 1
+fi
 flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBIS=1
  "-DDEMENTRE_GIT_SHA=\"$(git rev-parse HEAD)\"" -O1 -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include" -isystem "$sdk/include/c++/v1" -isystem "$sdk/include/SDL2"
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'

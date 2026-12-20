@@ -1,5 +1,9 @@
-name: Linux core and native UI prototype
-on: [push, pull_request, workflow_dispatch]
+name: Optional host regression tests
+on:
+  push:
+    paths: ['src/**', 'CMakeLists.txt', 'tests/**', 'catalog/**', 'tools/**', '.github/workflows/build.yml']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -9,8 +13,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON && cmake --build build --parallel
-      - run: ctest --test-dir build --output-on-failure
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON && cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure --output-junit tests.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optional-host-tests-${{ github.sha }}
+          path: |
+            build/tests.xml
+            build/Testing/Temporary/LastTest.log
       - run: xvfb-run -a python3 tools/store_ui.py --binary build/dementre --root /tmp/dementre-ui --smoke
       - uses: actions/upload-artifact@v4
         with:

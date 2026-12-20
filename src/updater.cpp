@@ -55,11 +55,7 @@ std::array<int,5> version(const S& text){
 }
 S channel(const S& tag){return std::array<S,3>{"alpha","beta","stable"}[version(tag)[3]];}
 S installed(){
-#ifdef DEMENTRE_ORBIS
- return DEMENTRE_VERSION "-alpha.1";
-#else
  return DEMENTRE_VERSION;
-#endif
 }
 int fw(const S& s){need(std::regex_match(s,std::regex("[0-9]{1,2}\\.[0-9]{2}")),"Invalid firmware");auto n=s.find('.');return std::stoi(s.substr(0,n))*100+std::stoi(s.substr(n+1));}
 S read(const fs::path& p,size_t limit){return platform::storage::read(p,limit);}

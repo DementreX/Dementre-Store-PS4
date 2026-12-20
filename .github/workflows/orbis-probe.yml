@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.1']
+    tags: ['v0.7.0-alpha.2']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -43,6 +43,12 @@ jobs:
           cd build-orbis-probe/package
           sha256sum -c SHA256SUMS
         shell: bash
+      - name: Validate isolated read-only system probe
+        shell: bash
+        run: |
+          python3 tools/orbis_package.py --inventory | tee build-orbis-probe/inventory-package.log
+          cd build-orbis-probe/inventory-package
+          sha256sum -c SHA256SUMS
       - name: Record selected dependencies and build state
         if: always()
         run: |
@@ -52,6 +58,7 @@ jobs:
             echo "Target: OpenOrbis 0.5.3, x86-64, BUILD ONLY"
             echo "Physical PS4 12.00 and 12.02: NOT TESTED"
             find build-orbis-probe/{xml,data,net}/deps/lib -type f -name '*.a' -exec sha256sum {} + || true
+            find build-orbis-probe/{xml,data,net}/deps/lib -type f -name '*.a' -printf '%s %p\n' || true
           } > build-info.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -67,6 +74,10 @@ jobs:
             build-orbis-probe/net/*.log
             build-orbis-probe/store/*.log
             build-orbis-probe/store/*.txt
+            build-orbis-probe/inventory/*.log
+            build-orbis-probe/inventory-package/*.txt
+            build-orbis-probe/inventory-package/*.gp4
+            build-orbis-probe/inventory-package/*.sfo
             build-orbis-probe/package/*.txt
             build-orbis-probe/package/*.gp4
             build-orbis-probe/package/*.sfo
@@ -77,9 +88,16 @@ jobs:
           path: |
             build-orbis-probe/package/Dementre-Store-PS4.pkg
             build-orbis-probe/package/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inventory-probe-NOT-TESTED-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            build-orbis-probe/inventory-package/Dementre-Inventory-Test.pkg
+            build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.1'
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.2'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -99,6 +117,6 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/PREVIEW-NOTES.md?ref=$GITHUB_SHA" > notes.md
           test -s notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
-            --title "Dementre Store PS4 0.7.0 Alpha 1 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
+            --title "Dementre Store PS4 0.7.0 Alpha 2 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
             --jq '(.isDraft == false and .isPrerelease == true and (.assets | length) == 2)' | grep -Fx true

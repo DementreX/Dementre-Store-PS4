@@ -12,7 +12,7 @@ out = root/("inventory-package" if probe else "package")
 out.mkdir(exist_ok=True)
 title = "DMTR00701" if probe else "DMTR00700"
 cid = "IV0000-"+title+"_00-DEMENTRESTORE000"
-version = "01.00"
+version = "01.00" if probe else "01.01"
 def check(ok, message):
     if not ok:
         sys.exit(message)
@@ -33,6 +33,12 @@ imports = subprocess.check_output(["llvm-readelf-18","-d",store/"store.elf"],tex
 names = re.findall(r'NEEDED.*?\[(.*?)\]',imports)
 check("libkernel.so" in names and "libScePad.so" in names and all(re.fullmatch(r'lib(kernel|Sce\w+)\.so',n) for n in names),"Unexpected imports")
 check(("libSceAppInstUtil.so" in names)==probe,"Installer import in wrong target")
+symbols = subprocess.check_output(["llvm-readelf-18","--wide","--dyn-syms",store/"store.elf"],text=True)
+if probe:
+    allowed={"sceAppInstUtilInitialize","sceAppInstUtilTerminate","sceAppInstUtilAppExists"}
+    check(set(re.findall(r"\bsceAppInstUtil\w+",symbols))==allowed,"Only read-only inventory calls allowed")
+else:
+    check("sceAppInstUtil" not in symbols,"No installer calls in preview")
 ca = root/"cacert.pem"
 check(sha(ca)=="b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171","CA bundle mismatch")
 files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png"),
