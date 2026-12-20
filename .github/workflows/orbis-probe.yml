@@ -29,7 +29,9 @@ jobs:
           bash tools/prepare_orbis.sh
           cat build-orbis-probe/host/paths >> "$GITHUB_ENV"
       - name: Native API validation
-        run: python3 tools/native_api.py > openorbis.json
+        run: |
+          python3 tests/test_orbis_imports.py
+          python3 tools/native_api.py > openorbis.json
       - name: Target dependencies
         run: |
           bash tools/orbis_data_probe.sh
@@ -85,6 +87,8 @@ jobs:
             build-orbis-probe/inventory-package/*.txt
             build-orbis-probe/inventory-package/*.gp4
             build-orbis-probe/inventory-package/*.sfo
+            build-orbis-probe/package/imports.json
+            build-orbis-probe/inventory-package/imports.json
             build-orbis-probe/package/*.txt
             build-orbis-probe/package/*.gp4
             build-orbis-probe/package/*.sfo

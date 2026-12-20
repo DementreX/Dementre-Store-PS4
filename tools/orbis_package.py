@@ -2,6 +2,7 @@
 import datetime, hashlib, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from orbis_imports import write_report
 sdk = Path(os.environ["OO_PS4_TOOLCHAIN"]).resolve()
 root = Path("build-orbis-probe").resolve()
 if sys.argv[1:] not in ([],["--inventory"]):
@@ -39,6 +40,7 @@ if probe:
     check(set(re.findall(r"\bsceAppInstUtil\w+",symbols))==allowed,"Only read-only inventory calls allowed")
 else:
     check("sceAppInstUtil" not in symbols,"No installer calls in preview")
+write_report(sdk,store/"store.elf",names,symbols,out/"imports.json")
 ca = root/"cacert.pem"
 check(sha(ca)=="b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171","CA bundle mismatch")
 files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png"),
