@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Target TLS/HTTP libraries. No host-library fallback or disabled TLS verification.
 set -euo pipefail
+# OpenSSL's util/mkbuildinf.pl otherwise embeds wall time in libcrypto.a.
+# This is a build timestamp only. The runtime entropy source remains unchanged.
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
+[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]
+export SOURCE_DATE_EPOCH
 sdk="$(realpath "$OO_PS4_TOOLCHAIN")"
 out="$(realpath -m build-orbis-probe/net)"
 prefix="$out/deps"
@@ -72,6 +77,13 @@ RNG_PATCH
   --target="$target" --sysroot="$sdk" -isystem "$sdk/include" -D_GNU_SOURCE -DDEMENTRE_ORBIS_POSIX_STRERROR_R -fPIC
  make -j2 build_libs
  make install_dev
+ # Require the actual linked archive to carry the requested build time.
+ python3 - "$prefix/lib/libcrypto.a" <<'BUILD_STAMP'
+import os, pathlib, sys, time
+stamp = time.asctime(time.gmtime(int(os.environ["SOURCE_DATE_EPOCH"])))
+if ("built on: " + stamp + " UTC").encode() not in pathlib.Path(sys.argv[1]).read_bytes():
+    sys.exit("OpenSSL build timestamp mismatch")
+BUILD_STAMP
  test -s "$prefix/lib/libcrypto.a"
  test -s "$prefix/lib/libssl.a"
 }
