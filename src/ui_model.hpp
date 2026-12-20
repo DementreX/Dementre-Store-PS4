@@ -19,6 +19,7 @@ struct UiModel {
  bool busy=false,exit=false,keyboard=false,logs=false,latin=false,logActive=false;
  std::string status="Готово",firmware,query;
  std::optional<Row> card;
+ std::string exportId;
  Snapshot data;
  std::vector<ReportRow> report;
  std::filesystem::path root;

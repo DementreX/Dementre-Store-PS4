@@ -115,7 +115,7 @@ void UiModel::finish(Result r){
 void UiModel::open(Tab next){
     focus[static_cast<size_t>(tab)]=selected;
     tab=next;selected=focus[static_cast<size_t>(tab)];
-    card.reset();keyboard=logs=false;
+    card.reset();exportId.clear();keyboard=logs=false;
     if(selected>=rows().size())selected=0;
 }
 S UiModel::letter(size_t i)const{
@@ -129,6 +129,11 @@ S UiModel::letter(size_t i)const{
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
 }
 std::optional<Command> UiModel::input(Input k){
+ if(!exportId.empty()){
+    if(k==Input::Back){exportId.clear();status="Экспорт отменён";}
+    if(k==Input::Confirm&&!busy){auto id=exportId;exportId.clear();return Command{"export-pkg",id,firmware};}
+    return {};
+ }
  if(keyboard){
     if(k==Input::Left)key=(key+49)%50;
     if(k==Input::Right)key=(key+1)%50;
@@ -181,7 +186,9 @@ std::optional<Command> UiModel::input(Input k){
  if(tab==Tab::Queue){
     auto& j=data.jobs[selected];
     if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"||j.state=="paused"))return Command{"fetch",j.id};
-    if(k==Input::Confirm&&j.state=="verified")status="Установка не проверена. PKG в папке preview/packages";
+    if(k==Input::Confirm&&j.state=="verified"){
+        exportId=j.id;status="Скопировать "+j.id+" в /data/pkg для установки через GoldHEN?";
+    }
     if(k==Input::Secondary)return Command{"remove",j.id};
  }
  if(tab==Tab::Sources){
@@ -209,6 +216,7 @@ std::optional<Command> UiModel::input(Input k){
  return {};
 }
 S UiModel::actions()const{
+ if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card)return card->id.empty()?"Только описание   Круг - назад":"Крест - в очередь   Круг - назад";
  if(busy)return "Выполняется операция. Можно просматривать другие разделы";

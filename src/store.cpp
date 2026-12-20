@@ -111,7 +111,7 @@ require(j&&json_object_get_type(j.get())==json_type_object,"invalid JSON");requi
  St origin(d,"UPDATE items SET catalog_origin=? WHERE id=?");origin.set(1,builtin?"builtin":"inbox");origin.set(2,x.id);
  require(sqlite3_changes(d.p)==1,"entry already queued; remove queue entry first: "+x.id);origin.step();}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}}
 static void import(DB& d,const fs::path& path){import_bytes(d,read_bounded(path,8*1024*1024));}
-static void import_signed(DB& d,const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin=false){
+static S verified_catalog(const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin) {
  const auto bytes=read_bounded(path,8*1024*1024);const auto sig=read_bounded(sigpath,64);
  require(sig.size()==64,"expected raw 64-byte Ed25519 signature");
  const auto pem=read_bounded(root/(builtin?"homebrew.pem":"catalog-trust.pem"),16384);
@@ -122,7 +122,10 @@ static void import_signed(DB& d,const fs::path& root,const fs::path& path,const 
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
  require(ctx&&EVP_DigestVerifyInit(ctx.get(),nullptr,nullptr,nullptr,key.get())==1,"signature init failed");
  require(EVP_DigestVerify(ctx.get(),reinterpret_cast<const unsigned char*>(sig.data()),sig.size(),reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size())==1,"catalog signature invalid");
- import_bytes(d,bytes,builtin);
+ return bytes;
+}
+static void import_signed(DB& d,const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin=false){
+ import_bytes(d,verified_catalog(root,path,sigpath,builtin),builtin);
 }
 static Item get(DB& d,const S& id){St s(d,"SELECT * FROM items WHERE id=?");s.set(1,id);require(s.step(),"unknown item");return {s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),s.str(7),s.num(8)};}
 static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"UPDATE queue SET state=?,error=? WHERE id=?");s.set(1,status);s.set(2,error);s.set(3,id);s.step();}
@@ -130,6 +133,54 @@ static S sha256(const fs::path& p){std::ifstream f(p,std::ios::binary);require(b
 #ifdef DEMENTRE_TORRENT
 void torrent_download(const S&,bool,const fs::path&,int64_t);
 #endif
+static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
+ require(id=="JZEP01994"||id=="PSYD00001"||id=="OTYR00001","Нет разрешения на экспорт");
+ St job(d,"SELECT state FROM queue JOIN items USING(id) WHERE id=? AND catalog_origin='builtin'");
+ job.set(1,id);require(job.step()&&job.str(0)=="verified","Сначала проверьте файл");
+#ifdef DEMENTRE_ORBIS
+ const fs::path app="/app0",dest="/data/pkg";
+#else
+ const fs::path app=root/"resources",dest=root/"pkg";
+#endif
+ auto data=verified_catalog(app,app/"homebrew.json",app/"homebrew.sig",true);
+ std::unique_ptr<json_object,decltype(&json_object_put)> j(json_tokener_parse(data.c_str()),json_object_put);
+ require(bool(j),"Ошибка каталога");
+ auto* arr=field(j.get(),"items",json_type_array);
+ Item item;
+ for(size_t i=0;i<json_object_array_length(arr);++i){
+    auto x=parse(json_object_array_get_idx(arr,i));
+    if(x.id==id){item=x;break;}
+ }
+ require(item.id==id&&firmware(fw)>=firmware(item.fw),"Пакет несовместим");
+ const auto src=root/"packages"/(id+".pkg"),target=dest/(id+".pkg");
+ require(io::size(src)==uint64_t(item.size)&&sha256(src)==item.sha,"Файл изменился после загрузки");
+ std::ifstream in(src,std::ios::binary);
+ char header[100]{};
+ in.read(header,sizeof(header));
+ require(in&&std::memcmp(header,"\x7f" "CNT",4)==0&&S(header+64,36).substr(7,9)==id,"Не совпадает идентификатор PKG");
+ in.seekg(0);
+ io::directory(dest);
+ if(io::exists(target)){
+    require(io::size(target)==uint64_t(item.size)&&sha256(target)==item.sha,"В папке уже есть другой PKG");
+    return;
+ }
+ if(auto free=io::space(dest))require(*free>=uint64_t(item.size),"Недостаточно места");
+ // Write a new file under our own root, then rename across directories on /data.
+ auto tmp=root/"packages"/(id+".exporting");
+ int fd=::open(tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
+ require(fd>=0,"Не удалось создать копию");
+ try{
+    std::vector<char> buf(64*1024);
+    while(in.read(buf.data(),buf.size())||in.gcount()){
+        auto n=in.gcount();require(::write(fd,buf.data(),n)==n,"Ошибка записи PKG");
+    }
+    require(in.eof()&&!in.bad()&&::fsync(fd)==0,"Ошибка сохранения PKG");
+    ::close(fd);fd=-1;
+    require(sha256(tmp)==item.sha&&!io::exists(target),"Копия не прошла проверку");
+    fs::rename(tmp,target);
+ }catch(...){if(fd>=0)::close(fd);::unlink(tmp.c_str());throw;}
+}
+
 static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
  auto x=get(d,id);
  require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
@@ -307,6 +358,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="enqueue"&&n==3)enqueue(d,a[1],a[2]);
  else if(cmd=="queue"&&n==1)queue_list(d);
  else if(cmd=="fetch"&&n==2)run(d,root,a[1],progress);
+ else if(cmd=="export-pkg"&&n==3)export_package(d,root,a[1],a[2]);
  else if(cmd=="fetch-all"&&n==1)return fetch_all(d,root)?1:0;
  else if(cmd=="recover"&&n==1)recover(d,root);
  else if(cmd=="storage"&&n==1)storage(root);
@@ -332,7 +384,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {
