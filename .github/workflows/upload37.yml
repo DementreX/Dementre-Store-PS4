@@ -1,0 +1,27 @@
+name: Upload signed R37 assets
+on:
+  push:
+    branches: [release/r37-489742132]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and attach to R37 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api repos/DementreX/Dementre-Store-PS4/releases/489742132 --jq '[.tag_name,.draft] | @tsv')" = "$(printf 'v0.6.32\ttrue')"
+          sha256sum -c <<'HASHES'
+          87fa6dea0987c204d88d738860e6a9de830ba08a6253edbc39f8d57e2c4f91a2  Dementre-Store-PS4.pkg
+          759521ba8df722110f1053c2602ecb30e0dd94bb18b5660009588872b8cac03f  dementre-update.json
+          eb436c1c45fae8705fe228d74ffdbe114690c47d6c53ca1d2356948a66b83620  dementre-update.sig
+          HASHES
+          for file in Dementre-Store-PS4.pkg dementre-update.json dementre-update.sig; do
+            gh api "https://uploads.github.com/repos/DementreX/Dementre-Store-PS4/releases/489742132/assets?name=$file" --input "$file" -H "Content-Type: application/octet-stream" --jq .name
+          done
