@@ -100,17 +100,21 @@ static void check_database(DB& d){
 static void schema(DB& d){d.exec("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT NOT NULL,version TEXT NOT NULL,fw TEXT NOT NULL,license TEXT NOT NULL,kind TEXT NOT NULL,uri TEXT NOT NULL,sha TEXT NOT NULL,size INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY REFERENCES items(id),state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');");}
 static Item parse(json_object* j){require(j&&json_object_get_type(j)==json_type_object,"entry must be object");Item x{str(j,"id"),str(j,"title"),str(j,"version"),str(j,"min_fw"),str(j,"license"),str(j,"kind"),str(j,"uri"),str(j,"sha256"),json_object_get_int64(field(j,"size",json_type_int))};require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");firmware(x.fw);require(match(x.sha,"[0-9a-f]{64}"),"invalid SHA-256");require(x.size>=4,"invalid size");require(x.kind=="local"||x.kind=="https"||x.kind=="torrent"||x.kind=="magnet","unsupported kind");if(x.kind=="https")require(x.uri.rfind("https://",0)==0,"HTTPS required");if(x.kind=="magnet")require(x.uri.rfind("magnet:?",0)==0,"invalid magnet");if(x.kind=="local"||x.kind=="torrent")require(fs::path(x.uri).is_absolute(),"local source requires absolute path");return x;}
 static S read_bounded(const fs::path& path,size_t limit){return io::read(path,limit);}
-static void import_bytes(DB& d,const S& bytes){
+static void import_bytes(DB& d,const S& bytes,bool builtin=false){
  auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);
  require(bool(tok),"JSON parser init");json_tokener_set_flags(tok.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
  std::unique_ptr<json_object,decltype(&json_object_put)> j(json_tokener_parse_ex(tok.get(),bytes.data(),static_cast<int>(bytes.size())),json_object_put);
  require(json_tokener_get_error(tok.get())==json_tokener_success && json_tokener_get_parse_end(tok.get())==bytes.size(),"invalid catalog JSON");
-require(j&&json_object_get_type(j.get())==json_type_object,"invalid JSON");require(json_object_get_int(field(j.get(),"schema",json_type_int))==1,"unsupported schema");auto arr=field(j.get(),"items",json_type_array);require(json_object_array_length(arr)<=10000,"too many entries");d.exec("BEGIN IMMEDIATE");try{for(size_t i=0;i<json_object_array_length(arr);++i){auto x=parse(json_object_array_get_idx(arr,i));St s(d,"INSERT INTO items VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,version=excluded.version,fw=excluded.fw,license=excluded.license,kind=excluded.kind,uri=excluded.uri,sha=excluded.sha,size=excluded.size WHERE NOT EXISTS(SELECT 1 FROM queue WHERE queue.id=excluded.id)");s.set(1,x.id);s.set(2,x.title);s.set(3,x.version);s.set(4,x.fw);s.set(5,x.license);s.set(6,x.kind);s.set(7,x.uri);s.set(8,x.sha);s.set(9,x.size);s.step();require(sqlite3_changes(d.p)==1,"entry already queued; remove queue entry first: "+x.id);}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}}
+require(j&&json_object_get_type(j.get())==json_type_object,"invalid JSON");require(json_object_get_int(field(j.get(),"schema",json_type_int))==1,"unsupported schema");auto arr=field(j.get(),"items",json_type_array);require(json_object_array_length(arr)<=10000,"too many entries");d.exec("BEGIN IMMEDIATE");try{for(size_t i=0;i<json_object_array_length(arr);++i){auto x=parse(json_object_array_get_idx(arr,i));
+ if(builtin&&x.id!="OTYR00001"&&x.id!="JZEP01994"&&x.id!="PSYD00001")continue;
+ St s(d,"INSERT INTO items(id,title,version,fw,license,kind,uri,sha,size) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,version=excluded.version,fw=excluded.fw,license=excluded.license,kind=excluded.kind,uri=excluded.uri,sha=excluded.sha,size=excluded.size WHERE NOT EXISTS(SELECT 1 FROM queue WHERE queue.id=excluded.id)");s.set(1,x.id);s.set(2,x.title);s.set(3,x.version);s.set(4,x.fw);s.set(5,x.license);s.set(6,x.kind);s.set(7,x.uri);s.set(8,x.sha);s.set(9,x.size);s.step();if(builtin&&!sqlite3_changes(d.p))continue;
+ St origin(d,"UPDATE items SET catalog_origin=? WHERE id=?");origin.set(1,builtin?"builtin":"inbox");origin.set(2,x.id);
+ require(sqlite3_changes(d.p)==1,"entry already queued; remove queue entry first: "+x.id);origin.step();}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}}
 static void import(DB& d,const fs::path& path){import_bytes(d,read_bounded(path,8*1024*1024));}
-static void import_signed(DB& d,const fs::path& root,const fs::path& path,const fs::path& sigpath){
+static void import_signed(DB& d,const fs::path& root,const fs::path& path,const fs::path& sigpath,bool builtin=false){
  const auto bytes=read_bounded(path,8*1024*1024);const auto sig=read_bounded(sigpath,64);
  require(sig.size()==64,"expected raw 64-byte Ed25519 signature");
- const auto pem=read_bounded(root/"catalog-trust.pem",16384);
+ const auto pem=read_bounded(root/(builtin?"homebrew.pem":"catalog-trust.pem"),16384);
  auto bio=std::unique_ptr<BIO,decltype(&BIO_free)>(BIO_new_mem_buf(pem.data(),static_cast<int>(pem.size())),BIO_free);
  require(bool(bio),"key buffer init");
  auto key=std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)>(PEM_read_bio_PUBKEY(bio.get(),nullptr,nullptr,nullptr),EVP_PKEY_free);
@@ -118,7 +122,7 @@ static void import_signed(DB& d,const fs::path& root,const fs::path& path,const 
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
  require(ctx&&EVP_DigestVerifyInit(ctx.get(),nullptr,nullptr,nullptr,key.get())==1,"signature init failed");
  require(EVP_DigestVerify(ctx.get(),reinterpret_cast<const unsigned char*>(sig.data()),sig.size(),reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size())==1,"catalog signature invalid");
- import_bytes(d,bytes);
+ import_bytes(d,bytes,builtin);
 }
 static Item get(DB& d,const S& id){St s(d,"SELECT * FROM items WHERE id=?");s.set(1,id);require(s.step(),"unknown item");return {s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),s.str(7),s.num(8)};}
 static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"UPDATE queue SET state=?,error=? WHERE id=?");s.set(1,status);s.set(2,error);s.set(3,id);s.step();}
@@ -137,7 +141,31 @@ static void run(DB& d,const fs::path& root,const S& id){auto x=get(d,id);{St s(d
 #endif
 }state(d,id,"verifying");require(io::size(tmp)==static_cast<uint64_t>(x.size),"size mismatch");require(sha256(tmp)==x.sha,"SHA-256 mismatch");std::ifstream f(tmp,std::ios::binary);unsigned char magic[4]{};f.read(reinterpret_cast<char*>(magic),4);require(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"not a PS4 PKG header");f.close();fs::rename(tmp,dst);state(d,id,"verified");std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";}catch(const std::exception& e){state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;}}
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
-static void discover(DB& d,const S& location,bool remote){auto entries=parse_site(location,remote);discovered_schema(d);d.exec("BEGIN IMMEDIATE");try{St del(d,"DELETE FROM discovered WHERE source=?");del.set(1,location);del.step();for(const auto& x:entries){St s(d,"INSERT INTO discovered VALUES(?,?,?,?,?,?,?,?)");s.set(1,x.source);s.set(2,x.key);s.set(3,x.title);s.set(4,x.description);s.set(5,x.cover);s.set(6,x.title_id);s.set(7,x.version);s.set(8,x.min_fw);s.step();}d.exec("COMMIT");}catch(...){d.exec("ROLLBACK");throw;}std::cout<<"Metadata records: "<<entries.size()<<"; no download entries imported.\n";}
+static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries) {
+ d.exec("BEGIN IMMEDIATE");
+ try{
+    d.exec("CREATE TEMP TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY);DELETE FROM seen");
+    for(const auto& x:entries){
+        St mark(d,"INSERT INTO seen VALUES(?)");mark.set(1,x.key);mark.step();
+        St s(d,"INSERT INTO discovered(source,item_key,title,description,cover,title_id,version,fw,category,vr,developer,region,license,original,content_id,package_type) "
+               "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,item_key) DO UPDATE SET "
+               "title=excluded.title,description=excluded.description,cover=excluded.cover,title_id=excluded.title_id,"
+               "version=excluded.version,fw=excluded.fw,category=excluded.category,vr=excluded.vr,developer=excluded.developer,"
+               "region=excluded.region,license=excluded.license,original=excluded.original,content_id=excluded.content_id,package_type=excluded.package_type");
+        int i=0;
+        for(auto* val:{&location,&x.key,&x.title,&x.description,&x.cover,&x.title_id,&x.version,&x.min_fw,
+                      &x.category,&x.vr,&x.developer,&x.region,&x.license,&x.original,&x.content_id,&x.package_type})s.set(++i,*val);
+        s.step();
+    }
+    St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
+    del.set(1,location);del.step();
+    d.exec("COMMIT");
+ }catch(...){d.exec("ROLLBACK");throw;}
+ std::cout<<"Metadata records: "<<entries.size()<<"; no download entries imported.\n";
+}
+static void discover(DB& d,const S& location,bool remote){
+ save_metadata(d,location,parse_site(location,remote));
+}
 static void list_discovered(DB& d,const S& query){discovered_schema(d);St s(d,"SELECT title,title_id,version,fw,source FROM discovered WHERE instr(lower(title),lower(?))>0 OR ?='' ORDER BY title,source");s.set(1,query);s.set(2,query);while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.str(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\n';}
 
 // A single writer protects package staging and queue transitions on Linux.
@@ -160,8 +188,8 @@ static bool migrate(DB& d) {
  check_database(d);
  int rev=0;
  {St q(d,"PRAGMA user_version");require(q.step(),"SQLite: версия схемы");rev=q.num(0);}
- require(rev<=1,"SQLite: база создана более новой версией");
- if(rev==1)return false;
+ require(rev<=2,"SQLite: база создана более новой версией");
+ if(rev==2)return false;
  d.exec("BEGIN IMMEDIATE");
  try{
     schema(d);source_schema(d);discovered_schema(d);
@@ -170,7 +198,12 @@ static bool migrate(DB& d) {
            "CREATE INDEX IF NOT EXISTS idx_jobs ON queue(state);"
            "CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
            "CREATE TABLE IF NOT EXISTS sync_history(id INTEGER PRIMARY KEY, source TEXT NOT NULL, ok INTEGER NOT NULL, at INTEGER NOT NULL);"
-           "PRAGMA user_version=1; COMMIT;");
+           "ALTER TABLE items ADD COLUMN catalog_origin TEXT NOT NULL DEFAULT 'inbox';");
+    for(auto name:{"category","vr","developer","region","license","original","content_id","package_type"})
+        d.exec((S("ALTER TABLE discovered ADD COLUMN ")+name+" TEXT NOT NULL DEFAULT ''").c_str());
+    d.exec("ALTER TABLE sources ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;"
+           "CREATE INDEX IF NOT EXISTS idx_category ON discovered(category,vr);"
+           "PRAGMA user_version=2; COMMIT;");
  }catch(...){d.exec("ROLLBACK");throw;}
  d.save();
  return true;
@@ -195,10 +228,13 @@ static void source_enable(DB& d,const S& name,bool enabled){St s(d,"UPDATE sourc
 static void source_list(DB& d){St s(d,"SELECT name,kind,enabled,location,last_sync,last_error FROM sources ORDER BY name");while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.num(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\t'<<s.str(5)<<'\n';}
 static int source_sync(DB& d,const S& name){
  struct Source{S name,kind,location;};std::vector<Source> all;
- {St s(d,"SELECT name,kind,location FROM sources WHERE enabled=1 AND (?='' OR name=?) ORDER BY name");s.set(1,name);s.set(2,name);while(s.step())all.push_back({s.str(0),s.str(1),s.str(2)});}
+ {St s(d,"SELECT name,kind,location FROM sources WHERE enabled=1 AND (?='' OR name=?) ORDER BY priority DESC,name");s.set(1,name);s.set(2,name);while(s.step())all.push_back({s.str(0),s.str(1),s.str(2)});}
  if(!name.empty())require(!all.empty(),"source missing or disabled");
  int failures=0;
  for(const auto& x:all){S error;try{discover(d,x.location,x.kind=="https");}catch(const std::exception& e){error=e.what();++failures;}
+ St history(d,"INSERT INTO sync_history(source,ok,at) VALUES(?,?,strftime('%s','now'))");
+ history.set(1,x.name);history.set(2,int64_t(error.empty()));history.step();
+ d.exec("DELETE FROM sync_history WHERE id <= (SELECT max(id)-500 FROM sync_history)");
  St s(d,"UPDATE sources SET last_sync=CASE WHEN ?='' THEN datetime('now') ELSE last_sync END,last_error=? WHERE name=?");s.set(1,error);s.set(2,error);s.set(3,x.name);s.step();std::cout<<x.name<<": "<<(error.empty()?"OK":error)<<'\n';}
  return failures;
 }
@@ -229,7 +265,16 @@ static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prot
 namespace dementre {
 static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
  require(!a.empty(),"missing command");const auto& cmd=a[0];auto n=a.size();
- if(cmd=="discover"&&n==2)discover(d,a[1],true);
+ if(cmd=="catalog-sync"&&n==1){
+    const S url="https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/ps4-index.html";
+#ifdef DEMENTRE_ORBIS
+    auto rows=parse_metadata(platform::nativeMetadata(url,2097152),"Dementre PS4");
+#else
+    auto rows=parse_site(url,true);
+#endif
+    save_metadata(d,"Dementre PS4",rows);
+ }
+ else if(cmd=="discover"&&n==2)discover(d,a[1],true);
  else if(cmd=="discover-file"&&n==2)discover(d,a[1],false);
  else if(cmd=="discovered"&&(n==1||n==2))list_discovered(d,n==2?a[1]:"");
  else if(cmd=="import"&&n==2)import(d,a[1]);
@@ -262,10 +307,28 @@ Result command(const fs::path& root,const std::vector<S>& args){
  DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
+Result bootstrap(const fs::path& root,const fs::path& resources) {
+ try {
+    io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
+    {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step()&&q.str(0)==DEMENTRE_VERSION)return {true,"Каталог готов"};}
+    const S name="Dementre PS4";
+    auto cards=parse_metadata(io::read(resources/"ps4-index.html",2*1024*1024),name);
+    import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
+    save_metadata(d,name,cards);
+    St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");q.set(1,DEMENTRE_VERSION);q.step();
+    d.save();return {true,"Каталог готов"};
+ }catch(const std::exception& e){return {false,e.what()};}
+}
 Snapshot snapshot(const fs::path& root){
  io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;
- {St s(d,"SELECT id,title,version,fw,kind,size FROM items ORDER BY title,id");while(s.step())v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)});}
- {St s(d,"SELECT title,title_id,version,fw,source FROM discovered ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)});}
+ {St s(d,"SELECT id,title,version,fw,kind,size,license,catalog_origin FROM items ORDER BY title,id");while(s.step()){
+    bool builtin=s.str(7)=="builtin";
+    v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});
+ }}
+ {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type "
+    "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
+    "ORDER BY title,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
+    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14)});}
  {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;

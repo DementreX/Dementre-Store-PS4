@@ -24,12 +24,119 @@ S url(const S& raw,const S& base){if(raw.empty())return {};auto p=xmlBuildURI(BA
 S id(S s){std::smatch m;static const std::regex r("(?:^|[^A-Za-z0-9])((?:CUSA|PPSA)[0-9]{5})(?:$|[^A-Za-z0-9])",std::regex::icase);if(!std::regex_search(s,m,r))return {};s=m[1];for(char& c:s)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return s;}
 S valid_version(S s){static const std::regex r("[0-9]{1,2}\\.[0-9]{2}");return std::regex_match(s,r)?s:S();}
 size_t append(char* p,size_t a,size_t b,void* context){auto& s=*static_cast<S*>(context);if(a&&b>limit/a)return 0;size_t n=a*b;if(n>limit-s.size())return 0;s.append(p,n);return n;}
-S fetch(const S& location){check(location.rfind("https://",0)==0,"HTTPS page required");dementre::initialize_network();std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);check(bool(c),"curl handle");S result;curl_easy_setopt(c.get(),CURLOPT_URL,location.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"DementreStore/0.2 metadata parser");curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&result);auto r=curl_easy_perform(c.get());if(r!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(r));long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);check(status==200,"expected HTTP 200; redirects not followed");char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);check(type&&(S(type).rfind("text/html",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"not an HTML page");return result;}
+S fetch(const S& location){check(location.rfind("https://",0)==0,"HTTPS page required");dementre::initialize_network();std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);check(bool(c),"curl handle");S result;curl_easy_setopt(c.get(),CURLOPT_URL,location.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"DementreStore/0.2 metadata parser");curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&result);auto r=curl_easy_perform(c.get());if(r!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(r));long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);check(status==200,"expected HTTP 200; redirects not followed");char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);check(type&&(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"Unsupported content type");return result;}
 S local(const S& location){std::ifstream f(location,std::ios::binary);check(bool(f),"cannot open HTML");S s(limit+1,'\0');f.read(s.data(),s.size());check(!f.bad(),"HTML read failed");s.resize(f.gcount());check(s.size()<=limit,"HTML exceeds 2 MiB");return s;}
 S jstr(json_object* j,const char* key){json_object* v=nullptr;if(j&&json_object_object_get_ex(j,key,&v)&&v&&json_object_get_type(v)==json_type_string)return clip(S(json_object_get_string(v),json_object_get_string_len(v)));return {};}
-void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source){g.title=clip(g.title,300);if(g.title.empty()||out.size()>=500)return;g.description=clip(g.description);g.cover=url(g.cover,source);g.title_id=id(g.title_id.empty()?g.title:g.title_id);g.version=valid_version(g.version);g.min_fw=valid_version(g.min_fw);g.source=source;g.key=g.title_id.empty()?g.title:g.title_id+"|"+g.title;for(const auto& x:out)if(x.key==g.key)return;out.push_back(std::move(g));}
-bool game_type(json_object* j){json_object* t=nullptr;if(!json_object_object_get_ex(j,"@type",&t)||!t)return false;auto match=[](json_object* v){if(!v||json_object_get_type(v)!=json_type_string)return false;S s=json_object_get_string(v);return s=="VideoGame"||s=="https://schema.org/VideoGame"||s=="http://schema.org/VideoGame";};if(json_object_get_type(t)==json_type_array){for(size_t i=0;i<json_object_array_length(t);++i)if(match(json_object_array_get_idx(t,i)))return true;return false;}return match(t);}
-void json_games(json_object* j,std::vector<GameMetadata>& out,const S& source,unsigned depth=0){if(!j||depth>32||out.size()>=500)return;if(json_object_get_type(j)==json_type_array){for(size_t i=0;i<json_object_array_length(j);++i)json_games(json_object_array_get_idx(j,i),out,source,depth+1);}else if(json_object_get_type(j)==json_type_object){if(game_type(j)){GameMetadata g;g.title=jstr(j,"name");g.description=jstr(j,"description");g.cover=jstr(j,"image");g.title_id=jstr(j,"identifier");g.version=jstr(j,"softwareVersion");add(out,std::move(g),source);}json_object_object_foreach(j,k,v){(void)k;json_games(v,out,source,depth+1);}}}
-void walk(xmlNode* n,std::vector<GameMetadata>& out,GameMetadata& page,const S& source,S& heading,S& doc_title,unsigned depth=0){if(depth>128)return;for(;n;n=n->next){if(n->type!=XML_ELEMENT_NODE)continue;if(tag(n,"meta")){S k=prop(n,"property");if(k.empty())k=prop(n,"name");S v=prop(n,"content");if(k=="og:title")page.title=v;else if(k=="og:description"||(k=="description"&&page.description.empty()))page.description=v;else if(k=="og:image")page.cover=v;}if(tag(n,"h1")&&heading.empty())heading=clip(content(n));if(tag(n,"title")&&doc_title.empty())doc_title=clip(content(n));S title=prop(n,"data-game-title");if(!title.empty()){GameMetadata g;g.title=title;g.description=prop(n,"data-description");g.cover=prop(n,"data-cover");g.title_id=prop(n,"data-title-id");g.version=prop(n,"data-version");g.min_fw=prop(n,"data-min-fw");add(out,std::move(g),source);}if(tag(n,"script")&&prop(n,"type")=="application/ld+json"){auto s=content(n);auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);if(tok){auto obj=std::unique_ptr<json_object,decltype(&json_object_put)>(json_tokener_parse_ex(tok.get(),s.data(),static_cast<int>(s.size())),json_object_put);if(json_tokener_get_error(tok.get())==json_tokener_success)json_games(obj.get(),out,source);}}walk(n->children,out,page,source,heading,doc_title,depth+1);}}
+void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
+    g.title=clip(g.title,300);
+    if(g.title.empty()||out.size()>=500)return;
+    g.description=clip(g.description);g.cover=url(g.cover,source);
+    g.title_id=id(g.title_id.empty()?g.title:g.title_id);
+    g.version=valid_version(g.version);g.min_fw=valid_version(g.min_fw);
+    g.source=source;
+    if(g.category!="GAME"&&g.category!="UTILITY"&&g.category!="VR_GAME")g.category="UNKNOWN";
+    if(g.vr!="optional"&&g.vr!="required")g.vr.clear();
+    if(g.title.find("[PS VR Only]")!=S::npos)g.vr="required";
+    if(!g.vr.empty()||g.title.find(" PSVR ")!=S::npos||g.title.find("[PS VR]")!=S::npos||
+       g.title.find(" VR ")!=S::npos||(g.title.size()>3&&g.title.substr(g.title.size()-3)==" VR"))
+        g.category="VR_GAME";
+    else if(g.category=="UNKNOWN"&&g.title_id.rfind("CUSA",0)==0)g.category="GAME";
+    g.key=g.title_id.empty()?g.title:g.title_id;
+    g.key+="|"+g.version+"|"+g.region+"|"+g.package_type;
+    for(const auto& x:out)if(x.key==g.key)return;
+    out.push_back(std::move(g));
 }
-std::vector<GameMetadata> parse_site(const std::string& location,bool remote){auto html=remote?fetch(location):local(location);check(!html.empty(),"empty HTML");std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)> doc(htmlReadMemory(html.data(),static_cast<int>(html.size()),nullptr,nullptr,HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING|HTML_PARSE_COMPACT),xmlFreeDoc);check(bool(doc),"HTML parse failed");std::vector<GameMetadata> out;GameMetadata page;S heading,doc_title;walk(xmlDocGetRootElement(doc.get()),out,page,location,heading,doc_title);if(out.empty()){if(page.title.empty())page.title=heading.empty()?doc_title:heading;add(out,std::move(page),location);}check(!out.empty(),"no metadata found");return out;}
+bool game_type(json_object* j){if(!j||!json_object_is_type(j,json_type_object))return false;json_object* t=nullptr;if(!json_object_object_get_ex(j,"@type",&t)||!t)return false;auto match=[](json_object* v){if(!v||json_object_get_type(v)!=json_type_string)return false;S s=json_object_get_string(v);return s=="VideoGame"||s=="https://schema.org/VideoGame"||s=="http://schema.org/VideoGame";};if(json_object_get_type(t)==json_type_array){for(size_t i=0;i<json_object_array_length(t);++i)if(match(json_object_array_get_idx(t,i)))return true;return false;}return match(t);}
+void json_games(json_object* j,std::vector<GameMetadata>& out,const S& source,unsigned depth=0){if(!j||depth>32||out.size()>=500)return;if(json_object_get_type(j)==json_type_array){for(size_t i=0;i<json_object_array_length(j);++i)json_games(json_object_array_get_idx(j,i),out,source,depth+1);}else if(json_object_get_type(j)==json_type_object){if(game_type(j)){GameMetadata g;g.title=jstr(j,"name");g.description=jstr(j,"description");g.cover=jstr(j,"image");g.title_id=jstr(j,"identifier");g.version=jstr(j,"softwareVersion");g.category="GAME";add(out,std::move(g),source);}json_object_object_foreach(j,k,v){(void)k;json_games(v,out,source,depth+1);}}}
+void walk(xmlNode* n,std::vector<GameMetadata>& out,GameMetadata& page,const S& source,S& heading,S& doc_title,unsigned depth=0){if(depth>128)return;for(;n;n=n->next){if(n->type!=XML_ELEMENT_NODE)continue;if(tag(n,"meta")){S k=prop(n,"property");if(k.empty())k=prop(n,"name");S v=prop(n,"content");if(k=="og:title")page.title=v;else if(k=="og:description"||(k=="description"&&page.description.empty()))page.description=v;else if(k=="og:image")page.cover=v;}if(tag(n,"h1")&&heading.empty())heading=clip(content(n));if(tag(n,"title")&&doc_title.empty())doc_title=clip(content(n));S title=prop(n,"data-game-title");if(!title.empty()){GameMetadata g;g.title=title;g.description=prop(n,"data-description");g.cover=prop(n,"data-cover");g.title_id=prop(n,"data-title-id");g.version=prop(n,"data-version");g.min_fw=prop(n,"data-min-fw");g.category=prop(n,"data-category");g.vr=prop(n,"data-vr");g.developer=prop(n,"data-developer");g.region=prop(n,"data-region");g.package_type=prop(n,"data-package-type");add(out,std::move(g),source);}if(tag(n,"script")&&prop(n,"type")=="application/ld+json"){auto s=content(n);auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);if(tok){auto obj=std::unique_ptr<json_object,decltype(&json_object_put)>(json_tokener_parse_ex(tok.get(),s.data(),static_cast<int>(s.size())),json_object_put);if(json_tokener_get_error(tok.get())==json_tokener_success)json_games(obj.get(),out,source);}}walk(n->children,out,page,source,heading,doc_title,depth+1);}}
+}
+namespace {
+using Json=std::unique_ptr<json_object,decltype(&json_object_put)>;
+S nested(json_object* obj,const char* key,const char* field) {
+    json_object* value=nullptr;
+    return json_object_object_get_ex(obj,key,&value)&&json_object_is_type(value,json_type_object)?jstr(value,field):S();
+}
+void jsonRecord(json_object* obj,const S& source,std::vector<GameMetadata>& out) {
+    if(!json_object_is_type(obj,json_type_object))return;
+    GameMetadata g;
+    g.title=jstr(obj,"title");g.description=jstr(obj,"description");
+    g.title_id=jstr(obj,"title_id");g.version=jstr(obj,"version");g.min_fw=jstr(obj,"min_fw");
+    g.cover=jstr(obj,"cover");g.developer=jstr(obj,"developer");g.vr=jstr(obj,"vr");
+    g.category=jstr(obj,"category");g.region=jstr(obj,"region");g.license=jstr(obj,"license");
+    g.original=jstr(obj,"original");g.content_id=jstr(obj,"content_id");g.package_type=jstr(obj,"package_type");
+    if(source.rfind("https://api.github.com/",0)==0) {
+        json_object* flag=nullptr;
+        if(json_object_object_get_ex(obj,"draft",&flag)&&json_object_get_boolean(flag))return;
+        auto name=jstr(obj,"full_name");
+        g.title=name.empty()?jstr(obj,"name"):name;
+        auto tag=jstr(obj,"tag_name");
+        if(g.title.empty())g.title=tag;
+        g.developer=nested(obj,"owner","login");g.license=nested(obj,"license","spdx_id");
+        if(!tag.empty()){
+            g.developer=nested(obj,"author","login");
+            bool pre=json_object_object_get_ex(obj,"prerelease",&flag)&&json_object_get_boolean(flag);
+            g.description=(pre?"Предварительная ":"Релиз ")+tag+" "+jstr(obj,"body");
+            g.version=tag[0]=='v'?tag.substr(1):tag;
+        }
+    }
+    add(out,std::move(g),source);
+}
+void xmlRecords(xmlNode* node,const S& location,std::vector<GameMetadata>& out,unsigned depth=0) {
+    if(depth>32)return;
+    for(;node&&out.size()<500;node=node->next) {
+        if(node->type!=XML_ELEMENT_NODE)continue;
+        if(tag(node,"item")||tag(node,"entry")||tag(node,"game")){
+            GameMetadata g;
+            for(auto* c=node->children;c;c=c->next) {
+                if(tag(c,"title")||tag(c,"name"))g.title=content(c);
+                if(tag(c,"summary")||tag(c,"description"))g.description=content(c);
+                if(tag(c,"version"))g.version=content(c);
+                if(tag(c,"title_id"))g.title_id=content(c);
+                if(tag(c,"developer"))g.developer=clip(content(c),256);
+                if(tag(c,"category"))g.category=content(c);
+                if(tag(c,"vr"))g.vr=content(c);
+                if(tag(c,"cover"))g.cover=content(c);
+            }
+            add(out,std::move(g),location);
+        }else xmlRecords(node->children,location,out,depth+1);
+    }
+}
+}
+std::vector<GameMetadata> parse_metadata(const std::string& html,const std::string& location) {
+ check(!html.empty()&&html.size()<=limit&&html.find('\0')==S::npos,"Invalid metadata size or encoding");
+ auto pos=html.find_first_not_of(" \r\n\t");check(pos!=S::npos,"Empty metadata");
+ std::vector<GameMetadata> out;
+ if(html[pos]=='{'||html[pos]=='[') {
+    auto t=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);
+    check(bool(t),"JSON initialization failed");
+    json_tokener_set_flags(t.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+    Json data(json_tokener_parse_ex(t.get(),html.data(),static_cast<int>(html.size())),json_object_put);
+    check(data&&json_tokener_get_error(t.get())==json_tokener_success&&json_tokener_get_parse_end(t.get())==html.size(),"Invalid JSON");
+    auto* items=data.get();
+    if(json_object_is_type(items,json_type_object)){
+        json_object* arr=nullptr;
+        if(json_object_object_get_ex(items,"items",&arr))items=arr;
+    }
+    if(json_object_is_type(items,json_type_array)){
+        check(json_object_array_length(items)<=500,"Too many items");
+        for(size_t i=0;i<json_object_array_length(items);++i)jsonRecord(json_object_array_get_idx(items,i),location,out);
+    }else jsonRecord(items,location,out);
+    if(out.empty())json_games(data.get(),out,location);
+ }else if(html.compare(pos,5,"<?xml")==0||html.compare(pos,4,"<rss")==0||html.compare(pos,5,"<feed")==0||
+          html.compare(pos,6,"<games")==0||html.compare(pos,8,"<catalog")==0) {
+    check(html.find("<!DOCTYPE")==S::npos&&html.find("<!ENTITY")==S::npos,"DTD forbidden");
+    std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)> doc(xmlReadMemory(html.data(),html.size(),nullptr,"UTF-8",XML_PARSE_NONET|XML_PARSE_NOERROR|XML_PARSE_NOWARNING),xmlFreeDoc);
+    check(doc&&!doc->intSubset&&!doc->extSubset,"Invalid XML");
+    xmlRecords(xmlDocGetRootElement(doc.get()),location,out);
+ }else {
+    std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)> doc(htmlReadMemory(html.data(),html.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING|HTML_PARSE_COMPACT),xmlFreeDoc);
+    check(bool(doc),"HTML parse failed");
+    GameMetadata page;S heading,doc_title;
+    walk(xmlDocGetRootElement(doc.get()),out,page,location,heading,doc_title);
+    if(out.empty()){if(page.title.empty())page.title=heading.empty()?doc_title:heading;add(out,std::move(page),location);}
+ }
+ check(!out.empty(),"no metadata found");return out;
+}
+std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
+ return parse_metadata(remote?fetch(location):local(location),location);
+}

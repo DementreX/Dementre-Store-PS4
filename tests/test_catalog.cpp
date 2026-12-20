@@ -1,0 +1,25 @@
+#include "store.hpp"
+#include "site_parser.hpp"
+#include <chrono>
+#include <stdexcept>
+using namespace dementre;
+void check(bool v){if(!v)throw std::runtime_error("catalog regression");}
+int main(int argc,char** argv){
+    namespace fs=std::filesystem;
+    auto path=fs::temp_directory_path()/("store-catalog-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(argc==2&&bootstrap(path,argv[1]).ok);
+    auto data=snapshot(path);
+    check(data.games.size()==3&&data.discovered.size()>=100);
+    check(bootstrap(path,argv[1]).ok&&snapshot(path).games.size()==3);
+    check(!command(path,{"enqueue","CUSA24899","12.02"}).ok);
+    auto xml=parse_metadata("<games><game><title>Demo</title><category>GAME</category><vr>optional</vr></game></games>","file");
+    check(xml.size()==1&&xml.front().vr=="optional"&&xml.front().category=="VR_GAME");
+    check(parse_metadata("<rss><channel><item><title>Тест</title></item></channel></rss>","file")[0].title=="Тест");
+    check(parse_metadata(R"({"items":[{"title":"Test","category":"UTILITY","developer":"Demo"}]})","file")[0].category=="UTILITY");
+    auto gh=parse_metadata(R"([{"tag_name":"v1.02","name":"Demo","draft":false,"prerelease":true},{"draft":true,"name":"X"}])","https://api.github.com/repos/example/demo/releases");
+    check(gh.size()==1&&gh[0].version=="1.02");
+    for(auto bad:{"<?xml version='1.0'?><!DOCTYPE x><rss/>","{invalid","[]","<games/>"}){
+        bool failed=false;try{parse_metadata(bad,"file");}catch(...){failed=true;}check(failed);
+    }
+    fs::remove_all(path);
+}
