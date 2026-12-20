@@ -108,7 +108,7 @@ void draw(SDL_Renderer* r,const UiModel& m){
  SDL_RenderPresent(r);
 }
 struct Work{Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
-Work perform(const std::filesystem::path& root,const Command& args,Device device={}){
+Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer){
  Work w;
  try {
     if(args[0]=="diagnostics"){
@@ -116,7 +116,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         w.result={true,"Отчёт сохранён. Результаты под списком тестов"};
         return w;
     }
-    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args);
+    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
     w.data=snapshot(root);
  }catch(const std::exception& e){w.result={false,e.what()};}
  return w;
@@ -150,6 +150,7 @@ int main(int argc,char** argv){try{
  bool fallback=!nativeActive&&SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
  s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
+ Transfer transfer;std::string active;
  std::future<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
@@ -158,8 +159,9 @@ int main(int argc,char** argv){try{
         if(args.front()=="export"){
             log.exportTo("/mnt/usb0");m.status="Экспорт завершён";return;
         }
+        transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         m.busy=true;m.status="Выполняется запрос";
-        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error});
+        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer);
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.
@@ -191,10 +193,20 @@ int main(int argc,char** argv){try{
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
   }
   if(close_requested&&!m.busy)break;
+  if(m.busy&&transfer.total){
+    if(close_requested)transfer.pause=true;
+    auto b=transfer.bytes.load(),speed=transfer.speed.load();
+    m.status=active+"  "+std::to_string(int(100.0*b/transfer.total.load()))+"%   "+
+       std::to_string(b/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с  Крест - пауза   Квадрат - отмена";
+  }
   const Uint8* k=SDL_GetKeyboardState(nullptr);
   for(unsigned i=0;i<keys.size();++i){
     bool down=k[keys[i]]||input[i]||(!nativeActive&&s.pad&&i<buttons.size()&&SDL_GameControllerGetButton(s.pad,buttons[i]));
     if(edges.pressed(i,down,now)&&!close_requested){
+        if(m.busy&&transfer.total&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
+            if(i==4){transfer.pause=true;continue;}
+            if(i==5){transfer.cancel=true;continue;}
+        }
         auto a=m.input(static_cast<Input>(i));if(a)start(*a);
     }
   }

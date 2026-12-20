@@ -1,4 +1,5 @@
 #pragma once
+#include "transfer.hpp"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -12,6 +13,6 @@ struct Result {bool ok=false; std::string message;};
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);
 Snapshot snapshot(const std::filesystem::path& root);
-Result command(const std::filesystem::path& root,const std::vector<std::string>& args);
+Result command(const std::filesystem::path& root,const std::vector<std::string>& args,Transfer* transfer=nullptr);
 int cli(int argc,char** argv);
 }

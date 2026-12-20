@@ -127,13 +127,36 @@ static void import_signed(DB& d,const fs::path& root,const fs::path& path,const 
 static Item get(DB& d,const S& id){St s(d,"SELECT * FROM items WHERE id=?");s.set(1,id);require(s.step(),"unknown item");return {s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),s.str(7),s.num(8)};}
 static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"UPDATE queue SET state=?,error=? WHERE id=?");s.set(1,status);s.set(2,error);s.set(3,id);s.step();}
 static S sha256(const fs::path& p){std::ifstream f(p,std::ios::binary);require(bool(f),"cannot read package");auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA init");char b[65536];while(f.read(b,sizeof b)||f.gcount()){require(EVP_DigestUpdate(ctx.get(),b,static_cast<size_t>(f.gcount()))==1,"SHA update");}require(f.eof()&&!f.bad(),"read error");unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;require(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"SHA final");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);return s.str();}
-struct Sink{std::ofstream f;uint64_t left;};
-static size_t write_cb(char* ptr,size_t a,size_t b,void* arg){auto& s=*static_cast<Sink*>(arg);if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>s.left)return 0;s.f.write(ptr,n);if(!s.f)return 0;s.left-=n;return n;}
-static void https(const Item& x,const fs::path& dst){dementre::initialize_network();auto c=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>(curl_easy_init(),curl_easy_cleanup);require(bool(c),"curl init");Sink sink{std::ofstream(dst,std::ios::binary|std::ios::trunc),static_cast<uint64_t>(x.size)};require(bool(sink.f),"cannot open staging file");curl_easy_setopt(c.get(),CURLOPT_URL,x.uri.c_str());curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_REDIR_PROTOCOLS_STR,"https");curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,1L);curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,5L);curl_easy_setopt(c.get(),CURLOPT_FAILONERROR,1L);curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,30L);curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);if(const char* ca=std::getenv("DEMENTRE_CA_BUNDLE"))curl_easy_setopt(c.get(),CURLOPT_CAINFO,ca);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_TIME,60L);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,write_cb);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&sink);auto r=curl_easy_perform(c.get());require(r==CURLE_OK,curl_easy_strerror(r));long status=0;require(curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status)==CURLE_OK&&status==200,"expected HTTP 200");sink.f.close();require(bool(sink.f)&&sink.left==0,"incomplete download");}
 #ifdef DEMENTRE_TORRENT
 void torrent_download(const S&,bool,const fs::path&,int64_t);
 #endif
-static void run(DB& d,const fs::path& root,const S& id){auto x=get(d,id);{St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");require(s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}auto dir=root/"packages";io::directory(dir);auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size),"insufficient space");auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");require(!io::exists(dst),"destination exists; inspect manually");require(!io::exists(tmp),"staging exists; recover or inspect manually");state(d,id,"downloading");d.save();try{if(x.kind=="local"){require(fs::is_regular_file(x.uri)&&fs::file_size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");fs::copy_file(x.uri,tmp,fs::copy_options::overwrite_existing);}else if(x.kind=="https")https(x,tmp);else{
+static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
+ auto x=get(d,id);
+ require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
+ bool resume=false;
+ {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
+  resume=s.str(0)=="paused"&&x.kind=="https";
+  require(resume||s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}
+ auto dir=root/"packages";io::directory(dir);
+ auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
+ require(!io::exists(dst),"destination exists; inspect manually");
+ require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
+ uint64_t offset=resume?io::size(tmp):0;
+ require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
+ auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
+ state(d,id,"downloading");d.save();
+ try{
+    if(x.kind=="local"){
+        require(io::size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");
+        fs::copy_file(x.uri,tmp);
+    }else if(x.kind=="https"){
+        dementre::Transfer local;
+        auto result=dementre::download(x.uri,tmp,x.size,offset,progress?*progress:local);
+        if(result==dementre::DownloadResult::Paused){state(d,id,"paused");return;}
+        if(result==dementre::DownloadResult::Cancelled){
+            fs::remove(tmp);state(d,id,"queued");return;
+        }
+    }else{
 #ifdef DEMENTRE_TORRENT
  torrent_download(x.uri,x.kind=="magnet",tmp,x.size);
 #else
@@ -251,6 +274,7 @@ static void recover(DB& d,const fs::path& root){
  std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state IN ('downloading','verifying')");while(s.step())ids.push_back(s.str(0));}
  for(const auto& id:ids){auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
   if(io::exists(dst)&&io::size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
+  if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
   state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");
  }
@@ -263,7 +287,7 @@ static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prot
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
-static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
+static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer* progress){
  require(!a.empty(),"missing command");const auto& cmd=a[0];auto n=a.size();
  if(cmd=="catalog-sync"&&n==1){
     const S url="https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/ps4-index.html";
@@ -282,7 +306,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
  else if(cmd=="list"&&(n==1||n==2))list_items(d,n==2?a[1]:"");
  else if(cmd=="enqueue"&&n==3)enqueue(d,a[1],a[2]);
  else if(cmd=="queue"&&n==1)queue_list(d);
- else if(cmd=="fetch"&&n==2)run(d,root,a[1]);
+ else if(cmd=="fetch"&&n==2)run(d,root,a[1],progress);
  else if(cmd=="fetch-all"&&n==1)return fetch_all(d,root)?1:0;
  else if(cmd=="recover"&&n==1)recover(d,root);
  else if(cmd=="storage"&&n==1)storage(root);
@@ -292,11 +316,15 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a){
  else if(cmd=="source-enable"&&n==3){require(a[2]=="0"||a[2]=="1","use 0 or 1");source_enable(d,a[1],a[2]=="1");}
  else if(cmd=="source-sync"&&(n==1||n==2))return source_sync(d,n==2?a[1]:"")?1:0;
  else if(cmd=="source-remove"&&n==2)source_remove(d,a[1]);
- else if(cmd=="remove"&&n==2){St s(d,"DELETE FROM queue WHERE id=? AND state NOT IN ('downloading','verifying')");s.set(1,a[1]);s.step();require(sqlite3_changes(d.p)==1,"not removable");}
+ else if(cmd=="remove"&&n==2){
+    require(match(a[1],"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
+    {St q(d,"SELECT state FROM queue WHERE id=?");q.set(1,a[1]);
+     if(q.step()&&q.str(0)=="paused")fs::remove(root/"packages"/(a[1]+".part"));}
+    St s(d,"DELETE FROM queue WHERE id=? AND state NOT IN ('downloading','verifying')");s.set(1,a[1]);s.step();require(sqlite3_changes(d.p)==1,"not removable");}
  else throw std::runtime_error("invalid command or arguments");
  return 0;
 }
-Result command(const fs::path& root,const std::vector<S>& args){
+Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress){
  try{io::directory(root);StoreLock lock(root);
  if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
  bool check=args[0]=="update-toggle";auto p=root/(check?"updates.enabled":"updates.auto-download");
@@ -304,7 +332,7 @@ Result command(const fs::path& root,const std::vector<S>& args){
  std::ofstream f(p);require(bool(f),"Cannot save update setting");f<<"1\n";f.close();require(bool(f),"Cannot save update setting");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {

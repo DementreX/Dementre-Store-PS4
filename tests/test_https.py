@@ -1,8 +1,14 @@
-import hashlib,http.server,json,os,pathlib,ssl,subprocess,sys,tempfile,threading
+import sqlite3,hashlib,http.server,json,os,pathlib,ssl,subprocess,sys,tempfile,threading
 exe=sys.argv[1]
 payload=b'\x7fCNT'+b'TEST ONLY - NOT INSTALLABLE'*2048
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path=='/range':
+            assert self.headers['Range']=='bytes=101-'
+            self.send_response(206)
+            self.send_header('Content-Range',f'bytes 101-{len(payload)-1}/{len(payload)}')
+            self.send_header('Content-Length',str(len(payload)-101))
+            self.end_headers();self.wfile.write(payload[101:]);return
         if self.path=='/redirect':
             self.send_response(302);self.send_header('Location','/ok');self.end_headers();return
         if self.path=='/downgrade':
@@ -39,5 +45,12 @@ with tempfile.TemporaryDirectory() as t:
             assert dest.exists()==ok and not (root/'packages'/f'{name}.part').exists()
             if ok:assert dest.read_bytes()==payload
         q=run('queue');assert q.count('\tverified\t')==2 and q.count('\tfailed\t')==7
+        resume=dict(rows[0],id='resume',uri=base+'/range')
+        manifest.write_text(json.dumps({'schema':1,'items':[resume]}));run('import',manifest)
+        run('enqueue','resume','12.02')
+        with sqlite3.connect(root/'store.db') as d:d.execute("UPDATE queue SET state='downloading' WHERE id='resume'")
+        (root/'packages/resume.part').write_bytes(payload[:101])
+        run('recover');assert 'resume\tpaused' in run('queue')
+        run('fetch','resume');assert (root/'packages/resume.pkg').read_bytes()==payload
         print('PASS: TLS trusted and untrusted, hostname, HTTPS redirect, HTTP downgrade rejection, truncated transfer, oversized transfer, wrong hash, 404')
     finally:srv.shutdown();srv.server_close();thread.join()

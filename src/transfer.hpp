@@ -1,0 +1,16 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+namespace dementre {
+struct Transfer {
+    std::atomic<uint64_t> bytes{0},total{0},speed{0};
+    std::atomic<bool> pause{false},cancel{false};
+    uint64_t limit=0;
+    void reset(){bytes=0;total=0;speed=0;pause=false;cancel=false;}
+};
+enum class DownloadResult {Complete,Paused,Cancelled};
+DownloadResult download(const std::string& url,const std::filesystem::path& path,uint64_t size,
+                        uint64_t offset,Transfer& progress);
+}

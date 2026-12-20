@@ -180,7 +180,7 @@ std::optional<Command> UiModel::input(Input k){
  }
  if(tab==Tab::Queue){
     auto& j=data.jobs[selected];
-    if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"))return Command{"fetch",j.id};
+    if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"||j.state=="paused"))return Command{"fetch",j.id};
     if(k==Input::Confirm&&j.state=="verified")status="Установка не проверена. PKG в папке preview/packages";
     if(k==Input::Secondary)return Command{"remove",j.id};
  }
