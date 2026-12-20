@@ -4,10 +4,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 sdk = Path(os.environ["OO_PS4_TOOLCHAIN"]).resolve()
 root = Path("build-orbis-probe").resolve()
-store = root/"store"
-out = root/"package"
+if sys.argv[1:] not in ([],["--inventory"]):
+    sys.exit("usage: orbis_package.py [--inventory]")
+probe = "--inventory" in sys.argv
+store = root/("inventory" if probe else "store")
+out = root/("inventory-package" if probe else "package")
 out.mkdir(exist_ok=True)
-title = "DMTR00700"
+title = "DMTR00701" if probe else "DMTR00700"
 cid = "IV0000-"+title+"_00-DEMENTRESTORE000"
 version = "01.00"
 def check(ok, message):
@@ -29,6 +32,7 @@ imports = subprocess.check_output(["llvm-readelf-18","-d",store/"store.elf"],tex
 (out/"imports.txt").write_text(imports)
 names = re.findall(r'NEEDED.*?\[(.*?)\]',imports)
 check("libkernel.so" in names and "libScePad.so" in names and all(re.fullmatch(r'lib(kernel|Sce\w+)\.so',n) for n in names),"Unexpected imports")
+check(("libSceAppInstUtil.so" in names)==probe,"Installer import in wrong target")
 ca = root/"cacert.pem"
 check(sha(ca)=="b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171","CA bundle mismatch")
 files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png"),
@@ -39,6 +43,8 @@ files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png")
 for name in ("ps4-index.html","homebrew.json","homebrew.sig","homebrew.pem"):
     files[name]=Path("catalog")/name
 subprocess.run("openssl pkeyutl -verify -pubin -inkey catalog/homebrew.pem -rawin -in catalog/homebrew.json -sigfile catalog/homebrew.sig".split(),check=True)
+if probe:
+    files={k:v for k,v in files.items() if k=="eboot.bin" or k.startswith(("sce_sys/","sce_module/"))}
 stamp = int(subprocess.check_output(["git","log","-1","--format=%ct"]))
 ts = datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -50,7 +56,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     sfo=app/"sce_sys/param.sfo"
     tool("sfo_new",sfo)
     fields={"APP_TYPE":1,"APP_VER":version,"ATTRIBUTE":0,"CATEGORY":"gd","CONTENT_ID":cid,
-            "DOWNLOAD_DATA_SIZE":0,"SYSTEM_VER":0,"TITLE":"Dementre Store Preview","TITLE_ID":title,"VERSION":version}
+            "DOWNLOAD_DATA_SIZE":0,"SYSTEM_VER":0,"TITLE":"Dementre Inventory Test" if probe else "Dementre Store Preview","TITLE_ID":title,"VERSION":version}
     for key,v in fields.items():
         length={"TITLE":128,"TITLE_ID":12,"CONTENT_ID":48,"VERSION":8,"APP_VER":8}.get(key,4)
         tool("sfo_setentry",sfo,key,"--type","Integer" if isinstance(v,int) else "Utf8","--maxsize",str(length),"--value",str(v))
@@ -75,7 +81,7 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     tool("pkg_makegp4",pkg,app/"verify")
     for name in ["sce_sys/param.sfo",*files]:
         check(sha(app/name)==sha(app/"verify"/name),"Roundtrip failed: "+name)
-    target=out/"Dementre-Store-PS4.pkg"
+    target=out/("Dementre-Inventory-Test.pkg" if probe else "Dementre-Store-PS4.pkg")
     pkg.replace(target)
     (out/"SHA256SUMS").write_text(f"{sha(target)}  {target.name}\n")
     print("BUILD ONLY",sha(target))

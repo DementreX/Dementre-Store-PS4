@@ -1,3 +1,4 @@
+#include <fstream>
 #include <algorithm>
 #include "store.hpp"
 #include "site_parser.hpp"
@@ -30,5 +31,16 @@ int main(int argc,char** argv){
     for(auto bad:{"<?xml version='1.0'?><!DOCTYPE x><rss/>","{invalid","[]","<games/>"}){
         bool failed=false;try{parse_metadata(bad,"file");}catch(...){failed=true;}check(failed);
     }
+    fs::create_directory(path/"diagnostics");
+    auto report=path/"diagnostics"/"inventory.json";
+    std::string json=R"({"id":"installed_apps","stage":"complete","status":"PASS","unix_time":42,"applications":[)";
+    for(std::string id:{"DMTR00701","DMTR00700","DMTR00600","OTYR00001","JZEP01994","PSYD00001"}){
+        if(json.back()!='[')json+=',';
+        json+="{\"id\":\""+id+"\",\"code\":0,\"installed\":"+(id=="OTYR00001"||id=="DMTR00701"?"true":"false")+"}";
+    }
+    {std::ofstream f(report);f<<json<<"]}";}
+    check(snapshot(path).inventory.present==std::vector<std::string>{"OTYR00001"});
+    {std::ofstream f(report);f<<"{}";}
+    check(snapshot(path).inventory.present.empty());
     fs::remove_all(path);
 }

@@ -12,7 +12,12 @@ struct Source {std::string name,kind,location,last_sync,error; bool enabled=fals
 struct Preferences {
     unsigned syncMinutes=0,downloadKiB=0,uploadKiB=0,logLevel=1;
 };
-struct Snapshot {Preferences prefs;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
+struct Inventory {
+    std::string status,stage;
+    std::vector<std::string> present;
+    int64_t unixTime=0;
+};
+struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
 struct Result {bool ok=false; std::string message;};
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);

@@ -36,3 +36,15 @@ ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
 test -s "$out/eboot.bin"
 file "$out/store.elf" "$out/store.oelf" "$out/eboot.bin" | tee "$out/formats.txt"
 echo 'Actual core + SDL frontend: LINKED; torrent disabled; installer absent; hardware NOT TESTED' | tee "$out/status.txt"
+# The read-only inventory diagnostic is a separate application. No AppInstUtil
+# import or initializer is added to the storefront process.
+probe="$root/inventory"
+mkdir -p "$probe"
+clang++-18 "${flags[@]}" -c ps4/inventory_probe.cpp -o "$probe/inventory.o" 2>&1 | tee "$probe/compile.log"
+ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
+ -L"$sdk/lib" "$probe/inventory.o" "$out/platform.o" "$sdk/lib/crt1.o" \
+ "$data/lib/libjson-c.a" -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
+ -lSceAudioOut -lScePad -lSceSysmodule -lSceAppInstUtil -lSceFreeType -lSDL2 -lSDL2_image \
+ -o "$probe/store.elf" 2>&1 | tee "$probe/link.log"
+"$sdk/bin/linux/create-fself" -in="$probe/store.elf" -out="$probe/store.oelf" \
+ --eboot "$probe/eboot.bin" --paid 0x3800000000000011

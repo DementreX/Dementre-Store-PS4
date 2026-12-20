@@ -127,7 +127,18 @@ std::vector<Row> UiModel::rows() const {
     for(auto& x:data.jobs)out.emplace_back(x.title,x.id+"  "+state(x.state),x.error.empty()?(x.state=="verified"?"PKG проверен. Системная установка не подтверждена":"Крест - загрузить"):x.error,x.id);
     break;
  case Tab::Installed:
-    out.emplace_back("Системный список недоступен","AppInstUtil не проверен","Проверенный файл не означает установку");break;
+    if(data.inventory.status=="PASS"){
+        out.emplace_back("По последней проверке","Отчёт Inventory Test. Время Unix "+std::to_string(data.inventory.unixTime),
+                         "Только известные ID. Состояние могло измениться");
+        for(auto& id:data.inventory.present){
+            S title=id=="DMTR00700"?"Dementre Store Preview":id=="DMTR00600"?"Dementre Store Alpha":id;
+            for(auto& g:data.games)if(g.id==id)title=g.title;
+            out.emplace_back(title,id,"Установленная версия не определена");
+        }
+    }else if(!data.inventory.status.empty()){
+        out.emplace_back("Проверка не завершена",data.inventory.stage,"Экспортируйте журнал и отчёт на USB");
+    }else out.emplace_back("Нет результатов проверки","Отдельная диагностика Inventory Test","Проверенный файл не означает установку");
+    break;
  case Tab::Sources:
     out.emplace_back("Индекс PS4 на GitHub","Встроенный источник описаний","Обновить без изменения списка пакетов");
     for(auto& x:data.sources)out.emplace_back(x.name,x.enabled?"Включён":"Отключён",x.error.empty()?x.last_sync:x.error,x.name);

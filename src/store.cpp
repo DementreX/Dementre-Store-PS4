@@ -533,8 +533,37 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
     d.save();return {true,"Каталог готов"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
+// This local, historical report is for display only. It never authorizes
+// installation, removal, or a change to the catalog or queue.
+static Inventory readInventory(const fs::path& root){
+    Inventory out;
+    try{
+        const auto path=root/"diagnostics"/"inventory.json";
+        if(!io::exists(path))return out;
+        const auto raw=io::read(path,16384);
+        std::unique_ptr<json_object,decltype(&json_object_put)> j(json_tokener_parse(raw.c_str()),json_object_put);
+        require(j&&json_object_is_type(j.get(),json_type_object)&&str(j.get(),"id")=="installed_apps","report");
+        out.status=str(j.get(),"status");
+        out.stage=str(j.get(),"stage");
+        require(match(out.stage,"[A-Za-z0-9_]{1,64}"),"stage");
+        out.unixTime=json_object_get_int64(field(j.get(),"unix_time",json_type_int));
+        if(out.status!="PASS")return out;
+        auto list=field(j.get(),"applications",json_type_array);
+        const char* ids[]={"DMTR00701","DMTR00700","DMTR00600","OTYR00001","JZEP01994","PSYD00001"};
+        require(out.stage=="complete"&&json_object_array_length(list)==6,"partial report");
+        for(size_t i=0;i<6;++i){
+            auto item=json_object_array_get_idx(list,i);
+            require(item&&json_object_is_type(item,json_type_object)&&str(item,"id")==ids[i]&&
+                    json_object_get_int64(field(item,"code",json_type_int))==0,"invalid item");
+            bool present=json_object_get_boolean(field(item,"installed",json_type_boolean));
+            require(i||present,"probe unavailable");
+            if(present&&i)out.present.emplace_back(ids[i]);
+        }
+    }catch(const std::exception&){out={};out.status="FAIL";}
+    return out;
+}
 Snapshot snapshot(const fs::path& root){
- io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
+ io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
  {St s(d,"SELECT id,title,version,fw,kind,size,license,catalog_origin FROM items ORDER BY title,id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});

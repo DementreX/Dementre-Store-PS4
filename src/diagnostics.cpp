@@ -69,8 +69,10 @@ void Log::exportTo(const fs::path& usb)const {
         auto name=filename(i);
         if(io::exists(dir/name))io::replace(target/name,io::read(dir/name,limit));
     }
-    auto report=dir.parent_path()/"diagnostics"/"diagnostics.json";
-    if(io::exists(report))io::replace(target/report.filename(),io::read(report,limit));
+    for(auto name:{"diagnostics.json","inventory.json"}){
+        auto report=dir.parent_path()/"diagnostics"/name;
+        if(io::exists(report))io::replace(target/report.filename(),io::read(report,limit));
+    }
 }
 std::string statusRu(const std::string& status) {
     if(status=="PASS")return "Пройден";
