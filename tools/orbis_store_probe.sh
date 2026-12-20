@@ -14,11 +14,12 @@ for lib in "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a"
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.2"
+version="$version-alpha.3"
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
 fi
+printf '%s\n' "$version" > "$out/version.txt"
 flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBIS=1
  "-DDEMENTRE_GIT_SHA=\"$(git rev-parse HEAD)\"" -O1 -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include" -isystem "$sdk/include/c++/v1" -isystem "$sdk/include/SDL2"
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'

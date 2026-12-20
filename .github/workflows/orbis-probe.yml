@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.2']
+    tags: ['v0.7.0-alpha.3']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -51,8 +51,8 @@ jobs:
           sha256sum -c SHA256SUMS
       - name: Record physical test requirements and release status
         run: |
-          version=$(sed -nE 's/^project\(DementreStore VERSION ([0-9.]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)
-          python3 tools/assess_ps4.py --commit "$GITHUB_SHA" --version "$version-alpha.2" \
+          version=$(cat build-orbis-probe/store/version.txt)
+          python3 tools/assess_ps4.py --commit "$GITHUB_SHA" --version "$version" \
             --pkg build-orbis-probe/package/Dementre-Store-PS4.pkg > hardware-status.json
           cat hardware-status.json
       - name: Record selected dependencies and build state
@@ -104,7 +104,7 @@ jobs:
             build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.2'
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.3'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -124,6 +124,17 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/PREVIEW-NOTES.md?ref=$GITHUB_SHA" > notes.md
           test -s notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
-            --title "Dementre Store PS4 0.7.0 Alpha 2 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
-            --jq '(.isDraft == false and .isPrerelease == true and (.assets | length) == 2)' | grep -Fx true
+            --title "Dementre Store PS4 0.7.0 Alpha 3 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          release = json.loads(pathlib.Path("release.json").read_text())
+          if release["draft"] or not release["prerelease"] or release["tag_name"] != os.environ["GITHUB_REF_NAME"]:
+              raise SystemExit("Incorrect release channel")
+          files = ["Dementre-Store-PS4.pkg", "SHA256SUMS"]
+          expected = {p:"sha256:"+hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in files}
+          remote = {a["name"]:a["digest"] for a in release["assets"] if a["state"] == "uploaded"}
+          if len(release["assets"]) != len(files) or remote != expected:
+              raise SystemExit("Published files do not match validated artifacts")
+          print("Validated prerelease assets", remote)
+          PY
