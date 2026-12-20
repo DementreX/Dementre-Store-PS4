@@ -1,31 +1,37 @@
-# Результаты проверки 0.7.0 Alpha 2
+# Результаты проверки 0.7.0 Alpha 3
 
-**Разрешена ручная установка для испытаний. Статус 1.0.0 — BLOCKED.** Сборка для PS4 прошла проверки формата. Физических результатов для этой версии пока нет.
+**Тестовый пакет опубликован. Готовность к 1.0.0 — BLOCKED.** Состояние исполнения на PS4 Fat, Slim и Pro с прошивками 12.00 и 12.02 — NOT TESTED. [Инструкция для первого прогона](PS4-TESTING.md) · [Матрица устройств в JSON](audit/alpha3-readiness.json) · [Все критерии выпуска](RELEASE-GATES.md).
 
-[Предварительный выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.2) · [Скачать Preview](https://github.com/DementreX/Dementre-Store-PS4/releases/download/v0.7.0-alpha.2/Dementre-Store-PS4.pkg) · [SHA256SUMS](https://github.com/DementreX/Dementre-Store-PS4/releases/download/v0.7.0-alpha.2/SHA256SUMS) · [Протокол испытаний](PS4-TESTING.md)
+## Сборка
 
-## Привязка к исходному коду
+[Релиз](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.3) · [Dementre-Store-PS4.pkg](https://github.com/DementreX/Dementre-Store-PS4/releases/download/v0.7.0-alpha.3/Dementre-Store-PS4.pkg) · [SHA256SUMS](https://github.com/DementreX/Dementre-Store-PS4/releases/download/v0.7.0-alpha.3/SHA256SUMS) · [Исходники этой сборки](https://github.com/DementreX/Dementre-Store-PS4/tree/v0.7.0-alpha.3)
 
-- Тег v0.7.0-alpha.2 указывает на [0eab36baa05678f87e28a1d21c66d30ad2e15843](https://github.com/DementreX/Dementre-Store-PS4/commit/0eab36baa05678f87e28a1d21c66d30ad2e15843). [История разработки](https://github.com/DementreX/Dementre-Store-PS4/commits/development/orbis-first) продолжена после сборки.
-- [OpenOrbis 0.5.3 и LLVM 18](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50640404232) собрали [магазин](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50640404232/artifacts/17371413231). В [отчёте сборки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50640404232/artifacts/17371228328) сохранены ревизия, SFO, перечень импортов и сведения о библиотеках. [Копия размеров и хешей архивов CI](audit/alpha2-build-info.txt) относится к этому запуску. Строка x86_64-pc-linux-gnu в выводе clang описывает среду компилятора. Целевой код прошёл компоновку для Orbis.
-- [Дополнительные тесты на Linux](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50640404303/job/156259086450) прошли 15 из 15 за 5,21 с. Проверка BitTorrent использовала два локальных клиента. Для Orbis [перенос ещё заблокирован](TORRENT.md).
-- [Проверка формата аппаратных отчётов](https://github.com/DementreX/Dementre-Store-PS4/commit/54607c24da25156effd3f695fc24a5944f31888a) добавлена после публикации. Четыре локальных теста на искусственных данных прошли. [Матрица](audit/alpha2-readiness.json) построена по скачанному PKG без отчётов с устройств.
-
-## Файлы и проверка
+- Коммит тега — [6a6f72867d2d5d2a35282aa933b1dc8ddd35dff6](https://github.com/DementreX/Dementre-Store-PS4/commit/6a6f72867d2d5d2a35282aa933b1dc8ddd35dff6). Title ID магазина DMTR00700, APP_VER 01.02. Он использует собственную папку /data/DementreStore/preview. Пользователю R37 с DMTR00600 доступна отдельная ручная установка. Если уже установлена предыдущая Preview, идентификатор этой Preview сохранён.
+- [OpenOrbis 0.5.3 и LLVM 18](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140767) завершили компоновку обеих целей, проверку ELF, OELF, SELF, SFO, GP4, ресурсов и отладочных контейнеров. Публикация ограничена двумя файлами. Канал Latest при проверке остался на v0.6.31.
+- В [отчёте сборки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140767/artifacts/17384251611) сохранены COMMIT, SFO, журналы, перечень зависимостей и статус аппаратных проверок. В репозитории есть [размеры и SHA-256 статических библиотек CI](audit/alpha3-build-info.txt), [обоснование зависимостей](PS4-PORT.md) и [аудит системных библиотек](NATIVE-API.md). Проверены SHA-256 всех трёх архивов Actions по данным GitHub.
+- [Дополнительные проверки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140770/job/156355217686) прошли 15 из 15 за 6,40 с. Отдельно прошли пять проверок обработки отчётов. Стенд HTTPS локальный, передача BitTorrent проверена на хосте между двумя локальными клиентами.
 
 | Файл | Байт | SHA-256 |
 |---|---:|---|
-| Dementre-Store-PS4.pkg | 15 532 032 | `24ad37c57fae61d539679bc2f6012f44f2e70acd635c23a7a14938d14d193525` |
-| eboot.bin внутри Preview | 12 743 888 | `635ef8caca75313aa9847172434699da3512763db326d6b8a7d79c46fb36ecc1` |
-| SHA256SUMS | 89 | `6e67f7bf8be302c5052220174f8ce9c2ac7c538ca6db7c2a92de111e98fe7f99` |
-| Dementre-Inventory-Test.pkg, отдельный эксперимент | 6 619 136 | `9dfa5136a60fc5375a0ac26dc0245edc6f81e4de4af4e4338592c363a6c0bec1` |
+| Dementre-Store-PS4.pkg | 15 532 032 | `0b6aaf4348a79098c7c6b1f9f66285c68967d9b6058745d4885d5f49a277b737` |
+| eboot.bin в этом PKG | 12 760 976 | `04fd70a0d214e65c5234b1cc422061a4019e311c7114b77b515fd265b59bbebe` |
+| SHA256SUMS | 89 | `9ef0712cb337cf7fb74bb9567273735b0240faa84e3ac374408a1b251568d0dd` |
+| Dementre-Inventory-Test.pkg, отдельный эксперимент | 6 619 136 | `df5a0558ee6ac81ace9520dea6c8f74c30bf07b7f97ca5d19a0d8e32b92aa45c` |
 
-Файл Preview скачан без входа в GitHub. Он побайтно совпал с артефактом CI и прошёл sha256sum -c SHA256SUMS. PkgTool.Core проверил хеши, заголовок и подписи отладочного формата. После извлечения сверены SFO, доверенные открытые ключи, данные каталога и уведомления зависимостей. Идентификатор IV0000-DMTR00700_00-DEMENTRESTORE000 и APP_VER 01.01 относятся к Preview. R37 с DMTR00600 остаётся отдельной программой. Подписанного владельцем манифеста обновления у этого выпуска нет. Контрольная сумма сама по себе не подтверждает авторство.
+Оба файла скачаны из публичного релиза без авторизации. Они побайтно совпали с [артефактом Preview](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140767/artifacts/17384760296). Проверка sha256sum -c SHA256SUMS прошла. После pkg_validate и извлечения повторно сверены SFO, ревизия и версия в eboot.bin, значок, CA, открытые ключи, файлы каталога, открытые модули SDK и уведомления о лицензиях. Подпись Ed25519 встроенного списка homebrew проверена. Для самого пакета отсутствует подписанный владельцем манифест самообновления. Хеш и отладочная подпись контейнера не удостоверяют личность издателя.
 
-[Отдельная программа инвентаризации](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50640404232/artifacts/17370769800) имеет ID DMTR00701. Её проверка контейнера пройдена. При первом запуске магазина она не нужна. В четырёх [исторических журналах](HISTORICAL-LOGS.md) последняя запись относится к AppInst Initialize. До отдельной проверки на PS4 сохраняется риск вылета. В самом Preview импорта AppInstUtil нет.
+## Отличия от [Alpha 2](PREVIEW-ALPHA-2.md)
 
-## Решение о готовности
+- [Диагностика](https://github.com/DementreX/Dementre-Store-PS4/commit/f74ab52) записывает последнюю контрольную точку до выполнения каждой пробы. На искусственном прерывании сохранены результаты готовых тестов и имя незавершённого шага. При новом прогоне предыдущий файл доступен для экспорта. Тест поиска выполняет запрос к FTS5 на русском.
+- [Очередь](https://github.com/DementreX/Dementre-Store-PS4/commit/de2bd1d) приостанавливает частичный файл после обрыва. На стенде проверены три разрыва подряд, продолжение в новом процессе, отказ при некорректном диапазоне, полный ответ вместо диапазона и повторное добавление проверенного файла без доступа к источнику.
+- [Контроль публикации](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140767/job/156355969492) сверяет статус релиза и SHA-256 обоих вложений с файлами сборки. После тега в [рабочую ветку](https://github.com/DementreX/Dementre-Store-PS4/commits/development/orbis-first) добавлена сверка импортов по каждому символу с заглушками SDK. Локально проверены целевые ELF ревизии тега. Имена в SDK не подтверждают поведение прошивки.
 
-Сначала требуются [тесты на консоли](PS4-TESTING.md), включая повторный запуск, сохранение БД, работу ScePad, HTTPS, возобновление загрузки и экспорт диагностики. Fat, Slim и Pro с 12.00 и 12.02 имеют статус NOT TESTED. Исторические журналы не засчитываются для нового пакета.
+## До следующего прогона
 
-Остаются [обязательные условия](RELEASE-GATES.md), включая нативный P2P, подтверждённую установку, версии установленных приложений, замеры ресурсов и полный цикл подписанного обновления. Проверенные PKG передаются в /data/pkg для ручной установки. Передача файла не означает успешную установку.
+В четырёх [исторических журналах](HISTORICAL-LOGS.md) последнее событие — AppInst Initialize. В Preview нет импорта AppInstUtil. [Изолированный Inventory Test](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671140767/artifacts/17383578623) имеет ID DMTR00701, APP_VER 01.01. Его контейнер, SFO и встроенная ревизия проверены отдельно. **При первом прогоне магазина он не нужен.** В отдельном тесте возможен вылет. Соберите обычные журналы до его [отдельной проверки](ORBIS-DIAGNOSTIC.md).
+
+Установка файлов из /data/pkg пока ручная. Прямой установщик, полное перечисление приложений и версий, нативный P2P, полный цикл подписанного обновления и работа в режиме сна не подтверждены. До проверки источников и их условий загрузка содержимого справочных карточек отключена. Нужны аппаратные прогоны, результаты по RAM и CPU, устранение критических проблем и повторная проверка.
+
+## Повторная сборка той же ревизии
+
+Публичный PKG получен из задания по тегу. У [отдельной сборки той же ревизии по ветке](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/50671056200) иной SHA-256 PKG. В извлечённых файлах различается eboot.bin. Из шести сверенных статических архивов расходится libcrypto.a. В бинарниках видно разное время компиляции OpenSSL. У отдельного Inventory Test, где нет OpenSSL, контрольные суммы PKG одинаковы. Для Alpha 3 полная побайтовая воспроизводимость магазина не подтверждена.
