@@ -4,7 +4,7 @@
 #include <optional>
 namespace dementre {
 enum class Tab {Catalog, Discovered, Queue, Sources, Settings};
-enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back};
+enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch};
 struct Row {std::string title,subtitle,details;};
 struct UiModel {
  Tab tab=Tab::Catalog; std::size_t selected=0; bool busy=false,exit=false; std::string status="Ready"; std::string firmware="12.02";
