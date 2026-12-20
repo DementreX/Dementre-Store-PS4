@@ -133,7 +133,7 @@ static Item get(DB& d,const S& id){St s(d,"SELECT * FROM items WHERE id=?");s.se
 static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"UPDATE queue SET state=?,error=? WHERE id=?");s.set(1,status);s.set(2,error);s.set(3,id);s.step();}
 static S sha256(const fs::path& p){std::ifstream f(p,std::ios::binary);require(bool(f),"cannot read package");auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA init");std::vector<char> b(65536);while(f.read(b.data(),b.size())||f.gcount()){require(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"SHA update");}require(f.eof()&&!f.bad(),"read error");unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;require(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"SHA final");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);return s.str();}
 #ifdef DEMENTRE_TORRENT
-void torrent_download(const S&,bool,const fs::path&,int64_t);
+#include "torrent.hpp"
 #endif
 static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
  require(id=="JZEP01994"||id=="PSYD00001"||id=="OTYR00001","Нет разрешения на экспорт");
@@ -188,13 +188,13 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
  bool resume=false;
  {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
-  resume=s.str(0)=="paused"&&x.kind=="https";
+  resume=s.str(0)=="paused"&&(x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
   require(resume||s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}
  auto dir=root/"packages";io::directory(dir);
  auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
  require(!io::exists(dst),"destination exists; inspect manually");
  require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
- uint64_t offset=resume?io::size(tmp):0;
+ uint64_t offset=resume&&x.kind=="https"?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
  auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
  state(d,id,"downloading");d.save();
@@ -211,7 +211,11 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
         }
     }else{
 #ifdef DEMENTRE_TORRENT
- torrent_download(x.uri,x.kind=="magnet",tmp,x.size);
+ dementre::Transfer local;
+ auto result=dementre::torrent_download(x.uri,x.kind=="magnet",tmp,x.size,progress?*progress:local);
+ if(result!=dementre::DownloadResult::Complete){
+    state(d,id,result==dementre::DownloadResult::Paused?"paused":"queued");return;
+ }
 #else
  throw std::runtime_error("torrent backend not built");
 #endif
@@ -386,6 +390,9 @@ static void recover(DB& d,const fs::path& root){
   require(match(id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"Недопустимый ID в очереди");
   auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
   if(io::exists(dst)&&io::size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
+#ifdef DEMENTRE_TORRENT
+  if((x.kind=="torrent"||x.kind=="magnet")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
+#endif
   if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
   state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");

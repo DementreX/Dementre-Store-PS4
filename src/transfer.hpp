@@ -5,10 +5,10 @@
 #include <string>
 namespace dementre {
 struct Transfer {
-    std::atomic<uint64_t> bytes{0},total{0},speed{0};
+    std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};
     std::atomic<bool> pause{false},cancel{false};
-    uint64_t limit=0;
-    void reset(){bytes=0;total=0;speed=0;pause=false;cancel=false;}
+    uint64_t limit=0,uploadLimit=0;
+    void reset(){bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
 };
 enum class DownloadResult {Complete,Paused,Cancelled};
 DownloadResult download(const std::string& url,const std::filesystem::path& path,uint64_t size,
