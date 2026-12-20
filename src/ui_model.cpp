@@ -124,7 +124,18 @@ std::vector<Row> UiModel::rows() const {
     break;
  }
  case Tab::Queue:
-    for(auto& x:data.jobs)out.emplace_back(x.title,x.id+"  "+state(x.state),x.error.empty()?(x.state=="verified"?"PKG проверен. Системная установка не подтверждена":"Крест - загрузить"):x.error,x.id);
+    for(const auto& x:data.jobs){
+        S info=x.id+"  "+state(x.state);
+        if(x.kind=="https")info+="  HTTPS";
+        else if(x.kind=="magnet"||x.kind=="torrent")info+="  BitTorrent";
+        if(x.size){
+            if(x.saved)info+="  "+std::to_string(int(100.0*x.saved/x.size))+"%  "+std::to_string(x.saved/1024)+" /";
+            info+=" "+std::to_string(x.size/1024)+" КиБ";
+        }
+        S detail=x.state=="verified"?"PKG проверен. Системная установка не подтверждена":
+                 x.state=="paused"?"Крест - продолжить загрузку":"Крест - загрузить";
+        out.emplace_back(x.title,info,x.error.empty()?detail:x.error,x.id);
+    }
     break;
  case Tab::Installed:
     if(data.inventory.status=="PASS"){
@@ -379,7 +390,13 @@ S UiModel::actions()const{
  switch(tab){
  case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
  case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
- case Tab::Queue:return "Крест - загрузить   Квадрат - убрать из очереди";
+ case Tab::Queue:
+    if(selected<data.jobs.size()){
+        const auto& job=data.jobs[selected];
+        if(job.state=="paused")return "Крест - продолжить   Квадрат - удалить частичную загрузку";
+        if(job.state=="verified")return "Крест - передать в /data/pkg   Квадрат - убрать из очереди";
+    }
+    return "Крест - загрузить   Квадрат - убрать из очереди";
  case Tab::Sources:return selected&&selected<=data.sources.size()?"Крест - обновить   Квадрат - вкл/выкл   Options - первым   Сенсор - удалить":"Крест - выбрать   Треугольник - обновить пользовательские источники";
  default:return "Крест - выбрать   Круг - назад   L1/R1 - разделы   Options - настройки";
  }

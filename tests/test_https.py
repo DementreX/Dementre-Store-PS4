@@ -3,6 +3,25 @@ exe=sys.argv[1]
 payload=b'\x7fCNT'+b'TEST ONLY - NOT INSTALLABLE'*2048
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path=='/interrupted':
+            header=self.headers.get('Range')
+            start=int(header[6:-1]) if header else 0
+            assert start in (0,101,202,303),start
+            self.send_response(206 if header else 200)
+            if header:self.send_header('Content-Range',f'bytes {start}-{len(payload)-1}/{len(payload)}')
+            self.send_header('Content-Length',str(len(payload)-start))
+            self.end_headers()
+            self.wfile.write(payload[start:start+101] if start<303 else payload[start:])
+            self.close_connection=True
+            return
+        if self.path in ('/bad-total','/duplicate'):
+            assert self.headers['Range']=='bytes=101-'
+            self.send_response(206)
+            total=len(payload)+(self.path=='/bad-total')
+            self.send_header('Content-Range',f'bytes 101-{len(payload)-1}/{total}')
+            if self.path=='/duplicate':self.send_header('content-range',f'bytes 101-{len(payload)-1}/{total}')
+            self.send_header('Content-Length',str(len(payload)-101))
+            self.end_headers();self.wfile.write(payload[101:]);return
         if self.path=='/catalog':
             if self.headers.get("If-None-Match")=='"rev1"':
                 self.send_response(304);self.end_headers();return
@@ -24,7 +43,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path=='/missing':self.send_error(404);return
         data={'/ok':payload,'/short':payload[:100],'/large':payload+b'excess','/wrong':payload[:-1]+b'X'}.get(self.path)
         if data is None:self.send_error(404);return
-        self.send_response(200);self.send_header('Content-Length',str(len(payload) if self.path=='/short' else len(data)));self.end_headers()
+        self.send_response(200);self.send_header('Content-Length',str(len(data)));self.end_headers()
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError,ssl.SSLError):pass
     def log_message(self,*args):pass
@@ -60,6 +79,25 @@ with tempfile.TemporaryDirectory() as t:
         (root/'packages/resume.part').write_bytes(payload[:101])
         run('recover');assert 'resume\tpaused' in run('queue')
         run('fetch','resume');assert (root/'packages/resume.pkg').read_bytes()==payload
+        for name,path in [('interrupted','interrupted'),('ignored','ok'),('bad-total','bad-total'),('duplicate','duplicate')]:
+            item=dict(rows[0],id=name,uri=base+'/'+path)
+            manifest.write_text(json.dumps({'schema':1,'items':[item]}));run('import',manifest)
+            run('enqueue',name,'12.02')
+            partial=root/'packages'/f'{name}.part'
+            final=root/'packages'/f'{name}.pkg'
+            if name=='interrupted':
+                run('fetch',name,ok=False)
+                assert partial.read_bytes()==payload[:303] and not final.exists()
+                run('recover')
+                assert 'interrupted\tpaused' in run('queue')
+            else:
+                with sqlite3.connect(root/'store.db') as d:
+                    d.execute("UPDATE queue SET state='paused' WHERE id=?",(name,))
+                partial.write_bytes(payload[:101])
+            expected=name in ('interrupted','ignored')
+            run('fetch',name,ok=expected)
+            assert final.exists()==expected and not partial.exists()
+            if expected:assert final.read_bytes()==payload
         run("source-add","tls","https",base+"/catalog")
         run("source-sync","tls")
         run("source-sync","tls",ok=False)

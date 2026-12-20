@@ -7,7 +7,10 @@
 namespace dementre {
 struct Game {std::string id,title,version,firmware,kind; long long size=0;std::string license,category,developer;};
 struct Discovery {std::string title,title_id,version,firmware,source,description,cover,category,vr,developer,region,license,original,content_id,package_type;};
-struct Job {std::string id,title,state,error;};
+struct Job {
+    std::string id,title,state,error,kind;
+    uint64_t size=0,saved=0;
+};
 struct Source {std::string name,kind,location,last_sync,error; bool enabled=false;};
 struct Preferences {
     unsigned syncMinutes=0,downloadKiB=0,uploadKiB=0,logLevel=1;

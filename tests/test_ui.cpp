@@ -31,6 +31,11 @@ int main(){try{
  m.input(Input::Right);a=m.input(Input::Confirm);check(a&&*a==Command{"fetch","demo"},"fetch");
  m.busy=true;check(!m.input(Input::Secondary)&&!m.exit,"busy lock");m.input(Input::Left);check(m.tab==Tab::Search,"navigation while busy");
  m.finish({false,"failure"});check(m.status.find("failure")!=std::string::npos,"result");
+ m.open(Tab::Queue);
+ d.jobs[0]={"demo","Demo","paused","","https",8192,2048};
+ m.replace(d);m.selected=0;
+ check(m.rows()[0].subtitle.find("25%  2 / 8 КиБ")!=std::string::npos,"paused size");
+ check(m.actions().find("продолжить")!=std::string::npos&&m.input(Input::Confirm)==Command{"fetch","demo"},"resume action");
  m.open(Tab::Sources);m.input(Input::Down);a=m.input(Input::Secondary);check(a&&*a==Command{"source-enable","source","0"},"toggle");
  a=m.input(Input::Options);check(a&&*a==Command{"source-priority","source"},"priority");
  m.input(Input::Down);m.input(Input::Confirm);check(m.editingRepo,"source editor");

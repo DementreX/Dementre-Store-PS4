@@ -187,6 +187,15 @@ static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
  }catch(...){if(fd>=0)::close(fd);::unlink(tmp.c_str());throw;}
 }
 
+static void verify_download(const fs::path& path,const Item& x) {
+ require(io::size(path)==static_cast<uint64_t>(x.size),"size mismatch");
+ require(sha256(path)==x.sha,"SHA-256 mismatch");
+ std::ifstream f(path,std::ios::binary);
+ char magic[4]{};
+ f.read(magic,sizeof(magic));
+ require(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0,"not a PS4 PKG header");
+}
+
 static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
  auto x=get(d,id);
  require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
@@ -196,7 +205,15 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
   require(resume||s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}
  auto dir=root/"packages";io::directory(dir);
  auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
- require(!io::exists(dst),"destination exists; inspect manually");
+ if(io::exists(dst)){
+    // Removing a queue entry keeps its package. Reuse it only for identical bytes.
+    try{verify_download(dst,x);}
+    catch(const std::exception&){
+        state(d,id,"failed","Сохранённый PKG не совпадает. Файл оставлен без изменений");
+        throw std::runtime_error("Сохранённый PKG не совпадает. Файл оставлен без изменений");
+    }
+    state(d,id,"verified");return;
+ }
  require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
  uint64_t offset=resume&&x.kind=="https"?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
@@ -223,7 +240,18 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
 #else
  throw std::runtime_error("torrent backend not built");
 #endif
-}state(d,id,"verifying");require(io::size(tmp)==static_cast<uint64_t>(x.size),"size mismatch");require(sha256(tmp)==x.sha,"SHA-256 mismatch");std::ifstream f(tmp,std::ios::binary);unsigned char magic[4]{};f.read(reinterpret_cast<char*>(magic),4);require(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"not a PS4 PKG header");f.close();fs::rename(tmp,dst);state(d,id,"verified");std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";}catch(const std::exception& e){state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;}}
+    }
+    state(d,id,"verifying");
+    verify_download(tmp,x);
+    fs::rename(tmp,dst);
+    state(d,id,"verified");
+    std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";
+ }catch(const dementre::TransferInterrupted& e){
+    state(d,id,"paused",e.what());throw;
+ }catch(const std::exception& e){
+    state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;
+ }
+}
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
 static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries) {
  d.exec("BEGIN IMMEDIATE");
@@ -423,10 +451,15 @@ static void queue_list(DB& d){St s(d,"SELECT id,state,error FROM queue ORDER BY 
 static int fetch_all(DB& d,const fs::path& root){std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state='queued' ORDER BY rowid");while(s.step())ids.push_back(s.str(0));}int failures=0;for(auto& id:ids){try{run(d,root,id);}catch(const std::exception& e){++failures;std::cerr<<id<<": "<<e.what()<<'\n';}}return failures;}
 static void recover(DB& d,const fs::path& root){
  std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state IN ('downloading','verifying')");while(s.step())ids.push_back(s.str(0));}
+ if(!ids.empty())io::directory(root/"packages");
  for(const auto& id:ids){
   require(match(id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"Недопустимый ID в очереди");
   auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
-  if(io::exists(dst)&&io::size(dst)==static_cast<uint64_t>(x.size)&&sha256(dst)==x.sha){std::ifstream f(dst,std::ios::binary);char magic[4]{};f.read(magic,4);if(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0){state(d,id,"verified");continue;}}
+  if(io::exists(dst)){
+    try{verify_download(dst,x);state(d,id,"verified");}
+    catch(const std::exception&){state(d,id,"failed","Не удалось проверить сохранённый PKG");}
+    continue;
+  }
 #ifdef DEMENTRE_TORRENT
   if((x.kind=="torrent"||x.kind=="magnet")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
 #endif
@@ -539,7 +572,10 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="remove"&&n==2){
     require(match(a[1],"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
     {St q(d,"SELECT state FROM queue WHERE id=?");q.set(1,a[1]);
-     if(q.step()&&q.str(0)=="paused")fs::remove(root/"packages"/(a[1]+".part"));}
+     if(q.step()&&q.str(0)=="paused"){
+        io::directory(root/"packages");
+        fs::remove(root/"packages"/(a[1]+".part"));
+     }}
     St s(d,"DELETE FROM queue WHERE id=? AND state NOT IN ('downloading','verifying')");s.set(1,a[1]);s.step();require(sqlite3_changes(d.p)==1,"not removable");}
  else throw std::runtime_error("invalid command or arguments");
  return 0;
@@ -616,7 +652,20 @@ Snapshot snapshot(const fs::path& root){
     "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
     "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
     s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14)});}
- {St s(d,"SELECT queue.id,items.title,state,error FROM queue JOIN items USING(id) ORDER BY queue.rowid");while(s.step())v.jobs.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
+ {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size FROM queue JOIN items USING(id) ORDER BY queue.rowid");
+  while(s.step()){
+    Job job{s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)};
+    if(s.num(5)>0)job.size=static_cast<uint64_t>(s.num(5));
+    if(job.state=="paused"&&job.kind=="https"&&match(job.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")){
+        try{
+            io::directory(root/"packages");
+            auto bytes=io::size(root/"packages"/(job.id+".part"));
+            if(bytes<=job.size)job.saved=bytes;
+            else job.error="Некорректный размер частичного файла";
+        }catch(const std::exception&){job.error="Не удалось прочитать частичный файл";}
+    }
+    v.jobs.push_back(std::move(job));
+  }}
  {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY priority DESC,name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
  v.search=std::make_shared<SearchIndex>(v);
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
