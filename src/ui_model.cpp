@@ -42,6 +42,43 @@ bool section(Tab tab,const S& type,const S& vr){
     return tab==Tab::Search||(tab==Tab::Games&&(type=="GAME"||vr=="optional"))||
            (tab==Tab::VR&&type=="VR_GAME")||(tab==Tab::Utilities&&type=="UTILITY");
 }
+// The bitmap renderer advances one cell per code point. Wrap once on opening
+// the card, keeping UTF-8 characters intact even in long IDs without spaces.
+std::vector<S> wrap(std::string_view input) {
+    constexpr size_t columns=66;
+    std::vector<S> lines;
+    while(!input.empty()) {
+        auto start=input.find_first_not_of(" \t\r\n");
+        if(start==input.npos)break;
+        input.remove_prefix(start);
+        auto tail=input;
+        size_t space=input.npos;
+        for(size_t col=0;col<columns&&!tail.empty();++col){
+            if(tail.front()=='\n'||tail.front()=='\r')break;
+            if(tail.front()==' '||tail.front()=='\t')space=input.size()-tail.size();
+            nextCodepoint(tail);
+        }
+        size_t length=input.size()-tail.size();
+        if(!tail.empty()&&space!=input.npos&&std::string_view(" \t\r\n").find(tail.front())==input.npos)
+            length=space;
+        auto line=input.substr(0,length);
+        lines.emplace_back(line.substr(0,line.find_last_not_of(" \t")+1));
+        std::replace(lines.back().begin(),lines.back().end(),'\t',' ');
+        input.remove_prefix(length);
+    }
+    return lines;
+}
+}
+Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details)){
+    if(heading.size()>2){
+        body.insert(body.begin(),heading.begin()+2,heading.end());
+        heading.resize(2);
+    }
+}
+std::optional<size_t> UiModel::cardJob()const{
+    if(card&&!card->id.empty())
+        for(size_t i=0;i<data.jobs.size();++i)if(data.jobs[i].id==card->id)return i;
+    return {};
 }
 std::vector<Row> UiModel::rows() const {
  std::vector<Row> out;
@@ -55,12 +92,12 @@ std::vector<Row> UiModel::rows() const {
  switch(tab){
  case Tab::Home:{
     auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
-    out={{"Игры PlayStation 4",std::to_string(data.games.size())+" пакетов в каталоге","Открыть список игр"},
+    out={{"Игры PlayStation 4","Пакетов в каталоге  "+std::to_string(data.games.size()),"Открыть список игр"},
          {"Игры PS VR","Обязательная и дополнительная поддержка"},
          {"Утилиты","Приложения и инструменты"},
-         {"Поиск по всем записям",std::to_string(data.discovered.size())+" описаний","Включая записи без категории"},
+         {"Поиск по всем записям","Справочных карточек  "+std::to_string(data.discovered.size()),"Включая записи без категории"},
          {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
-         {"Источники",std::to_string(active)+" пользовательских включено","Встроенный каталог доступен без сети"},
+         {"Источники","Подключено пользователем  "+std::to_string(active),"Встроенный каталог доступен без сети"},
          {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,"GitHub Releases"}};
     break;
  }
@@ -290,8 +327,11 @@ std::optional<Command> UiModel::input(Input k){
  }
  if(card){
     if(k==Input::Back){card.reset();return {};}
+    if((k==Input::Up||k==Input::PageUp)&&card->page)--card->page;
+    if((k==Input::Down||k==Input::PageDown)&&card->page+1<card->pages())++card->page;
     if(k==Input::Confirm&&!busy){
         if(card->id.empty()){status="Нет разрешённого пакета для этой записи";return {};}
+        if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
         if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
         auto id=card->id;card.reset();return Command{"enqueue",id,firmware};
     }
@@ -331,7 +371,7 @@ std::optional<Command> UiModel::input(Input k){
     if(k==Input::Secondary){packagesOnly=!packagesOnly;selected=0;status=packagesOnly?"Только загрузки":"Все записи";return {};}
     if(k==Input::Confirm){
         if(tab==Tab::Search&&!selected){keyboard=true;key=0;}
-        else if(row.title!="Записей нет")card=row;
+        else if(row.title!="Записей нет")card.emplace(row);
     }
  }
  if(tab==Tab::Queue){
@@ -384,7 +424,11 @@ S UiModel::actions()const{
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
- if(card)return card->id.empty()?"Только описание   Круг - назад":"Крест - в очередь   Круг - назад";
+ if(card){
+    S action=card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - в очередь";
+    if(card->pages()>1)action+="   Вверх/вниз - страницы";
+    return action+"   Круг - назад";
+ }
  if(busy)return "Выполняется операция. Можно просматривать другие разделы";
  if(logs)return "Крест - выбрать   Круг - назад";
  switch(tab){

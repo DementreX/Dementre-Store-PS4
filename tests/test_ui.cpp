@@ -1,4 +1,5 @@
 #include "ui_model.hpp"
+#include "text.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,12 +11,34 @@ int main(){try{
  auto root=std::filesystem::temp_directory_path()/("dementre-ui-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{root};
  UiModel m(root,"12.02");m.replace(snapshot(root));check(m.tab==Tab::Home,"home");
+ {
+    std::string longWord;
+    for(int i=0;i<70;++i)longWord+="Я";
+    Card wide(Row("Игра","",longWord+"\nТест"));
+    check(wide.body.size()==3&&folded(wide.body[0]).size()==66&&
+        wide.body[0]+wide.body[1]==longWord&&wide.body[2]=="Тест","UTF-8 long word");
+    Card words(Row("Игра","",std::string(63,'x')+" Две версии"));
+    check(words.body.size()==2&&words.body[1]=="Две версии","whole words");
+    UiModel preview(root,"12.02");Snapshot demo;
+    Discovery info;info.title="Длинная карточка";info.category="GAME";
+    for(int i=0;i<20;++i)info.description+="Длинное описание без пакета. ";
+    demo.discovered.push_back(info);preview.replace(demo);preview.open(Tab::Games);
+    preview.input(Input::Confirm);check(preview.card&&preview.card->pages()>1,"multiple pages");
+    preview.input(Input::Down);check(preview.card->page==1,"next card page");
+    for(int i=0;i<12;++i)preview.input(Input::PageDown);
+    check(preview.card->page+1==preview.card->pages(),"last card page");
+    preview.input(Input::PageUp);check(!preview.input(Input::Confirm),"no package on page");
+    preview.input(Input::Back);preview.input(Input::Confirm);check(preview.card->page==0,"reset page");
+ }
  Snapshot d;
  d.games.push_back({"demo","Demo","1.0","5.05","local",100,"test","GAME","dev"});
  d.games.push_back({"demo2","Demo 2","1.0","5.05","local",200,"test","GAME","dev"});
  d.discovered.push_back({"Метаданные","CUSA12345","1.0","5.05","local","Описание","","VR_GAME","optional"});
  d.jobs.push_back({"demo","Demo","queued",""});d.sources.push_back({"source","file","/tmp/source","","",true});m.replace(d);
  m.input(Input::Confirm);check(m.tab==Tab::Games&&m.rows().size()==3,"games");
+ m.input(Input::Confirm);check(m.cardJob()==0,"card matches first job");
+ check(!m.input(Input::Confirm)&&m.tab==Tab::Queue&&m.selected==0&&!m.card,"open existing job");
+ m.open(Tab::Games);
  m.input(Input::Down);check(m.selected==1,"down");m.input(Input::Confirm);check(m.card&&m.card->id=="demo2","card");
  auto a=m.input(Input::Confirm);check(a&&*a==Command{"enqueue","demo2","12.02"},"enqueue");
  m.input(Input::Right);check(m.tab==Tab::VR&&m.rows().size()==1,"optional VR");

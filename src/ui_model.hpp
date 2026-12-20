@@ -14,12 +14,20 @@ struct Row {
  Row(std::string t,std::string s="",std::string d="",std::string key="")
     :title(std::move(t)),subtitle(std::move(s)),details(std::move(d)),id(std::move(key)){}
 };
+struct Card : Row {
+ static constexpr size_t linesPerPage=5;
+ std::vector<std::string> heading,body;
+ size_t page=0;
+ explicit Card(const Row& row);
+ size_t pages()const{return body.empty()?1:1+(body.size()-1)/linesPerPage;}
+};
 struct UiModel {
  Tab tab=Tab::Home;
  std::size_t selected=0,key=0;
  bool busy=false,exit=false,keyboard=false,logs=false,latin=false,logActive=false;
  std::string status="Готово",firmware,query;
- std::optional<Row> card;
+ std::optional<Card> card;
+ std::optional<size_t> cardJob()const;
  std::string exportId,repository,removeSource;
  bool editingRepo=false,confirmRestore=false;
  Snapshot data;

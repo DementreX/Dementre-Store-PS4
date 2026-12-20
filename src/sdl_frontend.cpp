@@ -18,12 +18,9 @@
 using namespace dementre;
 namespace {
 using namespace dementre::display;
-void paragraph(SDL_Renderer* r,std::string_view value,int y,int lines){
- for(int i=0;i<lines&&!value.empty();++i){
-    auto part=value;
-    for(int col=0;col<66&&!value.empty();++col)nextCodepoint(value);
-    text(r,372,y+26*i,part.substr(0,part.size()-value.size()),2,826,191,213,236);
- }
+void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_t first,size_t count){
+ for(size_t i=0;i<count&&first+i<lines.size();++i)
+    text(r,372,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer){
  SDL_SetRenderDrawColor(r,10,19,34,255);SDL_RenderClear(r);
@@ -48,12 +45,15 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     }
  }else if(m.card){
     rect(r,338,160,888,399,19,41,70);
-    paragraph(r,m.card->title,190,2);
+    paragraph(r,m.card->heading,190,0,2);
     text(r,372,265,m.card->subtitle,2,805,128,222,211);
-    paragraph(r,m.card->details,316,5);
+    paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage);
+    if(m.card->pages()>1)
+        text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
     bool available=!m.card->id.empty();
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
-    text(r,390,492,available?"Добавить в очередь":"Нет разрешённого пакета. Доступно только описание",2,760);
+    text(r,390,492,available?(m.cardJob()?"Перейти к загрузке":"Добавить в очередь"):
+        "Нет разрешённого пакета. Доступно только описание",2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);
