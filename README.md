@@ -4,6 +4,8 @@
 
 [Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.3) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 3](docs/PREVIEW-RESULTS.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
 
+[Рабочая сборка после Alpha 3](docs/PREVIEW-RESULTS.md#сборка-рабочей-ветки-после-релиза) добавляет перелистывание описаний и переход к уже существующему заданию из карточки. В опубликованный PKG эти изменения не входят.
+
 ## Первое знакомство
 
 Установите вручную пакет Dementre-Store-PS4.pkg. Preview имеет отдельный идентификатор DMTR00700 и использует /data/DementreStore/preview. Предыдущую Alpha DMTR00600 удалять не нужно. После установки магазин рассчитан на работу с контроллером, без обязательного внешнего сервера.
