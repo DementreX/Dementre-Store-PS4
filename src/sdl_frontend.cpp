@@ -12,7 +12,7 @@
 #include <atomic>
 #include <algorithm>
 #include <chrono>
-#include <future>
+#include "worker.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -169,7 +169,7 @@ int main(int argc,char** argv){try{
  log.event("render-width",screen.renderWidth);log.event("render-height",screen.renderHeight);
  Transfer transfer;std::string active;
  std::atomic<const char*> probe{nullptr};
- std::future<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
+ platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
     try{
@@ -180,7 +180,13 @@ int main(int argc,char** argv){try{
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
-        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight},&transfer,&probe,&log);
+        Device device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight};
+        work.start([root=m.root,args,device,&transfer,&probe,&log](bool sce,int code) mutable {
+            log.event(sce?"worker-sce":"worker-fallback",code);
+            device.nativeWorker=sce;
+            device.workerError=code;
+            return perform(root,args,device,&transfer,&probe,&log);
+        });
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.
@@ -202,7 +208,7 @@ int main(int argc,char** argv){try{
   ++frames;
   if(!nativeActive&&!fallback&&SDL_TICKS_PASSED(now,next_scan))fallback=SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
   if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
-  if(work.valid()&&work.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+  if(work.ready()){
     try{
         auto w=work.get();dirty=true;
         if(w.data){m.replace(std::move(*w.data));log.setLevel(m.data.prefs.logLevel);}

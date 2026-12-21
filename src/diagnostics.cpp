@@ -58,7 +58,7 @@ void Log::event(const std::string& action,int result) noexcept {
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
-            "mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
+            "worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
@@ -104,6 +104,13 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         field(j,"implementation",service.implementation);field(j,"reason",service.reason);
         json_object_array_add(services,j);
     }
+    auto* worker=json_object_new_object();
+    field(worker,"id","worker");
+    field(worker,"backend",device.nativeWorker?"NATIVE":"FALLBACK");
+    field(worker,"implementation",device.nativeWorker?"scePthreadCreate":"std::async");
+    field(worker,"reason",device.workerError?"Не удалось запустить системный поток":"");
+    json_object_object_add(worker,"code",json_object_new_int(device.workerError));
+    json_object_array_add(services,worker);
     auto sys=platform::currentNetwork();
 #ifdef DEMENTRE_ORBIS
     field(doc.get(),"target","orbis");

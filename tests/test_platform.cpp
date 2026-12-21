@@ -1,5 +1,6 @@
 #include "endpoints.hpp"
 #include "access.hpp"
+#include "worker.hpp"
 #include <sys/stat.h>
 #include "updater.hpp"
 #include "controller.hpp"
@@ -10,6 +11,18 @@
 using namespace dementre;
 void check(bool v){if(!v)throw std::runtime_error("platform regression");}
 int main(){
+    platform::Worker<int> worker;
+    worker.start([](bool sce,int rc){return !sce&&!rc?9:0;});
+    bool busy=false;
+    try{worker.start([](bool,int){return 0;});}catch(const std::logic_error&){busy=true;}
+    check(busy&&worker.get()==9&&!worker.valid());
+    worker.start([](bool,int)->int{throw std::runtime_error("worker");});
+    bool caught=false;
+    try{worker.get();}catch(const std::runtime_error&){caught=true;}
+    check(caught&&!worker.valid());
+    int finalized=0;
+    {platform::Worker<int> last;last.start([&](bool,int){return ++finalized;});}
+    check(finalized==1);
     using namespace platform::endpoints;
     check(allowed(repository)&&allowed(releases)&&allowed(index));
     for(auto invalid:{std::string(repository)+"-other",std::string(repository)+"/../other",
