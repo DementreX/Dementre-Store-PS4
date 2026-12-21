@@ -57,8 +57,9 @@ void Log::event(const std::string& action,int result) noexcept {
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
+            "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
-            "worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
+            "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
@@ -268,12 +269,13 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     bool githubOK=false;
     run("github","GitHub API по HTTPS",os,[&](auto& r){
 #ifdef DEMENTRE_ORBIS
-        auto body=platform::nativeMetadata(platform::endpoints::repository,256*1024);
+        auto body=platform::nativeMetadata(platform::endpoints::repository,256*1024,step);
         Json repo(json_tokener_parse(body.c_str()),json_object_put);
         json_object* id=nullptr;
         r.status=repo&&json_object_object_get_ex(repo.get(),"full_name",&id)&&json_object_is_type(id,json_type_string)&&
             std::string(json_object_get_string(id))==DEMENTRE_UPDATE_REPO?"PASS":"FAIL";
         githubOK=r.status=="PASS";
+        r.detail=githubOK?"SceHttp + SceSsl, ответ GitHub проверен":"Неверный ответ GitHub";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

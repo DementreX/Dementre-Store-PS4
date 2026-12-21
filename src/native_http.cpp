@@ -1,5 +1,6 @@
 #include "endpoints.hpp"
-#include "platform.hpp"
+#include "native_http.hpp"
+#include <algorithm>
 #include <stdexcept>
 #ifdef DEMENTRE_ORBIS
 #include <orbis/Net.h>
@@ -7,60 +8,199 @@
 #include <orbis/Ssl.h>
 #include <orbis/Http.h>
 #endif
-namespace dementre::platform {
-std::string nativeMetadata(const std::string& url,size_t limit) {
-#ifdef DEMENTRE_ORBIS
-    // Fixed GitHub endpoints only. No SSL exception callback, cookies or credentials.
-    if(!endpoints::allowed(url))
-        throw std::runtime_error("Недопустимый источник");
-    struct Context {
-        int net=-1,ssl=-1,http=-1;
-        Context() {
-            if(systemInfo().networkError)return;
-            net=sceNetPoolCreate("Dementre",512*1024,0);
-            if(net<0)return;
-            ssl=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SSL));
-            if(ssl<0)return;
-            ssl=sceSslInit(512*1024);
-            if(ssl<0)return;
-            http=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP));
-            if(http>=0)http=sceHttpInit(net,ssl,1024*1024);
-        }
-    };
-    // These pools are shared for the lifetime of the app. No guessed sceSslTerm ABI.
-    static const Context ctx;
-    auto check=[](int code,const char* stage) {
-        if(code<0)throw NativeError(stage,code);
-        return code;
-    };
-    check(systemInfo().networkError,"SceNet");
-    check(ctx.net,"SceNetPool");check(ctx.ssl,"SceSsl");check(ctx.http,"SceHttp");
-    struct Request {
-        int tmpl=-1,conn=-1,req=-1;
-        ~Request(){
-            if(req>=0)sceHttpDeleteRequest(req);
-            if(conn>=0)sceHttpDeleteConnection(conn);
-            if(tmpl>=0)sceHttpDeleteTemplate(tmpl);
-        }
-    } r;
-    r.tmpl=check(sceHttpCreateTemplate(ctx.http,"DementreStore/" DEMENTRE_VERSION,ORBIS_HTTP_VERSION_1_1,0),"HTTP template");
-    r.conn=check(sceHttpCreateConnectionWithURL(r.tmpl,url.c_str(),false),"HTTPS connect");
-    r.req=check(sceHttpCreateRequestWithURL(r.conn,ORBIS_METHOD_GET,url.c_str(),0),"HTTPS request");
-    check(sceHttpSendRequest(r.req,nullptr,0),"HTTPS send");
-    int32_t status=0;
-    check(sceHttpGetStatusCode(r.req,&status),"HTTP status");
-    if(status!=200)throw NativeError("GitHub HTTP",status);
-    std::string result,buffer(16384,'\0');
-    for(;;) {
-        int n=check(sceHttpReadData(r.req,buffer.data(),buffer.size()),"HTTPS read");
-        if(!n)break;
-        if(size_t(n)>buffer.size()||size_t(n)>limit-result.size())throw std::runtime_error("Превышен размер ответа");
-        result.append(buffer.data(),n);
+
+namespace dementre::platform::http {
+namespace {
+using View=std::string_view;
+constexpr View api="https://api.github.com/repos/";
+constexpr View releases="https://github.com/";
+constexpr View suffix="/releases?per_page=20";
+constexpr View asset="/releases/download/";
+constexpr View alnum="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+bool prefix(View url,View start){return url.substr(0,start.size())==start;}
+bool part(View value,size_t maximum,View extra){
+    if(value.empty()||value.size()>maximum||alnum.find(value.front())==View::npos)return false;
+    for(char c:value)if(alnum.find(c)==View::npos&&extra.find(c)==View::npos)return false;
+    return true;
+}
+bool project(View id){
+    auto slash=id.find('/');
+    return slash!=View::npos&&part(id.substr(0,slash),39,"-")&&part(id.substr(slash+1),100,"._-");
+}
+}
+bool isFeed(View url){
+    if(!prefix(url,api)||url.size()<api.size()+suffix.size()||
+       url.substr(url.size()-suffix.size())!=suffix)return false;
+    return project(url.substr(api.size(),url.size()-api.size()-suffix.size()));
+}
+bool isReleaseFile(View url){
+    if(!prefix(url,releases))return false;
+    url.remove_prefix(releases.size());
+    auto split=url.find(asset);
+    if(split==View::npos||!project(url.substr(0,split)))return false;
+    url.remove_prefix(split+asset.size());
+    auto slash=url.find('/');
+    return slash!=View::npos&&part(url.substr(0,slash),128,"._-+")&&part(url.substr(slash+1),255,"._-+");
+}
+bool isAssetRedirect(View url){
+    if(url.size()>8192||(!prefix(url,"https://release-assets.githubusercontent.com/github-production-release-asset/")&&
+       !prefix(url,"https://objects.githubusercontent.com/github-production-release-asset/")))return false;
+    for(unsigned char c:url)if(c<=32||c>=127||c=='\\'||c=='#')return false;
+    return url.find("/../")==View::npos&&url.find("/./")==View::npos;
+}
+bool validTag(View value){
+    if(value.size()>250)return false;
+    if(prefix(value,"W/"))value.remove_prefix(2);
+    if(value.size()<2||value.front()!='"'||value.back()!='"')return false;
+    for(unsigned char c:value.substr(1,value.size()-2))if(c<=32||c>=127||c=='"')return false;
+    return true;
+}
+Headers parseHeaders(View raw){
+    if(!raw.empty()&&raw.back()=='\0')raw.remove_suffix(1);
+    if(raw.size()>65536||raw.find('\0')!=View::npos)throw std::runtime_error("Недопустимый заголовок HTTP");
+    Headers result;
+    while(!raw.empty()){
+        auto end=raw.find('\n');
+        auto line=raw.substr(0,end);
+        raw.remove_prefix(end==View::npos?raw.size():end+1);
+        if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
+        if(line.empty())break;
+        if(prefix(line,"HTTP/"))continue;
+        auto pos=line.find(':');
+        if(!pos||pos==View::npos||line.find('\r')!=View::npos||line.front()==' '||line.front()=='\t')
+            throw std::runtime_error("Ошибка строки HTTP");
+        std::string key(line.substr(0,pos));
+        for(auto& c:key)if(c>='A'&&c<='Z')c=char(c+32);
+        auto value=line.substr(pos+1);
+        while(!value.empty()&&(value.front()==' '||value.front()=='\t'))value.remove_prefix(1);
+        while(!value.empty()&&(value.back()==' '||value.back()=='\t'))value.remove_suffix(1);
+        auto unique=[&](std::string& field){
+            if(!field.empty()||value.empty())throw std::runtime_error("Неоднозначный заголовок HTTP");
+            field=value;
+        };
+        if(key=="location")unique(result.location);
+        if(key=="content-range")unique(result.range);
+        if(key=="content-type")unique(result.contentType);
+        if(key=="etag"&&validTag(value))unique(result.etag);
     }
     return result;
-#else
-    (void)url;(void)limit;
-    throw std::runtime_error("Требуется Orbis");
+}
+std::string Response::body(size_t limit){
+    std::string result,buffer(16384,'\0');
+    for(;;){
+        size_t n=read(buffer.data(),buffer.size());
+        if(!n)return result;
+        if(n>buffer.size()||n>limit-result.size())throw std::runtime_error("Превышен размер ответа");
+        result.append(buffer.data(),n);
+    }
+}
+
+#ifdef DEMENTRE_ORBIS
+namespace {
+int checked(int rc,const char* stage){
+    if(rc<0)throw NativeError(stage,rc);
+    return rc;
+}
+struct Context {
+    int net=-1,ssl=-1,http=-1;
+    Context(){
+        if(systemInfo().networkError)return;
+        net=sceNetPoolCreate("Dementre",512*1024,0);
+        if(net<0)return;
+        ssl=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SSL));
+        if(ssl<0)return;
+        ssl=sceSslInit(512*1024);
+        if(ssl<0)return;
+        http=static_cast<int32_t>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP));
+        if(http>=0)http=sceHttpInit(net,ssl,1024*1024);
+    }
+};
+struct Request final : Response {
+    int tmpl=-1,conn=-1,req=-1;
+    ~Request()override{
+        if(req>=0)sceHttpDeleteRequest(req);
+        if(conn>=0)sceHttpDeleteConnection(conn);
+        if(tmpl>=0)sceHttpDeleteTemplate(tmpl);
+    }
+    size_t read(char* data,size_t n)override{
+        if(n>UINT32_MAX)throw std::runtime_error("Лимит чтения HTTP");
+        return size_t(checked(sceHttpReadData(req,data,uint32_t(n)),"HTTPS read"));
+    }
+};
+}
 #endif
+std::unique_ptr<Response> open(const std::string& url,const std::string& etag,uint64_t offset,
+                               const Checkpoint& step,bool fixedOrigin){
+#ifdef DEMENTRE_ORBIS
+    const bool file=isReleaseFile(url),feed=isFeed(url);
+    const bool fixed=fixedOrigin&&endpoints::allowed(url)&&etag.empty()&&!offset;
+    if((!fixed&&!file&&!feed)||(offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
+    if(step)step("http_init");
+    // Process-lifetime pools. No SSL exception callback, cookies or credentials.
+    static const Context ctx;
+    if(!fixed&&(ctx.net<0||ctx.ssl<0||ctx.http<0))return {};
+    checked(systemInfo().networkError,"SceNet");
+    checked(ctx.net,"SceNetPool");checked(ctx.ssl,"SceSsl");checked(ctx.http,"SceHttp");
+    std::string target=url;
+    for(int hop=0;hop<=3;++hop){
+        if(step)step("http_template");
+        auto r=std::make_unique<Request>();
+        r->tmpl=checked(sceHttpCreateTemplate(ctx.http,"DementreStore/" DEMENTRE_VERSION,ORBIS_HTTP_VERSION_1_1,0),"HTTP template");
+        if(step)step("http_connect");
+        r->conn=checked(sceHttpCreateConnectionWithURL(r->tmpl,target.c_str(),false),"HTTPS connect");
+        r->req=checked(sceHttpCreateRequestWithURL(r->conn,ORBIS_METHOD_GET,target.c_str(),0),"HTTPS request");
+        // Only use the typed getters in SDK 0.5.3. Never guess a setter ABI.
+        // Custom feeds and release assets require manual redirect control.
+        if(!fixed){
+            int32_t automatic=1;
+            if(sceHttpGetAutoRedirect(r->req,&automatic)<0||automatic){
+                if(!hop)return {};
+                throw std::runtime_error("Нет контроля перенаправлений HTTPS");
+            }
+        }
+        // Timeout APIs are typed for microseconds. The SDK has no typed receive setter.
+        checked(sceHttpSetResolveTimeOut(r->req,8000000),"DNS timeout");
+        checked(sceHttpSetConnectTimeOut(r->req,12000000),"Connect timeout");
+        checked(sceHttpSetSendTimeOut(r->req,12000000),"Send timeout");
+        if(!etag.empty())checked(sceHttpAddRequestHeader(r->req,"If-None-Match",etag.c_str(),0),"ETag");
+        if(offset){
+            auto range="bytes="+std::to_string(offset)+"-";
+            checked(sceHttpAddRequestHeader(r->req,"Range",range.c_str(),0),"Range");
+        }
+        if(step)step("http_send");
+        checked(sceHttpSendRequest(r->req,nullptr,0),"HTTPS send");
+        if(step)step("http_status");
+        checked(sceHttpGetStatusCode(r->req,&r->status),"HTTP status");
+        if(!fixed){
+            char* raw=nullptr;size_t length=0;
+            checked(sceHttpGetAllResponseHeaders(r->req,&raw,&length),"HTTP headers");
+            if(!raw||!length||length>65536)throw std::runtime_error("Ошибочные заголовки HTTPS");
+            r->headers=parseHeaders(View(raw,length));
+        }
+        if(file&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
+            if(!isAssetRedirect(r->headers.location))throw std::runtime_error("Отклонено перенаправление GitHub");
+            target=r->headers.location;
+            continue;
+        }
+        return r;
+    }
+    throw std::runtime_error("Лимит перенаправлений GitHub");
+#else
+    (void)url;(void)etag;(void)offset;(void)step;(void)fixedOrigin;
+    return {};
+#endif
+}
+}
+namespace dementre::platform {
+std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step){
+    if(!endpoints::allowed(url))throw std::runtime_error("Недопустимый источник");
+    auto response=http::open(url,{},0,step,true);
+    if(!response)throw std::runtime_error("Требуется Orbis");
+    if(response->status!=200)throw NativeError("GitHub HTTP",response->status);
+    if(step)step("http_read");
+    auto result=response->body(limit);
+    if(step)step("http_close");
+    response.reset();
+    return result;
 }
 }

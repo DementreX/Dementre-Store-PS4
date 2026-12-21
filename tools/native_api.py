@@ -3,12 +3,12 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 sdk = Path(os.environ["OO_PS4_TOOLCHAIN"])
 checks = {
-    "kernel": "sceKernelOpen sceKernelLseek sceKernelRename sceKernelFsync sceKernelGetSystemSwVersion",
+    "kernel": "sceKernelOpen sceKernelLseek sceKernelRename sceKernelFsync sceKernelGetSystemSwVersion sceKernelFchmod sceKernelFstat sceKernelRead sceKernelWrite scePthreadAttrInit scePthreadAttrSetstacksize scePthreadCreate scePthreadJoin",
     "LibcInternal": "malloc free",
     "Sysmodule": "sceSysmoduleLoadModule",
     "Net": "sceNetInit sceNetPoolCreate",
     "NetCtl": "sceNetCtlInit sceNetCtlGetInfo",
-    "Http": "sceHttpInit sceHttpCreateTemplate sceHttpSendRequest sceHttpSetAutoRedirect sceHttpSetResponseHeaderMaxSize",
+    "Http": "sceHttpInit sceHttpCreateTemplate sceHttpSendRequest sceHttpGetAllResponseHeaders sceHttpGetAutoRedirect sceHttpAddRequestHeader sceHttpSetConnectTimeOut sceHttpSetResolveTimeOut sceHttpSetSendTimeOut sceHttpSetAutoRedirect sceHttpSetResponseHeaderMaxSize",
     "Ssl": "sceSslInit sceSslTerm",
     "Random": "sceRandomGetRandomNumber",
     "Pad": "scePadInit scePadOpen scePadReadState scePadClose",

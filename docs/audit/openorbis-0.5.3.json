@@ -24,6 +24,38 @@
       "sceKernelGetSystemSwVersion": {
         "export_stub": true,
         "declaration": "int32_t sceKernelGetSystemSwVersion(OrbisKernelSwVersion *version);"
+      },
+      "sceKernelFchmod": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelFchmod(int32_t, OrbisKernelMode);"
+      },
+      "sceKernelFstat": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelFstat(int32_t, OrbisKernelStat*);"
+      },
+      "sceKernelRead": {
+        "export_stub": true,
+        "declaration": "size_t sceKernelRead(int32_t, void *, size_t);"
+      },
+      "sceKernelWrite": {
+        "export_stub": true,
+        "declaration": "size_t sceKernelWrite(int32_t, const void *, size_t);"
+      },
+      "scePthreadAttrInit": {
+        "export_stub": true,
+        "declaration": "int32_t scePthreadAttrInit(OrbisPthreadAttr*);"
+      },
+      "scePthreadAttrSetstacksize": {
+        "export_stub": true,
+        "declaration": "int32_t scePthreadAttrSetstacksize(OrbisPthreadAttr*, size_t);"
+      },
+      "scePthreadCreate": {
+        "export_stub": true,
+        "declaration": "int32_t scePthreadCreate(OrbisPthread *, const OrbisPthreadAttr *, void*(*F)(void*), void *, const char *);"
+      },
+      "scePthreadJoin": {
+        "export_stub": true,
+        "declaration": "int32_t scePthreadJoin(OrbisPthread, void**);"
       }
     },
     "build": "BUILD ONLY",
@@ -129,6 +161,30 @@
       "sceHttpSendRequest": {
         "export_stub": true,
         "declaration": "int32_t sceHttpSendRequest(int32_t reqId, const void *postData, size_t size);"
+      },
+      "sceHttpGetAllResponseHeaders": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpGetAllResponseHeaders(int32_t reqId, char **header, size_t *headerSize);"
+      },
+      "sceHttpGetAutoRedirect": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpGetAutoRedirect(int32_t id, int32_t *isEnable);"
+      },
+      "sceHttpAddRequestHeader": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpAddRequestHeader(int32_t id, const char *name, const char *value, int32_t mode);"
+      },
+      "sceHttpSetConnectTimeOut": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpSetConnectTimeOut(int32_t id, uint32_t usec);"
+      },
+      "sceHttpSetResolveTimeOut": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpSetResolveTimeOut(int32_t id, uint32_t usec);"
+      },
+      "sceHttpSetSendTimeOut": {
+        "export_stub": true,
+        "declaration": "int32_t sceHttpSetSendTimeOut(int32_t id, uint32_t usec);"
       },
       "sceHttpSetAutoRedirect": {
         "export_stub": true,

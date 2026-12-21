@@ -1,6 +1,7 @@
 #include "endpoints.hpp"
 #include "platform.hpp"
 #include "network_runtime.hpp"
+#include "native_http.hpp"
 #include "trust.hpp"
 #include "updater.hpp"
 #include <curl/curl.h>
@@ -114,6 +115,10 @@ size_t append(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Buffer*>
 S get(const S& url,size_t limit,bool follow){
 #ifdef DEMENTRE_ORBIS
  if(!follow)return platform::nativeMetadata(url,limit);
+ if(auto r=platform::http::open(url)){
+    if(r->status!=200)throw platform::NativeError("GitHub HTTP",r->status);
+    return r->body(limit);
+ }
 #endif
  initialize_network();
  Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}

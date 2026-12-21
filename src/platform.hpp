@@ -31,7 +31,7 @@ struct NativeError : std::runtime_error {
     NativeError(const char* stage, int value)
         : std::runtime_error(std::string(stage)+" "+std::to_string(value)),code(value){}
 };
-std::string nativeMetadata(const std::string& url,size_t limit);
+std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={});
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);

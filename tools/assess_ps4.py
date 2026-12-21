@@ -15,6 +15,7 @@ TESTS = {
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
+    "github": {"http_init", "http_template", "http_connect", "http_send", "http_status", "http_read", "http_close"},
     "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
 }
 

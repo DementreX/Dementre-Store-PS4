@@ -1,4 +1,5 @@
 #include "network_runtime.hpp"
+#include "native_http.hpp"
 #include "trust.hpp"
 #include "site_parser.hpp"
 #include <libxml/HTMLparser.h>
@@ -159,6 +160,19 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
 SourceResponse fetch_metadata(const S& location,const S& etag){
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
+    if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
+#ifdef DEMENTRE_ORBIS
+    if(dementre::platform::http::isFeed(location)){
+        if(auto r=dementre::platform::http::open(location,etag)){
+            if(r->status==304&&!etag.empty())return {{},etag,true};
+            check(r->status!=403&&r->status!=429,"Лимит запросов или отказ в доступе");
+            if(r->status!=200)throw dementre::platform::NativeError("GitHub HTTP",r->status);
+            const auto& type=r->headers.contentType;
+            check(type.substr(0,type.find(';'))=="application/json","Ожидался JSON GitHub");
+            return {r->body(limit),r->headers.etag,false};
+        }
+    }
+#endif
     dementre::initialize_network();
     std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
     check(bool(c),"curl handle");
@@ -190,6 +204,7 @@ SourceResponse fetch_metadata(const S& location,const S& etag){
     check(type&&(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
         S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
         S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"Unsupported content type");
+    if(!doc.etag.empty()&&!dementre::platform::http::validTag(doc.etag))doc.etag.clear();
     return doc;
 }
 std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {

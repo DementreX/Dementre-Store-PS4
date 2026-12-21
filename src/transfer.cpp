@@ -1,4 +1,4 @@
-#include "transfer.hpp"
+#include "stream_download.hpp"
 #include "network_runtime.hpp"
 #include "trust.hpp"
 #include <chrono>
@@ -65,11 +65,83 @@ size_t writeChunk(char* ptr,size_t chunk,size_t count,void* context) {
     return bytes;
 }
 }
+DownloadResult receivePackage(platform::http::Response& response,const std::filesystem::path& path,
+                              uint64_t size,uint64_t offset,Transfer& progress){
+    if(offset>=size)throw std::runtime_error("Недопустимый диапазон");
+    if(response.status==200&&offset){
+        // The server ignored Range. Never append a full response to a prefix.
+        Output partial(progress,path,size,offset);
+        partial.discard(path);offset=0;
+    }
+    if(response.status!=(offset?206:200))throw platform::NativeError("GitHub HTTP",response.status);
+    if(!offset&&!response.headers.range.empty())throw std::runtime_error("Неожиданный диапазон");
+    Output sink(progress,path,size,offset);
+    if(offset){
+        const auto& range=response.headers.range;
+        sink.rangeOK=startsWith(range,"bytes ")&&range.substr(6)==sink.expected;
+        if(!sink.rangeOK)throw std::runtime_error("Ответ сервера не соответствует диапазону PKG");
+    }
+    progress.bytes=offset;
+    std::string buffer(64*1024,'\0');
+    while(!progress.cancel&&!progress.pause){
+        size_t n;
+        try{n=response.read(buffer.data(),buffer.size());}
+        catch(const platform::NativeError&){
+            if(sink.done&&sink.done<size&&sink.file.sync())throw TransferInterrupted("Соединение прервано");
+            throw;
+        }
+        if(!n){
+            if(!sink.file.sync())throw std::runtime_error("Ошибка записи PKG");
+            if(sink.done==size)return DownloadResult::Complete;
+            if(sink.done)throw TransferInterrupted("Получена только часть PKG");
+            throw std::runtime_error("Пустой ответ сервера");
+        }
+        if(n>buffer.size()||writeChunk(buffer.data(),1,n,&sink)!=n)
+            throw std::runtime_error("Ошибка записи или неверный размер PKG");
+        if(progress.limit){
+            auto deadline=sink.start+std::chrono::milliseconds(int64_t(1000.0*(sink.done-offset)/progress.limit));
+            while(!progress.pause&&!progress.cancel&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    if(progress.cancel)return DownloadResult::Cancelled;
+    if(!sink.file.sync())throw std::runtime_error("Ошибка записи PKG");
+    if(sink.done==size)return DownloadResult::Complete;
+    if(!sink.done){sink.discard(path);return DownloadResult::Cancelled;}
+    return DownloadResult::Paused;
+}
 DownloadResult download(const std::string& url,const std::filesystem::path& path,uint64_t size,
                         uint64_t offset,Transfer& progress) {
     if(url.rfind("https://",0)!=0||offset>size)throw std::runtime_error("Недопустимый адрес или размер");
-    initialize_network();
     progress.total=size;progress.bytes=offset;
+    if(offset==size)return DownloadResult::Complete;
+#ifdef DEMENTRE_ORBIS
+    if(platform::http::isReleaseFile(url)){
+        for(unsigned attempt=0;attempt<3;++attempt){
+            try{
+                auto response=platform::http::open(url,{},offset);
+                if(!response){
+                    if(!attempt)break; // no request sent, safe to select libcurl
+                    throw TransferInterrupted("Продолжение через SceHttp недоступно");
+                }
+                progress.transport=Transport::Orbis;
+                return receivePackage(*response,path,size,offset,progress);
+            }catch(const TransferInterrupted&){
+                if(attempt==2)throw;
+                offset=platform::storage::size(path);
+                if(!offset||offset>=size)throw;
+                if(progress.cancel)return DownloadResult::Cancelled;
+                if(progress.pause)return DownloadResult::Paused;
+                std::this_thread::sleep_for(std::chrono::milliseconds(300*(attempt+1)));
+            }catch(const platform::NativeError&){
+                if(offset)throw TransferInterrupted("Сбой SceHttp. Можно продолжить загрузку");
+                throw;
+            }
+        }
+    }
+#endif
+    progress.transport=Transport::Curl;
+    initialize_network();
     for(unsigned attempt=0;attempt<3&&offset<size;++attempt){
         std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
         if(!c)throw std::runtime_error("Ошибка HTTPS");
@@ -83,7 +155,7 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         set(CURLOPT_FAILONERROR,1L);set(CURLOPT_CONNECTTIMEOUT,15L);
         set(CURLOPT_LOW_SPEED_LIMIT,128L);set(CURLOPT_LOW_SPEED_TIME,45L);
         set(CURLOPT_USERAGENT,"DementreStore/" DEMENTRE_VERSION);
-    dementre::platform::tls::configure(c.get());
+        platform::tls::configure(c.get());
         if(offset)set(CURLOPT_RESUME_FROM_LARGE,static_cast<curl_off_t>(offset));
         if(progress.limit)set(CURLOPT_MAX_RECV_SPEED_LARGE,static_cast<curl_off_t>(progress.limit));
         set(CURLOPT_XFERINFOFUNCTION,stop);set(CURLOPT_XFERINFODATA,&progress);set(CURLOPT_NOPROGRESS,0L);

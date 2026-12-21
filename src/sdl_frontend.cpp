@@ -217,6 +217,8 @@ int main(int argc,char** argv){try{
             if(m.tab==Tab::Diagnostics&&!m.logs)m.selected=m.rows().size()-m.report.size();
         }
         if(w.result.ok&&w.result.message=="Completed"&&!active.empty()&&transfer.pause)w.result.message="Загрузка остановлена";
+        if(transfer.transport!=Transport::None)
+            log.event(transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
   }
@@ -231,7 +233,8 @@ int main(int argc,char** argv){try{
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     auto total=transfer.total.load(),peers=transfer.peers.load();
-    m.status=active+" "+std::to_string(int(100.0*b/total))+"%  "+
+    auto backend=transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
+    m.status=backend+active+" "+std::to_string(int(100.0*b/total))+"%  "+
        std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
     if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
     if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";

@@ -97,7 +97,7 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
 #endif
     return {
         {"network",ready?os:B::Unavailable,os==B::Native?"SceNet":"sockets",ready?"":"Ошибка сети"},
-        {"http",ready?os:B::Unavailable,os==B::Native?"SceHttp + libcurl":"libcurl","libcurl для перенаправлений и ETag"},
+        {"http",ready?os:B::Unavailable,os==B::Native?"SceHttp + libcurl":"libcurl","libcurl, если недоступен контроль перенаправлений или источник внешний"},
         {"tls",ready?os:B::Unavailable,os==B::Native?"SceSsl + OpenSSL":"OpenSSL","OpenSSL для libcurl"},
         {"storage",os,os==B::Native?"libkernel":"POSIX",""},
         {"controller",pad?B::Native:sdlPad?B::Fallback:B::Unavailable,pad?"ScePad":sdlPad?"SDL2":"",pad?"":"Нет активного ScePad"},
