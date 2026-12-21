@@ -12,6 +12,7 @@ struct ReportRow {
 struct Device {
     bool pad=false,sdlPad=false,video=false;
     int padError=0;
+    int width=0,height=0,renderWidth=0,renderHeight=0;
 };
 class Log {
     std::filesystem::path dir;

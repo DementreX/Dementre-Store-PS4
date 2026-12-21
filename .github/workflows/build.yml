@@ -15,6 +15,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsqlite3-dev libjson-c-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-tk xvfb libsdl2-dev libtorrent-rasterbar-dev openssl
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEMENTRE_SDL=ON -DDEMENTRE_TORRENT=ON && cmake --build build --parallel 2
       - run: python3 tests/test_assessment.py
+      - name: Exercise fullscreen windows at both TV resolutions
+        run: |
+          xvfb-run -a -s '-screen 0 1280x720x24' build/test_screen 1280 720
+          xvfb-run -a -s '-screen 0 1920x1080x24' build/test_screen 1920 1080
       - run: ctest --test-dir build --output-on-failure --output-junit tests.xml
       - uses: actions/upload-artifact@v4
         if: always()

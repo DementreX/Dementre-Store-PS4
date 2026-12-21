@@ -56,7 +56,8 @@ void Log::event(const std::string& action,int result) noexcept {
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
-            "ca_read","ca_digest","ca_parse","ca_store","ca_free"};
+            "ca_read","ca_digest","ca_parse","ca_store","ca_free",
+            "display-width","display-height","render-width","render-height"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
         if(written+line.size()>limit)return;
@@ -165,7 +166,12 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     run("firmware","Версия системы",os,[&](auto& r){
         r.code=sys.versionError;r.status=sys.firmware.empty()?"BLOCKED":"PASS";r.detail=sys.firmware;
     });
-    run("graphics","Вывод SDL","FALLBACK",[&](auto& r){r.status=device.video?"PASS":"BLOCKED";});
+    run("graphics","Размер экрана","FALLBACK",[&](auto& r){
+        if(!device.video||device.width<=0||device.height<=0){r.status="BLOCKED";return;}
+        r.status=device.width==device.renderWidth&&device.height==device.renderHeight?"PASS":"FAIL";
+        r.detail="Экран "+std::to_string(device.width)+"x"+std::to_string(device.height)+
+            "  Вывод "+std::to_string(device.renderWidth)+"x"+std::to_string(device.renderHeight);
+    });
     run("pad","Контроллер",device.pad?"NATIVE":device.sdlPad?"FALLBACK":"UNAVAILABLE",[&](auto& r){
         r.status=device.pad||device.sdlPad?"PASS":"BLOCKED";r.code=device.padError;
         r.detail=device.pad?"ScePad":device.sdlPad?"SDL2":"Нет данных контроллера";

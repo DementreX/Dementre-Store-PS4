@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "screen.hpp"
 // Native SDL2 frontend with ScePad and an optional host smoke harness.
 #include "ui_model.hpp"
 #include "updater.hpp"
@@ -143,8 +144,19 @@ int main(int argc,char** argv){try{
  log.event("pad",native.error);
  if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
  bool fallback=!nativeActive&&SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
- s.win=SDL_CreateWindow("Dementre Store",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_SHOWN);if(!s.win)throw std::runtime_error(SDL_GetError());
- s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);if(!s.r)throw std::runtime_error(SDL_GetError());SDL_RenderSetLogicalSize(s.r,1280,720);
+ Screen screen;
+#ifdef DEMENTRE_ORBIS
+ constexpr bool fullscreen=true;
+#else
+ constexpr bool fullscreen=false;
+#endif
+ s.win=openScreen("Dementre Store",screen,fullscreen);
+ if(!s.win)throw std::runtime_error(SDL_GetError());
+ s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
+ if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);
+ if(!s.r||!fitScreen(s.r,screen))throw std::runtime_error(SDL_GetError());
+ log.event("display-width",screen.width);log.event("display-height",screen.height);
+ log.event("render-width",screen.renderWidth);log.event("render-height",screen.renderHeight);
  Transfer transfer;std::string active;
  std::atomic<const char*> probe{nullptr};
  std::future<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
@@ -158,7 +170,7 @@ int main(int argc,char** argv){try{
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
-        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer,&probe,&log);
+        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight},&transfer,&probe,&log);
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.

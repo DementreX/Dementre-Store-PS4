@@ -1,5 +1,6 @@
 // Isolated, opt-in read-only test. This TU is never linked to the store.
 #include "display.hpp"
+#include "screen.hpp"
 #include "controller.hpp"
 #include "platform.hpp"
 #include <orbis/AppInstUtil.h>
@@ -89,12 +90,13 @@ struct Report {
 }
 int main()try{
     if(SDL_Init(SDL_INIT_VIDEO)!=0)return 1;
-    auto* window=SDL_CreateWindow("Dementre Inventory Test",0,0,1280,720,SDL_WINDOW_SHOWN);
+    display::Screen screen;
+    auto* window=display::openScreen("Dementre Inventory Test",screen,true);
     if(!window)return 1;
     auto* r=SDL_CreateRenderer(window,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
     if(!r)r=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);
     if(!r)return 1;
-    SDL_RenderSetLogicalSize(r,1280,720);
+    if(!display::fitScreen(r,screen))return 1;
     platform::Controller pad;
     platform::Edges edges;
     Report report;
