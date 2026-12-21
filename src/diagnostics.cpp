@@ -5,7 +5,6 @@
 #include "text.hpp"
 #include <chrono>
 #include <ctime>
-#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <json-c/json.h>
@@ -37,7 +36,9 @@ Log::Log(const fs::path& root) noexcept {
             auto prev=dir/filename(i-1);
             if(io::exists(prev))fs::rename(prev,dir/filename(i));
         }
-        io::replace(dir/filename(0),now()+" start " DEMENTRE_VERSION " " DEMENTRE_GIT_SHA "\n");
+        auto header=now()+" start " DEMENTRE_VERSION " " DEMENTRE_GIT_SHA "\n";
+        io::replace(dir/filename(0),header);
+        written=header.size();
         enabled=true;
     } catch(...) { enabled=false; }
 }
@@ -53,11 +54,10 @@ void Log::event(const std::string& action,int result) noexcept {
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
-        if(written+line.size()+128>limit)return;
-        std::ofstream out(dir/filename(0),std::ios::app|std::ios::binary);
-        out<<line;
-        out.close();
-        enabled=bool(out);written+=line.size();
+        if(written+line.size()>limit)return;
+        io::Writer out(dir/filename(0),written);
+        enabled=out.write(line.data(),line.size())&&out.close();
+        if(enabled)written+=line.size();
     }catch(...){enabled=false;}
 }
 void Log::exportTo(const fs::path& usb)const {
@@ -163,8 +163,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="PASS";
     });
     run("space","Свободное место",os,[&](auto& r){
-        auto available=io::space(root);
-        r.status=available?"PASS":"BLOCKED";r.detail=available?std::to_string(*available/1048576)+" МиБ":"ОС не вернула размер";
+        auto info=io::querySpace(root);
+        r.code=info.code;
+        r.status=info.available?"PASS":"BLOCKED";
+        r.detail=info.available?std::to_string(*info.available/1048576)+" МиБ":"ОС не вернула размер";
     });
     run("sqlite","Проверка SQLite","FALLBACK",[](auto& r){
         sqlite3* db=nullptr;

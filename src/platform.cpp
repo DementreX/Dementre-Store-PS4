@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef DEMENTRE_ORBIS
+#include <sys/statfs.h>
 #include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/Net.h>
@@ -138,14 +139,14 @@ struct File {
         fd=-1;
     }
     ~File(){if(fd>=0)close();}
-    uint64_t length(const fs::path& path) {
+    uint64_t length(const fs::path& path,bool rewind=true) {
 #ifdef DEMENTRE_ORBIS
         auto seek=sceKernelLseek;
 #else
         auto seek=::lseek;
 #endif
         auto n=seek(fd,0,SEEK_END);
-        if(n<0 || seek(fd,0,SEEK_SET)!=0)error(path,EIO);
+        if(n<0 || (rewind&&seek(fd,0,SEEK_SET)!=0))error(path,EIO);
         return static_cast<uint64_t>(n);
     }
 };
@@ -173,11 +174,68 @@ bool exists(const fs::path& p) {
     return fs::symlink_status(p).type()!=fs::file_type::not_found;
 #endif
 }
-std::optional<uint64_t> space(const fs::path& path) {
+SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t available){
+    if(!unit||!total||freeBlocks>total||available<0||uint64_t(available)>freeBlocks)
+        return {{},EINVAL};
+    if(total>UINT64_MAX/unit)return {{},EOVERFLOW};
+    return {uint64_t(available)*unit,0};
+}
+SpaceInfo querySpace(const fs::path& path) {
+#ifdef DEMENTRE_ORBIS
+    // In SDK 0.5.3 statvfs can return without filling the output fields.
+    // Query the destination directory itself via the typed SDK fstatfs.
+    int fd=sceKernelOpen(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW,0);
+    if(fd<0)return {{},fd};
+    struct statfs info{};
+    errno=0;
+    int rc=::fstatfs(fd,&info);
+    int errorCode=errno;
+    sceKernelClose(fd);
+    if(rc!=0)return {{},rc==-1&&errorCode?errorCode:rc};
+    return blockSpace(info.f_bsize,info.f_blocks,info.f_bfree,info.f_bavail);
+#else
     std::error_code ec;
     auto s=fs::space(path,ec);
-    if(ec||s.available==static_cast<uintmax_t>(-1))return {};
-    return s.available;
+    if(ec||s.available==static_cast<uintmax_t>(-1))return {{},ec?ec.value():EIO};
+    return {s.available,0};
+#endif
+}
+Writer::Writer(const fs::path& path,std::optional<uint64_t> offset){
+    File f(path,O_WRONLY|(offset?O_APPEND:O_CREAT|O_EXCL));
+    if(offset&&f.length(path,false)!=*offset)
+        throw std::runtime_error("Длина файла изменилась");
+    fd=f.fd;
+    f.fd=-1;
+}
+Writer::~Writer(){close();}
+bool Writer::close() noexcept {
+    if(fd<0)return true;
+    int old=fd;fd=-1;
+#ifdef DEMENTRE_ORBIS
+    return sceKernelClose(old)==0;
+#else
+    return ::close(old)==0;
+#endif
+}
+bool Writer::sync() noexcept {
+#ifdef DEMENTRE_ORBIS
+    return sceKernelFsync(fd)==0;
+#else
+    return ::fsync(fd)==0;
+#endif
+}
+bool Writer::write(const char* data,size_t n) noexcept {
+    while(n){
+#ifdef DEMENTRE_ORBIS
+        auto got=sceKernelWrite(fd,data,n);
+#else
+        auto got=::write(fd,data,n);
+#endif
+        if(got<=0||size_t(got)>n)return false;
+        data+=got;
+        n-=got;
+    }
+    return true;
 }
 uint64_t size(const fs::path& p) {return File(p,O_RDONLY).length(p);}
 std::string read(const fs::path& p,size_t limit) {
@@ -200,25 +258,12 @@ std::string read(const fs::path& p,size_t limit) {
 void replace(const fs::path& p,const char* data,size_t n) {
     // O_EXCL keeps stale files, user symlinks and concurrent writers out.
     fs::path tmp=p.string()+".writing";
-    File f(tmp,O_WRONLY|O_CREAT|O_EXCL);
+    Writer f(tmp);
     try {
-        size_t off=0;
-        while(off<n) {
+        if(!f.write(data,n)||!f.sync()||!f.close())error(p,EIO);
 #ifdef DEMENTRE_ORBIS
-            auto got=sceKernelWrite(f.fd,data+off,n-off);
-#else
-            auto got=::write(f.fd,data+off,n-off);
-#endif
-            if(got<=0 || static_cast<size_t>(got)>n-off)error(p,EIO);
-            off+=got;
-        }
-#ifdef DEMENTRE_ORBIS
-        if(sceKernelFsync(f.fd)!=0)error(p,EIO);
-        f.close();
         if(sceKernelRename(tmp.c_str(),p.c_str())!=0)error(p,EIO);
 #else
-        if(fsync(f.fd)!=0)error(p,errno);
-        f.close();
         fs::rename(tmp,p);
 #endif
     } catch(...) {

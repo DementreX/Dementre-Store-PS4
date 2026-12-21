@@ -34,7 +34,25 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);
 bool exists(const fs::path& path);
-std::optional<uint64_t> space(const fs::path& path);
+struct SpaceInfo {
+    std::optional<uint64_t> available;
+    int code;
+};
+SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t available);
+SpaceInfo querySpace(const fs::path& path);
+inline std::optional<uint64_t> space(const fs::path& path){return querySpace(path).available;}
+// Create exclusively, or append only to an existing file at its expected length.
+class Writer {
+    int fd=-1;
+public:
+    Writer(const fs::path& path,std::optional<uint64_t> offset={});
+    Writer(const Writer&)=delete;
+    Writer& operator=(const Writer&)=delete;
+    ~Writer();
+    bool write(const char* data,size_t n) noexcept;
+    bool sync() noexcept;
+    bool close() noexcept;
+};
 uint64_t size(const fs::path& path);
 std::string read(const fs::path& path, size_t limit);
 void replace(const fs::path& path, const char* bytes, size_t length);

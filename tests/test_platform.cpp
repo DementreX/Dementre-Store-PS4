@@ -29,6 +29,24 @@ int main(){
     namespace io=platform::storage;
     auto root=fs::temp_directory_path()/("store-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     io::directory(root);
+    check(io::querySpace(root).available.has_value());
+    auto missing=io::querySpace(root/"missing");
+    check(!missing.available&&missing.code!=0);
+    check(io::blockSpace(4096,1024,24,11).available==45056);
+    check(io::blockSpace(4096,1024,24,0).available==0);
+    for(auto invalid:{io::blockSpace(0,1,1,1),io::blockSpace(1,1,2,1),
+                      io::blockSpace(1,2,1,2),io::blockSpace(1,2,1,-1),
+                      io::blockSpace(4096,UINT64_MAX,0,0)})
+        check(!invalid.available&&invalid.code!=0);
+    {
+        io::Writer first(root/"partial");
+        check(first.write("abc",3)&&first.sync()&&first.close());
+        io::Writer next(root/"partial",3);
+        check(next.write("def",3)&&next.close());
+        bool refused=false;
+        try{io::Writer wrong(root/"partial",4);}catch(...){refused=true;}
+        check(refused&&io::read(root/"partial",6)=="abcdef");
+    }
     io::replace(root/"file","bytes");check(io::read(root/"file",5)=="bytes");
     fs::create_symlink(root/"file",root/"trap");
     bool blocked=false;

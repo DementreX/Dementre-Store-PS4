@@ -3,9 +3,7 @@
 #include <chrono>
 #include <memory>
 #include <cstdlib>
-#include <fcntl.h>
 #include <unistd.h>
-#include <sys/stat.h>
 #include <string_view>
 #include <thread>
 namespace dementre {
@@ -15,22 +13,15 @@ struct Output {
     uint64_t done,size,base;
     std::string expected;
     bool rangeSeen=false,rangeOK=false;
-    int fd=-1;
+    platform::storage::Writer file;
     std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
     Output(Transfer& p,const std::filesystem::path& path,uint64_t n,uint64_t offset)
-        :progress(p),done(offset),size(n),base(offset) {
+        :progress(p),done(offset),size(n),base(offset),file(path,offset?std::optional<uint64_t>(offset):std::nullopt) {
         if(offset)expected=std::to_string(offset)+"-"+std::to_string(n-1)+"/"+std::to_string(n);
-        fd=::open(path.c_str(),O_WRONLY|O_NOFOLLOW|(offset?O_APPEND:O_CREAT|O_EXCL),0600);
-        if(fd<0)throw std::runtime_error("Не удалось открыть временный файл");
-        if(offset&&::lseek(fd,0,SEEK_END)!=static_cast<off_t>(offset)){
-            ::close(fd);throw std::runtime_error("Размер частичного файла изменился");
-        }
     }
     void discard(const std::filesystem::path& path) {
-        int file=fd;fd=-1;
-        if(::close(file)!=0||::unlink(path.c_str())!=0)throw std::runtime_error("Ошибка повтора загрузки");
+        if(!file.close()||::unlink(path.c_str())!=0)throw std::runtime_error("Ошибка повтора загрузки");
     }
-    ~Output(){if(fd>=0)::close(fd);}
 };
 bool startsWith(std::string_view line,std::string_view lower){
     if(line.size()<lower.size())return false;
@@ -66,11 +57,7 @@ size_t writeChunk(char* ptr,size_t chunk,size_t count,void* context) {
     auto bytes=chunk*count;
     if(out.base&&!out.rangeOK)return 0;
     if(bytes>out.size-out.done)return 0;
-    for(size_t off=0;off<bytes;){
-        auto n=::write(out.fd,ptr+off,bytes-off);
-        if(n<=0)return 0;
-        off+=n;
-    }
+    if(!out.file.write(ptr,bytes))return 0;
     out.progress.bytes=out.done+=bytes;
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-out.start).count();
     if(ms>0)out.progress.speed=static_cast<uint64_t>((out.done-out.base)*1000.0/ms);
@@ -112,7 +99,7 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
         if(code==CURLE_ABORTED_BY_CALLBACK){
             if(progress.cancel)return DownloadResult::Cancelled;
-            if(progress.pause&&sink.done>0&&sink.done<size&&::fsync(sink.fd)==0)return DownloadResult::Paused;
+            if(progress.pause&&sink.done>0&&sink.done<size&&sink.file.sync())return DownloadResult::Paused;
             return DownloadResult::Cancelled;
         }
         if(offset&&status==200&&code==CURLE_RANGE_ERROR&&attempt<2){
@@ -122,13 +109,13 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         if(offset&&status==206&&sink.rangeSeen&&!sink.rangeOK)
             throw std::runtime_error("Ответ сервера не соответствует диапазону PKG");
         if(code==CURLE_OK&&status==(offset?206:200)&&(!offset||sink.rangeOK)&&sink.done==size){
-            if(::fsync(sink.fd)!=0)throw std::runtime_error("Ошибка записи PKG");
+            if(!sink.file.sync())throw std::runtime_error("Ошибка записи PKG");
             return DownloadResult::Complete;
         }
         bool transient=code==CURLE_OPERATION_TIMEDOUT||code==CURLE_RECV_ERROR||code==CURLE_COULDNT_CONNECT||
             code==CURLE_PARTIAL_FILE||code==CURLE_COULDNT_RESOLVE_HOST||code==CURLE_GOT_NOTHING;
         if(transient&&attempt==2&&sink.done>0&&sink.done<size){
-            if(::fsync(sink.fd)!=0)throw std::runtime_error("Ошибка записи PKG");
+            if(!sink.file.sync())throw std::runtime_error("Ошибка записи PKG");
             throw TransferInterrupted("Соединение прервано. Крест - продолжить загрузку");
         }
         if(!transient||attempt==2||sink.done==size)
