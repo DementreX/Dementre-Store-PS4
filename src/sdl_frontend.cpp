@@ -1,5 +1,6 @@
 #include "display.hpp"
 #include "screen.hpp"
+#include "access.hpp"
 // Native SDL2 frontend with ScePad and an optional host smoke harness.
 #include "ui_model.hpp"
 #include "updater.hpp"
@@ -122,6 +123,15 @@ int main(int argc,char** argv){try{
 #endif
  platform::storage::directory(root);
  Log log(root);log.event("open");
+#ifdef DEMENTRE_ORBIS
+ log.event("mode-start");
+ platform::storage::updatePreviewModes(root);
+ auto modes=platform::storage::modeResult();
+ log.event("mode-applied",modes.applied);
+ log.event("mode-skipped",modes.skipped);
+ log.event("mode-errors",modes.failed);
+ if(modes.lastError)log.event("mode-code",modes.lastError);
+#endif
  UiModel m(root,platform::systemInfo().firmware);
  m.logActive=log.active();
 #ifdef DEMENTRE_ORBIS

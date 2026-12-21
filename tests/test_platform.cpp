@@ -1,4 +1,6 @@
 #include "endpoints.hpp"
+#include "access.hpp"
+#include <sys/stat.h>
 #include "updater.hpp"
 #include "controller.hpp"
 #include "platform.hpp"
@@ -56,5 +58,22 @@ int main(){
     blocked=false;
     try{io::replace(root/"file","oops");}catch(...){blocked=true;}
     check(blocked&&io::read(root/"file",5)=="bytes");
+    auto preview=root/"preview";
+    io::directory(preview/"logs");
+    io::copyNew(root/"file",preview/"logs"/"before",5);
+    bool refused=false;
+    try{io::copyNew(root/"file",preview/"logs"/"before",5);}catch(...){refused=true;}
+    check(refused&&io::read(preview/"logs"/"before",5)=="bytes");
+    auto mode=[](const fs::path& path){struct stat s{};check(::stat(path.c_str(),&s)==0);return s.st_mode&0777;};
+    auto prior=mode(root/"file");
+    fs::create_symlink(root/"file",preview/"symlink");
+    fs::create_directory_symlink(root,preview/"escape");
+    fs::create_hard_link(root/"file",preview/"alias");
+    io::updatePreviewModes(preview);
+    check(mode(preview)==0777&&mode(preview/"logs")==0777&&mode(preview/"logs"/"before")==0777);
+    check(mode(root/"file")==prior&&io::modeResult().applied==3&&io::modeResult().skipped==3);
+    check(io::modeResult().failed==0);
+    io::updatePreviewModes(root);
+    check(io::modeResult().failed==1&&mode(root/"file")==prior);
     fs::remove_all(root);
 }

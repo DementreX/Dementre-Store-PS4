@@ -10,6 +10,7 @@
 #include <json-c/json.h>
 #include <openssl/rand.h>
 #include "trust.hpp"
+#include "access.hpp"
 #include <openssl/pem.h>
 #include "updater.hpp"
 #include <sqlite3.h>
@@ -57,6 +58,7 @@ void Log::event(const std::string& action,int result) noexcept {
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
+            "mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
@@ -112,6 +114,16 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #endif
     const auto directory=root/"diagnostics";
     const auto report=directory/"diagnostics.json";
+#ifdef DEMENTRE_ORBIS
+    auto permissions=io::modeResult();
+    auto* access=json_object_new_object();
+    json_object_object_add(doc.get(),"permissions",access);
+    field(access,"requested","0777");
+    json_object_object_add(access,"applied",json_object_new_int(permissions.applied));
+    json_object_object_add(access,"skipped",json_object_new_int(permissions.skipped));
+    json_object_object_add(access,"errors",json_object_new_int(permissions.failed));
+    json_object_object_add(access,"last_code",json_object_new_int(permissions.lastError));
+#endif
     field(doc.get(),"version",DEMENTRE_VERSION);
     field(doc.get(),"commit",DEMENTRE_GIT_SHA);
     field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);

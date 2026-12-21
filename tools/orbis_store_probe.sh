@@ -25,7 +25,7 @@ flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBI
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'
  -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")
 objects=()
-for src in search trust transfer diagnostics native_http platform store site_parser updater ui_model sdl_frontend; do
+for src in access search trust transfer diagnostics native_http platform store site_parser updater ui_model sdl_frontend; do
  echo "Compile $src.cpp"
  clang++-18 "${flags[@]}" -c "src/$src.cpp" -o "$out/$src.o" 2>&1 | tee "$out/$src.log"
  objects+=("$out/$src.o")
@@ -48,7 +48,7 @@ probe="$root/inventory"
 mkdir -p "$probe"
 clang++-18 "${flags[@]}" -c ps4/inventory_probe.cpp -o "$probe/inventory.o" 2>&1 | tee "$probe/compile.log"
 ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
- -L"$sdk/lib" "$probe/inventory.o" "$out/platform.o" "$sdk/lib/crt1.o" \
+ -L"$sdk/lib" "$probe/inventory.o" "$out/platform.o" "$out/access.o" "$sdk/lib/crt1.o" \
  "$data/lib/libjson-c.a" -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
  -lSceAudioOut -lScePad -lSceSysmodule -lSceAppInstUtil -lSceFreeType -lSDL2 -lSDL2_image \
  -o "$probe/store.elf" 2>&1 | tee "$probe/link.log"

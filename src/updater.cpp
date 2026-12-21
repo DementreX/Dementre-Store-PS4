@@ -207,24 +207,12 @@ Result export_update(const fs::path& root,const S& firmware){
         // Never open a public destination for truncation. Recheck the copy
         // inside preview storage before handing it to the system installer.
         const auto tmp=dir/"handoff.tmp";
-        int fd=::open(tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
-        need(fd>=0,"Не удалось создать временную копию");
+        io::copyNew(src,tmp,m.size);
         try{
-            std::ifstream in(src,std::ios::binary);
-            std::vector<char> buf(64*1024);
-            uint64_t remaining=m.size;
-            while(remaining){
-                const auto n=std::min<uint64_t>(remaining,buf.size());
-                in.read(buf.data(),n);
-                need(uint64_t(in.gcount())==n&&::write(fd,buf.data(),n)==ssize_t(n),"Ошибка копирования");
-                remaining-=n;
-            }
-            need(::fsync(fd)==0,"Не удалось сохранить обновление");
-            ::close(fd);fd=-1;
             validate_file(tmp,m);
             need(missing(target),"Целевой файл уже есть");
             fs::rename(tmp,target);
-        }catch(...){if(fd>=0)::close(fd);::unlink(tmp.c_str());throw;}
+        }catch(...){::unlink(tmp.c_str());throw;}
     }
     return {true,"PKG "+tag+" в /data/pkg. Закройте магазин и откройте установщик"};
  }catch(const std::exception& e){return {false,e.what()};}

@@ -1,4 +1,5 @@
 #include "platform.hpp"
+#include "access.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
@@ -120,7 +121,8 @@ struct File {
     int fd;
     explicit File(const fs::path& path,int flags) {
 #ifdef DEMENTRE_ORBIS
-        fd=sceKernelOpen(path.c_str(),flags|O_NOFOLLOW,0600);
+        fd=sceKernelOpen(path.c_str(),flags|O_NOFOLLOW,appMode);
+        if(fd>=0&&(flags&O_CREAT)&&(flags&O_EXCL))applyAppMode(fd);
         if (fd<0) error(path,fd);
 #else
         fd=::open(path.c_str(),flags|O_NOFOLLOW|O_NONBLOCK,0600);
@@ -139,6 +141,17 @@ struct File {
         fd=-1;
     }
     ~File(){if(fd>=0)close();}
+    void readExact(const fs::path& path,char* data,size_t bytes) {
+        while(bytes){
+#ifdef DEMENTRE_ORBIS
+            auto n=sceKernelRead(fd,data,bytes);
+#else
+            auto n=::read(fd,data,bytes);
+#endif
+            if(n<=0||size_t(n)>bytes)error(path,EIO);
+            data+=n;bytes-=n;
+        }
+    }
     uint64_t length(const fs::path& path,bool rewind=true) {
 #ifdef DEMENTRE_ORBIS
         auto seek=sceKernelLseek;
@@ -153,12 +166,11 @@ struct File {
 }
 void directory(const fs::path& p) {
 #ifdef DEMENTRE_ORBIS
-    int rc=sceKernelMkdir(p.c_str(),0700);
-    if(rc<0) {
-        int fd=sceKernelOpen(p.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW,0);
-        if(fd<0)error(p,rc);
-        sceKernelClose(fd);
-    }
+    int rc=sceKernelMkdir(p.c_str(),appMode);
+    int fd=sceKernelOpen(p.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW,0);
+    if(fd<0)error(p,rc<0?rc:fd);
+    if(!rc)applyAppMode(fd);
+    sceKernelClose(fd);
 #else
     fs::create_directories(p);
     if(!fs::is_directory(fs::symlink_status(p))) error(p,ENOTDIR);
@@ -243,17 +255,25 @@ std::string read(const fs::path& p,size_t limit) {
     auto n=f.length(p);
     if(n>limit)throw std::runtime_error("file exceeds size limit");
     std::string data(static_cast<size_t>(n),'\0');
-    size_t off=0;
-    while(off<n) {
-#ifdef DEMENTRE_ORBIS
-        auto got=sceKernelRead(f.fd,data.data()+off,n-off);
-#else
-        auto got=::read(f.fd,data.data()+off,n-off);
-#endif
-        if(got<=0 || static_cast<size_t>(got)>n-off)error(p,EIO);
-        off+=got;
-    }
+    f.readExact(p,data.data(),data.size());
     return data;
+}
+void copyNew(const fs::path& source,const fs::path& dest,uint64_t expected) {
+    File input(source,O_RDONLY);
+    if(input.length(source)!=expected)throw std::runtime_error("Длина исходного файла изменилась");
+    Writer out(dest);
+    try{
+        std::vector<char> chunk(64*1024);
+        for(uint64_t left=expected;left;){
+            auto n=left<chunk.size()?size_t(left):chunk.size();
+            input.readExact(source,chunk.data(),n);
+            if(!out.write(chunk.data(),n))error(dest,EIO);
+            left-=n;
+        }
+        if(!out.sync()||!out.close())error(dest,EIO);
+    }catch(...){
+        out.close();::unlink(dest.c_str());throw;
+    }
 }
 void replace(const fs::path& p,const char* data,size_t n) {
     // O_EXCL keeps stale files, user symlinks and concurrent writers out.

@@ -56,6 +56,7 @@ public:
     bool close() noexcept;
 };
 uint64_t size(const fs::path& path);
+void copyNew(const fs::path& source,const fs::path& dest,uint64_t expected);
 std::string read(const fs::path& path, size_t limit);
 void replace(const fs::path& path, const char* bytes, size_t length);
 inline void replace(const fs::path& path, const std::string& data) { replace(path,data.data(),data.size()); }

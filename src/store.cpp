@@ -173,18 +173,11 @@ static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
  if(auto free=io::space(dest))require(*free>=uint64_t(item.size),"Недостаточно места");
  // Write a new file under our own root, then rename across directories on /data.
  auto tmp=root/"packages"/(id+".exporting");
- int fd=::open(tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
- require(fd>=0,"Не удалось создать копию");
+ io::copyNew(src,tmp,uint64_t(item.size));
  try{
-    std::vector<char> buf(64*1024);
-    while(in.read(buf.data(),buf.size())||in.gcount()){
-        auto n=in.gcount();require(::write(fd,buf.data(),n)==n,"Ошибка записи PKG");
-    }
-    require(in.eof()&&!in.bad()&&::fsync(fd)==0,"Ошибка сохранения PKG");
-    ::close(fd);fd=-1;
     require(sha256(tmp)==item.sha&&!io::exists(target),"Копия не прошла проверку");
     fs::rename(tmp,target);
- }catch(...){if(fd>=0)::close(fd);::unlink(tmp.c_str());throw;}
+ }catch(...){::unlink(tmp.c_str());throw;}
 }
 
 static void verify_download(const fs::path& path,const Item& x) {
@@ -222,7 +215,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  try{
     if(x.kind=="local"){
         require(io::size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");
-        fs::copy_file(x.uri,tmp);
+        io::copyNew(x.uri,tmp,uint64_t(x.size));
     }else if(x.kind=="https"){
         dementre::Transfer local;
         auto result=dementre::download(x.uri,tmp,x.size,offset,progress?*progress:local);
