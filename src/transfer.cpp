@@ -1,5 +1,6 @@
 #include "transfer.hpp"
 #include "network_runtime.hpp"
+#include "trust.hpp"
 #include <chrono>
 #include <memory>
 #include <cstdlib>
@@ -79,15 +80,10 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         set(CURLOPT_URL,url.c_str());set(CURLOPT_NOSIGNAL,1L);
         set(CURLOPT_PROTOCOLS_STR,"https");set(CURLOPT_REDIR_PROTOCOLS_STR,"https");
         set(CURLOPT_FOLLOWLOCATION,1L);set(CURLOPT_MAXREDIRS,5L);
-        set(CURLOPT_SSL_VERIFYPEER,1L);set(CURLOPT_SSL_VERIFYHOST,2L);
         set(CURLOPT_FAILONERROR,1L);set(CURLOPT_CONNECTTIMEOUT,15L);
         set(CURLOPT_LOW_SPEED_LIMIT,128L);set(CURLOPT_LOW_SPEED_TIME,45L);
         set(CURLOPT_USERAGENT,"DementreStore/" DEMENTRE_VERSION);
-#ifdef DEMENTRE_ORBIS
-        set(CURLOPT_CAINFO,"/app0/ssl/cacert.pem");
-#else
-        if(auto ca=std::getenv("DEMENTRE_CA_BUNDLE"))set(CURLOPT_CAINFO,ca);
-#endif
+    dementre::platform::tls::configure(c.get());
         if(offset)set(CURLOPT_RESUME_FROM_LARGE,static_cast<curl_off_t>(offset));
         if(progress.limit)set(CURLOPT_MAX_RECV_SPEED_LARGE,static_cast<curl_off_t>(progress.limit));
         set(CURLOPT_XFERINFOFUNCTION,stop);set(CURLOPT_XFERINFODATA,&progress);set(CURLOPT_NOPROGRESS,0L);

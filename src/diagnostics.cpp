@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <json-c/json.h>
 #include <openssl/rand.h>
-#include <openssl/ssl.h>
+#include "trust.hpp"
 #include <openssl/pem.h>
 #include "updater.hpp"
 #include <sqlite3.h>
@@ -47,11 +47,16 @@ void Log::event(const std::string& action,int result) noexcept {
     if(!level&&!result&&action!="quit"&&action!="shutdown")return;
     if(level<2&&(action=="section"||action=="focus"))return;
     try {
+        std::lock_guard<std::mutex> lock(guard);
+        if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
         static const std::vector<std::string> events={"db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-export","update-toggle","update-auto-download",
-            "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure"};
+            "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
+            "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
+            "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
+            "ca_read","ca_digest","ca_parse","ca_store","ca_free"};
         bool known=false;for(auto& e:events)if(e==action)known=true;
         const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
         if(written+line.size()>limit)return;
@@ -82,7 +87,7 @@ std::string statusRu(const std::string& status) {
     return "Не проверено";
 }
 std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Device device,
-                                const ProbeStarted& started) {
+                                const ProbeStarted& started,Log* log) {
     using namespace std::chrono;
     std::vector<ReportRow> results;
     Json doc(json_object_new_object(),json_object_put);
@@ -117,6 +122,11 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
             throw std::runtime_error("Не удалось сформировать отчёт");
         io::replace(report,json);
     };
+    platform::Checkpoint step=[&](const char* stage){
+        field(doc.get(),"active_step",stage);
+        save();
+        if(log)log->event(stage);
+    };
     auto selected=[&](const std::string& id){return test=="all"||test==id;};
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
@@ -128,12 +138,19 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         }
         field(doc.get(),"active_test",id);
         save();
+        if(log)log->event(id);
         if(started)started(name);
         auto start=steady_clock::now();
         ReportRow row{name,"NOT TESTED","",backend,0};
         try{fn(row);}
         catch(const platform::NativeError& e){row.status="FAIL";row.detail=e.what();row.code=e.code;}
-        catch(const std::exception&){row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;}
+        catch(const std::exception&){
+            row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;
+            if(auto* stage=json_object_object_get(doc.get(),"active_step"))
+                row.detail+="  "+std::string(json_object_get_string(stage));
+        }
+        json_object_object_del(doc.get(),"active_step");
+        if(log)log->event("test",row.code?row.code:row.status=="PASS"?0:row.status=="BLOCKED"?1:-1);
         auto* j=json_object_new_object();
         field(j,"id",id);field(j,"name",name);field(j,"status",row.status);
         field(j,"backend",row.backend);field(j,"detail",row.detail);
@@ -214,16 +231,6 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется SceNet";
 #endif
     });
-    run("tls_ca","Сертификаты OpenSSL","FALLBACK",[](auto& r){
-#ifdef DEMENTRE_ORBIS
-        std::unique_ptr<SSL_CTX,decltype(&SSL_CTX_free)> tls(SSL_CTX_new(TLS_client_method()),SSL_CTX_free);
-        bool loaded=tls&&SSL_CTX_load_verify_locations(tls.get(),"/app0/ssl/cacert.pem",nullptr)==1;
-        r.status=loaded?"PASS":"FAIL";
-        r.detail=loaded?"Набор CA загружен":"Не загружены доверенные CA";
-#else
-        r.status="BLOCKED";r.detail="Требуется пакет PS4";
-#endif
-    });
     run("update_key","Ключ обновления","FALLBACK",[&](auto& r){
         const auto key=update_key(root);
         if(!io::exists(key)){r.status="BLOCKED";r.detail="Ключ отсутствует";return;}
@@ -244,6 +251,18 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         githubOK=r.status=="PASS";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    // Native TLS is independent of the fallback CA file. Preserve its result first.
+    run("tls_ca","Резервные сертификаты CA","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        auto bytes=platform::tls::readBundle(platform::tls::bundle,step);
+        auto count=platform::tls::checkCertificates(bytes,step);
+        r.status="PASS";
+        r.detail="Сертификатов в наборе CA  "+std::to_string(count);
+#else
+        (void)step;
+        r.status="BLOCKED";r.detail="Требуется пакет PS4";
 #endif
     });
     struct Pending{const char* id;const char* name;};

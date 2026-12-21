@@ -43,6 +43,8 @@ else:
 write_report(sdk,store/"store.elf",names,symbols,out/"imports.json")
 ca = root/"cacert.pem"
 check(sha(ca)=="b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171","CA bundle mismatch")
+if not probe:
+    check(sha(ca).encode() in elf, "The running store must pin the packaged CA bundle")
 files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png"),
          "ssl/cacert.pem":ca,"update-trust.pem":Path("ps4/update-trust.pem"),
          "sce_module/libc.prx":sdk/"src/modules/libc.prx",

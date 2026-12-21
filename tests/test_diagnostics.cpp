@@ -16,12 +16,18 @@ int main(){
     check(!fs::exists(root/"logs/session.10.log"));
     auto bytes=platform::storage::read(root/"logs/session.9.log",4096);
     check(bytes.find("worker 2\n")!=std::string::npos&&bytes.find("secret")==std::string::npos);
-    diagnose(root,"all",{});
+    Log session(root);
+    diagnose(root,"all",{}, {},&session);
+    auto events=platform::storage::read(root/"logs/session.log",65536);
+    check(events.find(" dns 0\n")<events.find(" github 0\n"));
+    check(events.find(" github 0\n")<events.find(" tls_ca 0\n"));
+    check(events.find(" tls_ca 0\n")!=std::string::npos);
     auto file=root/"diagnostics/diagnostics.json";
     auto* report=json_object_from_file(file.c_str());
     check(report!=nullptr);
     check(std::string(json_object_get_string(json_object_object_get(report,"phase")))=="complete");
     check(!json_object_object_get(report,"active_test"));
+    check(!json_object_object_get(report,"active_step"));
     auto libs=json_object_object_get(report,"libraries");
     check(json_object_array_length(libs)==20);
     for(size_t i=0;i<20;++i){

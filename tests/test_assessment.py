@@ -41,6 +41,17 @@ class Assessment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assess(*self.build, bad, "Pro")
 
+    def test_certificate_checkpoint(self):
+        run = dict(self.report, phase="running", active_test="tls_ca",
+                   started_at=999, active_step="ca_parse")
+        result = assess(*self.build, run, "Slim")
+        self.assertEqual(result["last_step"], "ca_parse")
+        self.assertIn("tls_ca", result["missing"])
+        for bad in (dict(run, active_test="pad"), dict(run, active_step="whatever"),
+                    dict(self.report, active_step="ca_read")):
+            with self.assertRaises(ValueError):
+                assess(*self.build, bad, "Slim")
+
     def test_mismatch_and_duplicates(self):
         for bad in (dict(self.report, target="host"), dict(self.report, version="1.0.0"),
                     dict(self.report, tests=[self.test, self.test]),

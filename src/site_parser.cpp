@@ -1,4 +1,5 @@
 #include "network_runtime.hpp"
+#include "trust.hpp"
 #include "site_parser.hpp"
 #include <libxml/HTMLparser.h>
 #include <libxml/tree.h>
@@ -173,13 +174,7 @@ SourceResponse fetch_metadata(const S& location,const S& etag){
     curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,10L);
     curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,30L);
-    curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);
-    curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);
-#ifdef DEMENTRE_ORBIS
-    curl_easy_setopt(c.get(),CURLOPT_CAINFO,"/app0/ssl/cacert.pem");
-#else
-    if(const char* ca=std::getenv("DEMENTRE_CA_BUNDLE"))curl_easy_setopt(c.get(),CURLOPT_CAINFO,ca);
-#endif
+    dementre::platform::tls::configure(c.get());
     curl_easy_setopt(c.get(),CURLOPT_USERAGENT,"DementreStore/" DEMENTRE_VERSION);
     curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);
     curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&doc.bytes);

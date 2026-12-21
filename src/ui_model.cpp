@@ -211,8 +211,8 @@ std::vector<Row> UiModel::rows() const {
          {"Файловая система","","","storage"},{"Свободное место","","","space"},{"SQLite","","","sqlite"},
          {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},{"Парсер описаний","","","parser"},
          {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"DNS GitHub","","","dns"},
-         {"Сертификаты OpenSSL","","","tls_ca"},{"Ключ обновления","","","update_key"},
-         {"GitHub по HTTPS","","","github"},
+         {"Ключ обновления","","","update_key"},{"GitHub по HTTPS","SceHttp и SceSsl","","github"},
+         {"Резервные сертификаты CA","Проверка локального набора OpenSSL","","tls_ca"},
          {"Журнал и экспорт","Последние 10 запусков","","logs"}};
     for(auto& r:report)out.emplace_back(r.name,statusRu(r.status)+"  "+(r.backend=="NATIVE"?"Системный":r.backend=="FALLBACK"?"Альтернатива":"Недоступно"),r.detail+"  Код "+std::to_string(r.code),"result");
     break;

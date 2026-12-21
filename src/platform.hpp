@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <stdexcept>
@@ -8,6 +9,7 @@
 
 namespace dementre::platform {
 namespace fs = std::filesystem;
+using Checkpoint=std::function<void(const char*)>;
 enum class Backend {Native, Fallback, Unavailable};
 struct Service {
     const char* name;

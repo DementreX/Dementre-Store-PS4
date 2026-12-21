@@ -14,6 +14,9 @@ TESTS = {
 }
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
+STEPS = {
+    "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
+}
 
 
 def require(condition, reason):
@@ -69,7 +72,7 @@ def assess(commit, version, digest, report=None, model=None):
         require(type(report.get("active_test")) is str and report["active_test"] in TESTS,
                 "invalid test checkpoint")
     else:
-        require("active_test" not in report, "finished report with active test")
+        require("active_test" not in report and "active_step" not in report, "finished report with active test")
     tests = report.get("tests")
     require(type(tests) is list and len(tests) <= 128 and (tests or phase == "running"), "invalid test list")
     observed = {}
@@ -92,6 +95,10 @@ def assess(commit, version, digest, report=None, model=None):
         active = report["active_test"]
         require(active not in observed, "active test already recorded")
         result["last_checkpoint"] = active
+        if "active_step" in report:
+            step = report["active_step"]
+            require(type(step) is str and step in STEPS.get(active, ()), "invalid test substep")
+            result["last_step"] = step
     result["observed"] = observed
     result["missing"] = sorted(TESTS - observed.keys())
     result["hardware"] = "REVIEW REQUIRED"

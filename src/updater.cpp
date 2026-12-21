@@ -1,6 +1,7 @@
 #include "endpoints.hpp"
 #include "platform.hpp"
 #include "network_runtime.hpp"
+#include "trust.hpp"
 #include "updater.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
@@ -97,11 +98,7 @@ Curl connect(const S& url,long timeout,bool follow){
  curl_easy_setopt(c.get(),CURLOPT_REDIR_PROTOCOLS_STR,"https");
  curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,follow?1L:0L);
  curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,4L);
- curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYPEER,1L);
- curl_easy_setopt(c.get(),CURLOPT_SSL_VERIFYHOST,2L);
-#ifdef DEMENTRE_ORBIS
-  curl_easy_setopt(c.get(),CURLOPT_CAINFO,"/app0/ssl/cacert.pem");
-#endif
+    dementre::platform::tls::configure(c.get());
  curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,5L);
  curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,timeout);

@@ -87,12 +87,12 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
 }
 struct Work{Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
 Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer,
-             std::atomic<const char*>* probe){
+             std::atomic<const char*>* probe,Log* log){
  Work w;
  try {
     if(args[0]=="diagnostics"){
         // Each displayed name is a string literal, valid across frames.
-        w.tests=diagnose(root,args.at(1),device,[probe](const char* name){probe->store(name);});
+        w.tests=diagnose(root,args.at(1),device,[probe](const char* name){probe->store(name);},log);
         int passed=0,failed=0;
         for(const auto& row:w.tests){
             passed+=row.status=="PASS";
@@ -158,7 +158,7 @@ int main(int argc,char** argv){try{
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
-        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer,&probe);
+        work=std::async(std::launch::async,perform,m.root,args,Device{nativeActive,s.pad!=nullptr,true,native.error},&transfer,&probe,&log);
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.
