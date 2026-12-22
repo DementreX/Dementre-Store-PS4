@@ -74,7 +74,7 @@ int main(){
             check(json_object_object_get(row,key)!=nullptr);
         auto id=std::string(json_object_get_string(json_object_object_get(row,"id")));
         auto status=std::string(json_object_get_string(json_object_object_get(row,"status")));
-        if(id=="ca_bundle"||id=="dns"||id=="update_key"||id=="pad"||id=="https"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
+        if(id=="permissions"||id=="ca_bundle"||id=="dns"||id=="update_key"||id=="pad"||id=="https"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
         if(id=="sqlite"||id=="search"||id=="storage")check(status=="PASS");
     }
     json_object_put(report);

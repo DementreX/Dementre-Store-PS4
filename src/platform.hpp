@@ -39,19 +39,23 @@ bool exists(const fs::path& path);
 struct SpaceInfo {
     std::optional<uint64_t> available;
     int code;
+    const char* stage="space-data";
 };
 SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t available);
 SpaceInfo querySpace(const fs::path& path);
 inline std::optional<uint64_t> space(const fs::path& path){return querySpace(path).available;}
+bool capacityError(int code) noexcept;
 // Create exclusively, or append only to an existing file at its expected length.
 class Writer {
     int fd=-1;
+    int writeError=0;
 public:
     Writer(const fs::path& path,std::optional<uint64_t> offset={});
     Writer(const Writer&)=delete;
     Writer& operator=(const Writer&)=delete;
     ~Writer();
     bool write(const char* data,size_t n) noexcept;
+    int errorCode()const noexcept{return writeError;}
     bool sync() noexcept;
     bool close() noexcept;
 };

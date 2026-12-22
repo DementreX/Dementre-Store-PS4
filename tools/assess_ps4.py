@@ -65,7 +65,7 @@ def assess(commit, version, digest, report=None, model=None):
     expected = TESTS.copy()
     if not re.fullmatch(r"0\.7\.0-alpha\.[1-4]", version):
         expected.remove("tls_ca")
-        expected.update(("ca_bundle", "https"))
+        expected.update(("ca_bundle", "https", "permissions"))
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

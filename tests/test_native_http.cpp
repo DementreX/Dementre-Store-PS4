@@ -3,6 +3,20 @@
 #include <chrono>
 #include <cstring>
 #include <stdexcept>
+#ifdef DEMENTRE_TEST_SHORT_WRITE
+#include <cerrno>
+#include <unistd.h>
+// Only this host test links the wrapper. No device file is touched.
+static size_t quota=SIZE_MAX;
+extern "C" ssize_t __real_write(int,const void*,size_t);
+extern "C" ssize_t __wrap_write(int fd,const void* bytes,size_t size){
+    if(quota==SIZE_MAX)return __real_write(fd,bytes,size);
+    if(!quota){errno=ENOSPC;return -1;}
+    auto n=__real_write(fd,bytes,std::min(quota,size));
+    if(n>0)quota-=size_t(n);
+    return n;
+}
+#endif
 using namespace dementre;
 namespace http=platform::http;
 namespace io=platform::storage;
@@ -80,6 +94,15 @@ int main(){
     s.fault=false;s.bytes="012345";
     check(receivePackage(s,dest,6,2,t)==DownloadResult::Complete&&io::read(dest,6)=="012345");
     fs::remove(dest);
+#ifdef DEMENTRE_TEST_SHORT_WRITE
+    s.bytes="012345";quota=4;interrupted=false;
+    try{receivePackage(s,dest,6,0,t);}catch(const TransferInterrupted&){interrupted=true;}
+    quota=SIZE_MAX;
+    check(interrupted&&io::read(dest,6)=="0123"&&t.bytes==4);
+    s.status=206;s.headers.range="bytes 4-5/6";s.bytes="45";
+    check(receivePackage(s,dest,6,4,t)==DownloadResult::Complete&&io::read(dest,6)=="012345");
+    fs::remove(dest);s.status=200;s.headers={};
+#endif
     s.bytes="01234567";reject([&]{receivePackage(s,dest,6,0,t);});
     check(io::size(dest)<=6);
     fs::remove_all(root);

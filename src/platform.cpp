@@ -197,18 +197,18 @@ SpaceInfo querySpace(const fs::path& path) {
     // In SDK 0.5.3 statvfs can return without filling the output fields.
     // Query the destination directory itself via the typed SDK fstatfs.
     int fd=sceKernelOpen(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW,0);
-    if(fd<0)return {{},fd};
+    if(fd<0)return {{},fd,"space-open"};
     struct statfs info{};
     errno=0;
     int rc=::fstatfs(fd,&info);
     int errorCode=errno;
     sceKernelClose(fd);
-    if(rc!=0)return {{},rc==-1&&errorCode?errorCode:rc};
+    if(rc!=0)return {{},rc==-1&&errorCode?errorCode:rc,"space-stat"};
     return blockSpace(info.f_bsize,info.f_blocks,info.f_bfree,info.f_bavail);
 #else
     std::error_code ec;
     auto s=fs::space(path,ec);
-    if(ec||s.available==static_cast<uintmax_t>(-1))return {{},ec?ec.value():EIO};
+    if(ec||s.available==static_cast<uintmax_t>(-1))return {{},ec?ec.value():EIO,"space-stat"};
     return {s.available,0};
 #endif
 }
@@ -236,14 +236,24 @@ bool Writer::sync() noexcept {
     return ::fsync(fd)==0;
 #endif
 }
+bool capacityError(int code) noexcept {
+#ifdef DEMENTRE_ORBIS
+    return uint32_t(code)==ORBIS_KERNEL_ERROR_ENOSPC||uint32_t(code)==ORBIS_KERNEL_ERROR_EDQUOT;
+#else
+    return code==ENOSPC||code==EDQUOT;
+#endif
+}
 bool Writer::write(const char* data,size_t n) noexcept {
+    if(writeError)return false;
     while(n){
 #ifdef DEMENTRE_ORBIS
         auto got=sceKernelWrite(fd,data,n);
+        if(!got||got>n){writeError=got?int32_t(got):EIO;return false;}
 #else
         auto got=::write(fd,data,n);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0||size_t(got)>n){writeError=got<0?errno:EIO;return false;}
 #endif
-        if(got<=0||size_t(got)>n)return false;
         data+=got;
         n-=got;
     }

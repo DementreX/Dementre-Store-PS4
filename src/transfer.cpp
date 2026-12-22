@@ -20,6 +20,19 @@ struct Output {
         :progress(p),done(offset),size(n),base(offset),file(path,offset?std::optional<uint64_t>(offset):std::nullopt) {
         if(offset)expected=std::to_string(offset)+"-"+std::to_string(n-1)+"/"+std::to_string(n);
     }
+    void checkCapacity(const std::filesystem::path& path){
+        if(!platform::storage::capacityError(file.errorCode()))return;
+        // A short write can leave more bytes than the previous progress counter.
+        // Resume from the actual prefix, and only after a successful sync.
+        if(file.sync()){
+            auto actual=platform::storage::size(path);
+            if(actual>0&&actual<size){
+                progress.bytes=actual;
+                throw TransferInterrupted("Недостаточно места. Освободите место и продолжите загрузку");
+            }
+        }
+        throw std::runtime_error("Недостаточно места для PKG");
+    }
     void discard(const std::filesystem::path& path) {
         if(!file.close()||::unlink(path.c_str())!=0)throw std::runtime_error("Ошибка повтора загрузки");
     }
@@ -96,8 +109,10 @@ DownloadResult receivePackage(platform::http::Response& response,const std::file
             if(sink.done)throw TransferInterrupted("Получена только часть PKG");
             throw std::runtime_error("Пустой ответ сервера");
         }
-        if(n>buffer.size()||writeChunk(buffer.data(),1,n,&sink)!=n)
+        if(n>buffer.size()||writeChunk(buffer.data(),1,n,&sink)!=n){
+            sink.checkCapacity(path);
             throw std::runtime_error("Ошибка записи или неверный размер PKG");
+        }
         if(progress.limit){
             auto deadline=sink.start+std::chrono::milliseconds(int64_t(1000.0*(sink.done-offset)/progress.limit));
             while(!progress.pause&&!progress.cancel&&std::chrono::steady_clock::now()<deadline)
@@ -163,6 +178,7 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         set(CURLOPT_HEADERFUNCTION,checkHeader);set(CURLOPT_HEADERDATA,&sink);
         set(CURLOPT_WRITEFUNCTION,writeChunk);set(CURLOPT_WRITEDATA,&sink);
         auto code=curl_easy_perform(c.get());
+        sink.checkCapacity(path);
         long status=0;
         curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
         if(code==CURLE_ABORTED_BY_CALLBACK){

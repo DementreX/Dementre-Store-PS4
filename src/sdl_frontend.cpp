@@ -84,7 +84,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     nextLink=SDL_GetTicks()+5000;
  }
  if(connected)link=*connected?"Есть связь":"Нет связи";
- text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"?")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
+ text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"Н/Д")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
 }
 struct Work{Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};

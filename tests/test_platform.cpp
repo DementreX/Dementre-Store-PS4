@@ -45,9 +45,10 @@ int main(){
     namespace io=platform::storage;
     auto root=fs::temp_directory_path()/("store-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     io::directory(root);
+    check(io::capacityError(ENOSPC)&&io::capacityError(EDQUOT)&&!io::capacityError(EPERM));
     check(io::querySpace(root).available.has_value());
     auto missing=io::querySpace(root/"missing");
-    check(!missing.available&&missing.code!=0);
+    check(!missing.available&&missing.code!=0&&std::string(missing.stage)=="space-stat");
     check(io::blockSpace(4096,1024,24,11).available==45056);
     check(io::blockSpace(4096,1024,24,0).available==0);
     for(auto invalid:{io::blockSpace(0,1,1,1),io::blockSpace(1,1,2,1),

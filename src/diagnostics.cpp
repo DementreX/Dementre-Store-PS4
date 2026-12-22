@@ -5,6 +5,7 @@
 #include "site_parser.hpp"
 #include "text.hpp"
 #include <chrono>
+#include <cerrno>
 #include <ctime>
 #include <cstdio>
 #include <memory>
@@ -50,7 +51,7 @@ void Log::requested(std::string_view id) noexcept {
     // Log the selection from the UI thread, before creating the worker.
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
-        "space","sqlite","catalog","search","parser","entropy","network","dns",
+        "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
         "update_key","https","github","ca_bundle"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
@@ -69,7 +70,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "export-pkg","source-sync","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
-            "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
+            "firmware","graphics","storage","permissions","space","space-open","space-stat","space-data","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","ca_bundle","update_key","https","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
@@ -233,11 +234,27 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(!fs::remove(path)||!valid)throw std::runtime_error("io");
         r.status="PASS";
     });
+    run("permissions","Права рабочих файлов",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        r.code=permissions.lastError;
+        r.status=permissions.failed?"FAIL":permissions.unconfirmed||!permissions.verified||permissions.skipped?"BLOCKED":"PASS";
+        r.detail="0777 подтверждено "+std::to_string(permissions.verified)+
+            "  Пропусков "+std::to_string(permissions.skipped)+"  Ошибок "+std::to_string(permissions.failed);
+        if(r.code)r.detail+="  "+std::string(permissions.lastStage);
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
     run("space","Свободное место",os,[&](auto& r){
         auto info=io::querySpace(root);
         r.code=info.code;
         r.status=info.available?"PASS":"BLOCKED";
-        r.detail=info.available?std::to_string(*info.available/1048576)+" МиБ":"ОС не вернула размер";
+        if(info.available){r.detail=std::to_string(*info.available/1048576)+" МиБ";return;}
+        if(log)log->event(info.stage,info.code);
+        field(doc.get(),"space_stage",info.stage);
+        if(std::string_view(info.stage)=="space-stat"&&info.code==EPERM)
+            r.detail="Orbis запретила запрос fstatfs";
+        else r.detail="ОС не вернула размер. Этап "+std::string(info.stage);
     });
     run("sqlite","Проверка SQLite","FALLBACK",[](auto& r){
         sqlite3* db=nullptr;
