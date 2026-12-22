@@ -135,6 +135,7 @@ struct Reply {
     }
 };
 std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t localPort){
+    progress.trace("dht-socket");
     Socket udp(SOCK_DGRAM);
     std::multimap<S,Address> todo;
     std::map<S,std::pair<Address,Clock::time_point>> pending;
@@ -156,9 +157,10 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
     else
 #endif
     for(auto host:{"router.bittorrent.com","router.utorrent.com","dht.transmissionbt.com"}){
-        check(progress);add(address(resolve(host),htons(6881)),{});
+        check(progress);progress.trace("dht-dns");add(address(resolve(host),htons(6881)),{});
     }
     if(todo.empty())throw std::runtime_error("DHT: ошибка DNS");
+    progress.trace("dht-nonce");
     const auto query="d1:ad2:id20:"+nonce(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
     const auto end=Clock::now()+18s;
     unsigned sent=0;
@@ -301,7 +303,9 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
     if(platform::systemInfo().networkError)throw std::runtime_error("Сеть недоступна");
     try{
         check(p);
+        p.trace("dht-start");
         auto candidates=discover(pkg.infoHash,p,localPort);
+        p.trace("dht-found",int(candidates.size()));
         if(candidates.empty())throw TransferInterrupted("DHT не нашёл пиров. Повторите позже");
         auto peerId="-DS0700-"+nonce(12);
         uint64_t done=offset;
@@ -311,7 +315,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         for(auto remote:candidates){
             check(p);
             try{
-                Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;
+                p.trace("peer-connect");Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;p.trace("peer-ready");
                 while(done<pkg.size){
                     const size_t index=(pkg.start+done)/pkg.pieceSize;
                     auto piece=peer.piece(index,pkg);
@@ -334,7 +338,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                 p.peers=0;
                 if(!output.sync()||!output.close())throw std::runtime_error("Ошибка сохранения PKG");
                 return DownloadResult::Complete;
-            }catch(const BadPeer&){p.peers=0;}
+            }catch(const BadPeer&){p.trace("peer-drop",-1);p.peers=0;}
         }
         if(!output.sync())throw std::runtime_error("Ошибка сохранения PKG");
         throw TransferInterrupted("Пиры недоступны или нет нужной части. Повторите загрузку");

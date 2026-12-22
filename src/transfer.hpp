@@ -1,4 +1,5 @@
 #pragma once
+#include "diagnostics.hpp"
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -8,6 +9,8 @@ namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
 struct Transfer {
+    Log* log=nullptr;
+    void trace(const char* stage,int value=0)const noexcept {if(log)log->event(stage,value);}
     std::atomic<SyncPhase> sync{SyncPhase::Idle};
     std::atomic<unsigned> sourceIndex{0},sourceCount{0},records{0},recordCount{0};
     std::atomic<Transport> transport{Transport::None};

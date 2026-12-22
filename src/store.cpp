@@ -225,6 +225,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  uint64_t offset=resume&&(x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
  auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
+ if(progress)progress->trace("resume-mib",int(offset>>20));
  state(d,id,"downloading");d.save();
  try{
     if(x.kind=="local"){
@@ -266,6 +267,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  throw std::runtime_error("torrent backend not built");
 #endif
     }
+    if(progress)progress->trace("pkg-verify");
     state(d,id,"verifying");
     verify_download(tmp,x);
     fs::rename(tmp,dst);
@@ -280,6 +282,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
 static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries,dementre::Transfer* progress=nullptr) {
  if(progress){
+    progress->trace("db-write",int(entries.size()));
     progress->records=0;
     progress->recordCount=entries.size();
     progress->sync=dementre::SyncPhase::Write;
@@ -308,6 +311,7 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
         }
         if(progress)++progress->records;
     }
+    if(progress)progress->trace("db-commit",int(entries.size()));
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
     d.exec("COMMIT");
@@ -463,7 +467,7 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
  int failures=0;
  if(progress)progress->sourceCount=all.size();
  for(const auto& x:all){
- if(progress){progress->sync=dementre::SyncPhase::Source;++progress->sourceIndex;}
+ if(progress){progress->sync=dementre::SyncPhase::Source;progress->trace("source-index",++progress->sourceIndex);}
  S error;
  try{
     if(x.kind=="https"||x.kind=="crawl"||x.kind=="archive"){
@@ -491,6 +495,7 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
         }
     }else save_metadata(d,x.location,parse_site(x.location,false),progress);
  }catch(const std::exception& e){error=e.what();++failures;}
+ if(progress){progress->trace("source-result",error.empty()?0:-1);if(progress->log&&!error.empty())progress->log->error(error);}
  St history(d,"INSERT INTO sync_history(source,ok,at) VALUES(?,?,strftime('%s','now'))");
  history.set(1,x.name);history.set(2,int64_t(error.empty()));history.step();
  d.exec("DELETE FROM sync_history WHERE id <= (SELECT max(id)-500 FROM sync_history)");
@@ -582,7 +587,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
 #else
     auto bytes=fetch_metadata(url,"").bytes;
 #endif
-    if(progress)progress->sync=dementre::SyncPhase::Parse;
+    if(progress){progress->trace("index-bytes",int(bytes.size()));progress->sync=dementre::SyncPhase::Parse;}
     save_metadata(d,projectCatalog,parseProject(bytes),progress);
  }
  else if(cmd=="discover"&&n==2)discover(d,a[1],true);
@@ -637,7 +642,15 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(digest+".torrent");
     if(reference||!io::exists(path)||sha256(path)!=digest){
-        auto bytes=fetchTorrent(q.str(0));
+        if(progress)progress->trace("torrent-read");
+        S bytes;
+        try{
+            bytes=fetchTorrent(q.str(0),[progress](const char* stage){if(progress)progress->trace(stage);});
+        }catch(const dementre::platform::NativeError& e){
+            if(progress)progress->trace("http-code",e.code);
+            throw;
+        }
+        if(progress)progress->trace("torrent-bytes",int(bytes.size()));
         require(bytes.size()>8&&bytes.front()=='d'&&bytes.back()=='e'&&bytes.find("4:infod")!=S::npos,"Ответ не похож на файл BitTorrent");
         unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
         require(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha256(),nullptr)==1&&n==32,"Ошибка SHA-256");
@@ -651,7 +664,9 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     }
     if(cmd=="torrent-pkg"){
         auto bytes=io::read(path,2*1024*1024);
+        if(progress)progress->trace("torrent-parse");
         auto pkg=dementre::DescriptorReader(bytes).parse();
+        if(progress)progress->trace("pkg-mib",int(pkg.size>>20));
         if(q.num(3)){
             require(!pkg.privateTorrent,"Файл сохранён. Закрытая раздача не поддерживается");
             require(pkg.pieceSize<=16*1024*1024,"Файл сохранён. Часть торрента больше 16 МиБ");
@@ -725,9 +740,9 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
  io::replace(p,"1\n");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&args[0]=="update-export")return export_update(root,args[1]);
- if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")){auto r=github_update(root,args[1],args[0]!="update-check",args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
+ if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")){auto r=github_update(root,args[1],args[0]!="update-check",args[0]=="update-stage",progress);if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;S queued;try{rc=dispatch(d,root,args,progress,queued);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};if(rc==0&&args[0]=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;S queued;try{rc=dispatch(d,root,args,progress,queued);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p)){if(progress)progress->trace("db-save");d.save();}if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};if(rc==0&&args[0]=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {

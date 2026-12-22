@@ -1,5 +1,6 @@
 #pragma once
 #include "torrent_choice.hpp"
+#include "platform.hpp"
 #include <string>
 #include <vector>
 inline constexpr char projectCatalog[]="Dementre PS4";
@@ -22,7 +23,7 @@ std::string fetchPoster(const std::string& url);
 #include <functional>
 using PageReader=std::function<std::string(const std::string&)>;
 std::vector<GameMetadata> crawlCatalog(const std::string& index,const PageReader& read);
-std::string fetchTorrent(const std::string& url);
+std::string fetchTorrent(const std::string& url,const dementre::platform::Checkpoint& step={});
 
 const std::string& archiveGameIndex();
 std::vector<GameMetadata> crawlArchiveGames(const PageReader& read);

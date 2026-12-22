@@ -47,6 +47,19 @@ Log::Log(const fs::path& root) noexcept {
         enabled=true;
     } catch(...) { enabled=false; }
 }
+void Log::error(std::string_view message) noexcept {
+    // Match fixed categories only. Never copy exception text or command arguments.
+    struct Rule{std::string_view key,event;};
+    static constexpr Rule rules[]={
+        {"HTTP","error-http"},{"TLS","error-tls"},{"SSL","error-tls"},{"DNS","error-dns"},
+        {"JSON","error-json"},{"json","error-json"},{"SQLite","error-db"},{"sqlite","error-db"},
+        {"signature","error-signature"},{"подпис","error-signature"},{"SHA","error-hash"},
+        {"хеш","error-hash"},{"мест","error-space"},{"space","error-space"},{"пир","error-peer"},
+        {"DHT","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
+        {"PKG","error-pkg"},{"файл","error-file"},{"file","error-file"},{"тайм","error-timeout"}};
+    for(auto rule:rules)if(message.find(rule.key)!=message.npos){event(rule.event,-1);return;}
+    event("error-other",-1);
+}
 void Log::requested(std::string_view id) noexcept {
     // Log the selection from the UI thread, before creating the worker.
     // Never persist arbitrary command arguments.
@@ -60,13 +73,16 @@ void Log::requested(std::string_view id) noexcept {
 void Log::event(std::string_view action,int result) noexcept {record(action,result,false);}
 void Log::record(std::string_view action,int result,bool request) noexcept {
     if(!enabled)return;
-    if(!level&&!result&&action!="quit"&&action!="shutdown")return;
+    if(!level&&result>=0&&action!="quit"&&action!="shutdown")return;
     if(level<2&&(action=="section"||action=="focus"))return;
     try {
         std::lock_guard<std::mutex> lock(guard);
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
-        static constexpr std::string_view events[]={"all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
+        static constexpr std::string_view events[]={
+            "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
+            "http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
+            "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-auto-stage","command-result","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
@@ -86,7 +102,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             static_cast<long long>(std::time(nullptr)),request?"request-":"",name,result);
         if(n<=0||size_t(n)>=sizeof(line)||written+size_t(n)>limit)return;
         io::Writer out(session,written);
-        enabled=out.write(line,size_t(n))&&(!request||out.sync())&&out.close();
+        enabled=out.write(line,size_t(n))&&(!(request||result<0)||out.sync())&&out.close();
         if(enabled)written+=size_t(n);
     }catch(...){enabled=false;}
 }

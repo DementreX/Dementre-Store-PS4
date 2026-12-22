@@ -1,4 +1,5 @@
 #include "network_runtime.hpp"
+#include <mutex>
 #include "endpoints.hpp"
 #include "json_text.hpp"
 #include "native_http.hpp"
@@ -286,22 +287,25 @@ static S torrentRedirect(S dest){
     check(dementre::platform::http::isCatalogTorrent(dest),"Неизвестный адрес файла раздачи");
     return dest;
 }
-static SourceResponse fetchDocument(const S& location,const S& etag,Document kind){
+static SourceResponse fetchDocument(const S& location,const S& etag,Document kind,const dementre::platform::Checkpoint& step={}){
     const bool reference=kind==Document::Torrent&&dementre::platform::http::isCatalogReference(location);
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
     if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
 #ifdef DEMENTRE_ORBIS
     if(reference||(kind==Document::Torrent&&dementre::platform::http::isCatalogTorrent(location))){
-        if(auto r=dementre::platform::http::open(location)){
+        if(auto r=dementre::platform::http::open(location,{},0,step)){
             if(reference&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
                 auto dest=torrentRedirect(r->headers.location);
                 r.reset();
-                return fetchDocument(dest,"",kind);
+                return fetchDocument(dest,"",kind,step);
             }
             if(r->status!=200)throw dementre::platform::NativeError("Торрент HTTP",r->status);
             check(torrentType(r->headers.contentType),"Сервер не вернул .torrent");
-            return {r->body(limit),{},false};
+            if(step)step("http_read");
+            auto bytes=r->body(limit);
+            if(step)step("http_close");
+            return {std::move(bytes),{},false};
         }
     }
     if(kind==Document::Metadata&&dementre::platform::http::isFeed(location)){
@@ -336,13 +340,14 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&doc.bytes);
     curl_easy_setopt(c.get(),CURLOPT_HEADERFUNCTION,header);
     curl_easy_setopt(c.get(),CURLOPT_HEADERDATA,&doc.etag);
+    if(step)step("curl-request");
     auto rc=curl_easy_perform(c.get());
     if(rc!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(rc));
     long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
     if(reference&&(status==301||status==302||status==303||status==307||status==308)){
         char* dest=nullptr;
         curl_easy_getinfo(c.get(),CURLINFO_REDIRECT_URL,&dest);
-        return fetchDocument(torrentRedirect(dest?dest:""),"",kind);
+        return fetchDocument(torrentRedirect(dest?dest:""),"",kind,step);
     }
     if(status==304&&!etag.empty()){doc.unchanged=true;return doc;}
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
@@ -359,10 +364,16 @@ std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
 }
 
 SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,Document::Metadata);}
-std::string fetchPoster(const S& url){return fetchDocument(url,"",Document::Poster).bytes;}
+// Do not run network poster decoding and torrent requests in parallel on Orbis.
+static std::mutex mediaNetwork;
+std::string fetchPoster(const S& url){
+    std::lock_guard<std::mutex> guard(mediaNetwork);
+    return fetchDocument(url,"",Document::Poster).bytes;
+}
 
-std::string fetchTorrent(const S& location){
-    return fetchDocument(location,"",Document::Torrent).bytes;
+std::string fetchTorrent(const S& location,const dementre::platform::Checkpoint& step){
+    std::lock_guard<std::mutex> guard(mediaNetwork);
+    return fetchDocument(location,"",Document::Torrent,step).bytes;
 }
 namespace {
 using Doc=std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)>;

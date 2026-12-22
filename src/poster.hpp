@@ -1,5 +1,7 @@
 #pragma once
 #include "site_parser.hpp"
+#include "local_cover.hpp"
+#include "diagnostics.hpp"
 #include "worker.hpp"
 #include <SDL.h>
 #ifdef DEMENTRE_WEBP
@@ -25,7 +27,7 @@ class Poster {
     std::string requested;
     int width=0,height=0;
 public:
-    void update(SDL_Renderer* renderer,const std::string& url){
+    void update(SDL_Renderer* renderer,const std::string& url,Log* log=nullptr){
         if(worker.ready()){
             try{
                 auto image=worker.get();
@@ -40,8 +42,19 @@ public:
         requested=url;texture.reset();
         if(url.empty())return;
         try{
-            worker.start([url](bool,int){
-                auto bytes=fetchPoster(url);
+            worker.start([url,log](bool,int){
+#ifdef DEMENTRE_ORBIS
+                constexpr auto directory="/app0";
+#else
+                constexpr auto directory="catalog/covers";
+#endif
+                std::string bytes;
+                try{bytes=localCover(directory,url);}
+                catch(const std::exception&){if(log)log->event("poster-local",-1);}
+                if(bytes.empty()){
+                    if(log)log->event("poster-web");
+                    bytes=fetchPoster(url);
+                }else if(log)log->detail("poster-local",int(bytes.size()));
                 auto data=reinterpret_cast<const unsigned char*>(bytes.data());
                 PosterPixels image;
                 int components=0;
@@ -70,6 +83,7 @@ public:
         SDL_Rect dest{365+(184-w)/2,281+(184-h)/2,w,h};
         return SDL_RenderCopy(renderer,texture.get(),nullptr,&dest)==0;
     }
+    bool available(const std::string& url)const{return requested==url&&bool(texture);}
     bool loading()const{return worker.valid();}
 };
 }

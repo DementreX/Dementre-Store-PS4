@@ -142,6 +142,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
     if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
+    if(!w.result.ok)log->error(w.result.message);
     log->event("command-result",w.result.ok?0:-1);
     if(transfer->sync!=SyncPhase::Idle){
         transfer->sync=SyncPhase::Refresh;
@@ -151,7 +152,11 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     }
     w.data=snapshot(root);
     log->event("snapshot");
- }catch(const std::exception& e){w.result={false,e.what()};}
+    log->event("cards",int(w.data->discovered.size()));
+    log->event("queue-size",int(w.data->jobs.size()));
+    log->detail("sources",int(w.data->sources.size()));
+    if(w.data->spaceKnown)log->detail("free-mib",int(w.data->available>>20));
+ }catch(const std::exception& e){log->error(e.what());w.result={false,e.what()};}
  return w;
 }
 struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
@@ -185,6 +190,7 @@ int main(int argc,char** argv){try{
  log.event("bootstrap");
  auto initial=bootstrap(root,"/app0");
  log.event("bootstrap",initial.ok?0:-1);
+ if(!initial.ok)log.error(initial.message);
  m.status=initial.message;
  if(initial.ok){
     auto recovered=command(root,{"recover"});
@@ -193,7 +199,7 @@ int main(int argc,char** argv){try{
  }
 #endif
  log.event("db");
- try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.event("failure",-1);}
+ try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.error(e.what());log.event("failure",-1);}
  log.setLevel(m.data.prefs.logLevel);
  log.event("video");
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
@@ -215,16 +221,22 @@ int main(int argc,char** argv){try{
  log.event("display-width",screen.width);log.event("display-height",screen.height);
  log.event("render-width",screen.renderWidth);log.event("render-height",screen.renderHeight);
  Poster poster;
- Transfer transfer;std::string active;
+ Transfer transfer;transfer.log=&log;std::string active;
+ Uint32 started=0,lastSample=0;
+ int operation=0;
+ bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
     try{
+        started=lastSample=SDL_GetTicks();
+        log.event("op",++operation);
         log.event(args.front());
+        if(args.front()=="settings"&&args.size()==2)log.event(args[1]);
         if(args.front()=="diagnostics"&&args.size()==2)log.requested(args[1]);
         if(args.front()=="export"){
-            log.exportTo("/mnt/usb0");m.status="Экспорт завершён";return;
+            log.exportTo("/mnt/usb0");log.event("usb-export");m.status="Экспорт завершён";return;
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
         if(args[0]=="catalog-sync")transfer.sync=SyncPhase::Index;
@@ -238,7 +250,7 @@ int main(int argc,char** argv){try{
             device.workerError=code;
             return perform(root,args,device,&transfer,&probe,&log);
         });
-    }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
+    }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
  };
  // Probe the network only after explicit opt-in on the isolated preview.
  try{
@@ -270,16 +282,18 @@ int main(int argc,char** argv){try{
         if(w.result.ok&&w.result.message=="Completed"&&!active.empty()&&transfer.pause)w.result.message="Загрузка остановлена";
         if(transfer.transport!=Transport::None)
             log.event(transfer.transport==Transport::Peer?"fetch-peer":transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
+        log.event("elapsed-ms",int(SDL_GetTicks()-started));
+        if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
         if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);
             for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
             start({"fetch",w.queued});
         }
-    }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
+    }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
   if(close_requested&&!m.busy)break;
   if(!close_requested&&!smoke){
-    if(auto scheduled=m.scheduled(now))start(*scheduled);
+    if(auto scheduled=m.scheduled(now)){log.event("auto");start(*scheduled);}
   }
   if(m.busy){
     if(const char* name=probe.exchange(nullptr))m.status=std::string("Проверка  ")+name;
@@ -287,6 +301,9 @@ int main(int argc,char** argv){try{
   if(m.busy&&transfer.total){
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
+    if(now-lastSample>=10000){
+        lastSample=now;log.detail("transfer-mib",int(b>>20));log.detail("speed-kib",int(speed>>10));
+    }
     auto total=transfer.total.load(),peers=transfer.peers.load();
     auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
     m.status=backend+(transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
@@ -311,21 +328,34 @@ int main(int argc,char** argv){try{
     bool down=k[keys[i]]||input[i]||(!nativeActive&&s.pad&&i<buttons.size()&&SDL_GameControllerGetButton(s.pad,buttons[i]));
     if(edges.pressed(i,down,now)&&!close_requested){
         if(m.busy&&transfer.total&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
-            if(i==4){transfer.pause=true;continue;}
-            if(i==5){transfer.cancel=true;continue;}
+            if(i==4){log.event("pause");transfer.pause=true;continue;}
+            if(i==5){log.event("cancel");transfer.cancel=true;continue;}
         }
         dirty=true;
         const auto section=m.tab;
+        bool card=bool(m.card),keyboard=m.keyboard,filters=m.filters;
         auto a=m.input(static_cast<Input>(i));
+        if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
+        if(!keyboard&&m.keyboard)log.event("search-open");
+        if(filters!=m.filters)log.detail("filter",m.filters);
+        if(m.card&&card){
+            if(i<2)log.detail("variant",int(m.card->choice+1));
+            if(i==2||i==3||i==8||i==9)log.detail("page",int(m.card->page+1));
+        }
         if(m.tab!=section)log.event("section",int(m.tab));
-        else log.event("focus",int(m.selected));
+        else if(!keyboard&&!m.keyboard)log.event("focus",int(m.selected));
         if(a)start(*a);
         break;
     }
   }
   m.logActive=log.active();
   if(dirty){visibleRows=m.rows();dirty=false;}
-  poster.update(s.r,m.card?m.card->cover:"");
+  poster.update(s.r,m.card?m.card->cover:"",&log);
+  if(posterPending!=poster.loading()){
+      posterPending=poster.loading();
+      if(posterPending)log.detail("poster-start");
+      else if(m.card&&!m.card->cover.empty())log.event("poster-end",poster.available(m.card->cover)?0:-1);
+  }
   draw(s.r,m,visibleRows,transfer,poster);
   if(smoke&&frames>=3)break;
   SDL_Delay(16);

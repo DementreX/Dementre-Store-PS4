@@ -256,7 +256,7 @@ Result export_update(const fs::path& root,const S& firmware){
     return {true,"PKG "+tag+" в /data/pkg. Закройте магазин и откройте установщик"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
-Result github_update(const fs::path& root,const S& firmware,bool download,bool reuseChecked){
+Result github_update(const fs::path& root,const S& firmware,bool download,bool reuseChecked,Transfer* progress){
  try{
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
   fw(firmware);
@@ -264,6 +264,7 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   auto highest=root/"updates.highest";
   auto checked=root/"updates.checked";
   auto stageChecked=[&](const Manifest& m,const S& manifest,const S& sig){
+      if(progress)progress->trace("stage-update");
       stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig);
       return Result{true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
   };
@@ -282,6 +283,7 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
       }
   }
   S tag;
+  if(progress)progress->trace("release-list");
   try{tag=candidate(get(api,1024*1024,false),selected,installed());}
   catch(const InvalidReleaseList&){
 #ifdef DEMENTRE_ORBIS
@@ -293,7 +295,9 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   }
   if(tag.empty())return {true,"Новых подписанных обновлений нет"};
   if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
+  if(progress)progress->trace("manifest");
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);
+  if(progress)progress->trace("verify-update");
   auto m=verify(update_key(root),tag,firmware,manifest,sig);
   platform::storage::replace(highest,tag);
   platform::storage::replace(checked,sig+manifest);
