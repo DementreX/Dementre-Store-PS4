@@ -19,6 +19,12 @@ int main(){try{
         wide.body[0]+wide.body[1]==longWord&&wide.body[2]=="Тест","UTF-8 long word");
     Card words(Row("Игра","",std::string(63,'x')+" Две версии"));
     check(words.body.size()==2&&words.body[1]=="Две версии","whole words");
+    Row withCover(std::string(195,'X'),"",longWord+"\nТест");
+    withCover.cover="poster.jpg";
+    Card poster(withCover);
+    check(poster.heading.size()==2&&poster.body.back()=="Тест","long title with poster");
+    for(const auto& line:poster.body)
+        check(folded(line).size()<=50,"poster text fits beside cover");
     UiModel preview(root,"12.02");Snapshot demo;
     Discovery info;info.title="Длинная карточка";info.category="GAME";
     for(int i=0;i<20;++i)info.description+="Длинное описание без пакета. ";

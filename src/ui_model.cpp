@@ -82,11 +82,16 @@ static std::string packageCover(const std::string& id){
     for(auto& entry:art)if(id==entry.first)return std::string("https://raw.githubusercontent.com/NichlasEk/")+entry.second;
     return {};
 }
-Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details,cover.empty()?66:45)){
+Card::Card(const Row& row):Row(row),heading(wrap(title)){
+    const size_t columns=cover.empty()?66:50;
+    auto content=details;
     if(heading.size()>2){
-        body.insert(body.begin(),heading.begin()+2,heading.end());
+        S overflow;
+        for(size_t i=2;i<heading.size();++i)overflow+=heading[i]+"\n";
+        content=overflow+content;
         heading.resize(2);
     }
+    body=wrap(content,columns);
 }
 std::optional<size_t> UiModel::cardJob()const{
     if(!card)return {};
@@ -184,7 +189,10 @@ std::vector<Row> UiModel::rows() const {
                 continue;
             }
         }
-        out.emplace_back(x.title,(x.choices.empty()?"Описание  ":"Торрент  ")+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
+        S body=x.description;
+        if(body.empty())body="Источник не передал описание. "+desc;
+        else if(x.choices.empty())body+="\n"+S(category(x.category,x.vr))+"  "+x.source;
+        out.emplace_back(x.title,(x.choices.empty()?"Описание  ":"Торрент  ")+info,body);
         out.back().cover=x.cover;out.back().choices=x.choices;out.back().digest=x.choices.empty()?x.digest:x.choices.front().digest;
     }
     if(tab==Tab::Search){
@@ -399,7 +407,7 @@ std::optional<Command> UiModel::input(Input k){
             if(!card->choices.empty())return Command{"torrent-pkg",card->digest,card->choices[card->choice].url};
             return Command{"torrent-pkg",card->digest};
         }
-        if(card->id.empty()){status="Нет разрешённого пакета для этой записи";return {};}
+        if(card->id.empty()){status="У карточки нет ссылки для загрузки";return {};}
         if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
         if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
         auto id=card->id;card.reset();return Command{"enqueue",id,firmware};

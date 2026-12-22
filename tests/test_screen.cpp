@@ -6,6 +6,8 @@ using namespace dementre::display;
 void check(bool value){if(!value)throw std::runtime_error("screen regression");}
 int main(int argc,char** argv){
     check(tvMode(1280,720)&&tvMode(1920,1080)&&!tvMode(0,0)&&!tvMode(1024,768));
+    for(char32_t cp:std::u32string_view(U"«»#…’()&™®“”"))
+        check(glyph(cp)!=glyph('?')&&glyph(cp)!=glyph(' '));
     check(SDL_Init(SDL_INIT_VIDEO)==0);
     Screen output;
     auto* window=openScreen("Dementre",output,true);

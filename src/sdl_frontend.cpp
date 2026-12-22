@@ -47,27 +47,32 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
         text(r,x+(i>=48?5:28),y+19,m.letter(i),i>=48?2:3,77);
     }
  }else if(m.card){
-    rect(r,338,160,888,399,19,41,70);
-    paragraph(r,m.card->heading,190,0,2);
-    text(r,372,265,m.card->subtitle,2,805,128,222,211);
-    bool hasPoster=!m.card->cover.empty();
-    if(hasPoster&&!poster.draw(r,m.card->cover))text(r,365,364,poster.loading()?"Загрузка…":"Нет обложки",2,190);
-    paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage,hasPoster?578:372);
+    const auto& card=*m.card;
+    rect(r,338,160,888,414,19,41,70);
+    if(card.heading.size()==1&&folded(card.heading.front()).size()<=45)
+        text(r,372,193,card.heading.front(),3,820);
+    else paragraph(r,card.heading,182,0,2);
+    text(r,372,239,card.subtitle,2,820,128,222,211);
+    rect(r,370,269,824,2,43,66,95);
+    const bool hasPoster=!card.cover.empty();
+    const int bodyLeft=hasPoster?578:372;
+    if(hasPoster&&!poster.draw(r,card.cover))text(r,365,364,poster.loading()?"Загрузка…":"Нет обложки",2,190);
+    paragraph(r,card.body,293,card.page*Card::linesPerPage,Card::linesPerPage,bodyLeft);
+    if(card.pages()>1)
+        text(r,bodyLeft,438,"Страница "+std::to_string(card.page+1)+" / "+std::to_string(card.pages()),2,600,128,222,211);
     if(!m.card->choices.empty()){
         const auto& choice=m.card->choices[m.card->choice];
         std::string prefix;
         if(m.card->choices.size()>1)
             prefix="L1/R1  "+std::to_string(m.card->choice+1)+"/"+std::to_string(m.card->choices.size())+"  ";
-        text(r,372,537,prefix+choice.label,2,815);
+        text(r,372,483,prefix+choice.label,2,820,128,222,211);
     }
-    if(m.card->pages()>1)
-        text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
     bool available=!m.card->id.empty()||m.card->hasTorrent();
-    rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
-    const char* label=!available?"Нет разрешённого пакета. Доступно только описание":
+    rect(r,370,511,824,50,available?17:47,available?108:66,available?134:87);
+    const char* label=!available?"Нет ссылки для загрузки":
         m.cardJob()?"Перейти к загрузке":
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
-    text(r,390,492,label,2,760);
+    text(r,390,529,label,2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);

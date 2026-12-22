@@ -67,7 +67,7 @@ public:
         if(requested!=url||!texture)return false;
         int w=184,h=184;
         if(width>height)h=std::max(1,w*height/width);else w=std::max(1,h*width/height);
-        SDL_Rect dest{365+(184-w)/2,275+(184-h)/2,w,h};
+        SDL_Rect dest{365+(184-w)/2,281+(184-h)/2,w,h};
         return SDL_RenderCopy(renderer,texture.get(),nullptr,&dest)==0;
     }
     bool loading()const{return worker.valid();}

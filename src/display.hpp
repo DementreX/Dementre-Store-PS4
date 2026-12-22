@@ -24,7 +24,34 @@ inline Glyph glyph(char32_t c){
  {16,16,16,30,17,17,30},{30,1,1,15,1,1,30},{18,21,21,29,21,21,18},{15,17,17,15,5,9,17}}};
  if(c==U'Ё')return {10,0,31,16,30,16,31};
  if(c>=U'А'&&c<=U'Я')return ru[c-U'А'];
- if(c==U'—'||c==U'–')c='-';
+ switch(c){
+ case U'—':case U'–':case U'‑':case U'−':c='-';break;
+ case U'é':case U'É':c='E';break;
+ case U'á':case U'Á':c='A';break;
+ case U'ï':case U'Ï':c='I';break;
+ case U'ö':case U'Ö':return {10,0,14,17,17,17,14};
+ case U'ü':case U'Ü':return {10,0,17,17,17,17,14};
+ case U'«':return {0,0,9,18,9,0,0};
+ case U'»':return {0,0,18,9,18,0,0};
+ case U'“':case U'”':case U'„':case '"':return {10,10,10,0,0,0,0};
+ case U'’':case U'‘':case '\'':return {4,4,8,0,0,0,0};
+ case '(':return {2,4,8,8,8,4,2};
+ case ')':return {8,4,2,2,2,4,8};
+ case '#':return {10,10,31,10,31,10,10};
+ case '&':return {12,18,20,8,21,18,13};
+ case U'…':return {0,0,0,0,0,0,21};
+ case U'™':return {23,29,21,0,0,0,0};
+ case U'®':return {14,17,29,25,21,17,14};
+ case U'№':return {19,27,17,21,25,17,17};
+ case U'•':return {0,0,4,14,4,0,0};
+ case U'■':return {0,0,14,14,14,0,0};
+ case U'°':return {4,10,4,0,0,0,0};
+ case '*':return {0,21,14,31,14,21,0};
+ case '=':return {0,0,31,0,31,0,0};
+ case ';':return {0,4,4,0,4,4,8};
+ case '\\':return {16,16,8,4,2,1,1};
+ case 0x200b:case 0xa0:return {};
+ }
  if(c=='%')return {25,26,2,4,8,11,19};
  if(c==',')return {0,0,0,0,0,4,8};
  if(c>='A'&&c<='Z')return letters[c-'A'];
