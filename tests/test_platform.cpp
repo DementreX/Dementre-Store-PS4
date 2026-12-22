@@ -1,5 +1,6 @@
 #include "endpoints.hpp"
 #include "access.hpp"
+#include "directory_entry.hpp"
 #include "worker.hpp"
 #include <sys/stat.h>
 #include "updater.hpp"
@@ -24,9 +25,9 @@ int main(){
     {platform::Worker<int> last;last.start([&](bool,int){return ++finalized;});}
     check(finalized==1);
     using namespace platform::endpoints;
-    check(allowed(repository)&&allowed(releases)&&allowed(index)&&allowed(probe)&&!allowed(std::string(probe)+"?"));
+    check(allowed(repository)&&allowed(releases)&&allowed(platform::endpoints::index)&&allowed(probe)&&!allowed(std::string(probe)+"?"));
     for(auto invalid:{std::string(repository)+"-other",std::string(repository)+"/../other",
-                      std::string(index)+"?more",std::string(releases)+"&page=2",
+                      std::string(platform::endpoints::index)+"?more",std::string(releases)+"&page=2",
                       std::string("http://api.github.com/repos/DementreX/Dementre-Store-PS4"),
                       std::string(repository)+std::string(1,'\0')+"x"})
         check(!allowed(invalid));
@@ -71,6 +72,20 @@ int main(){
     blocked=false;
     try{io::replace(root/"file","oops");}catch(...){blocked=true;}
     check(blocked&&io::read(root/"file",5)=="bytes");
+    struct Entry { unsigned short d_reclen; unsigned char d_namlen; char d_name[10]; };
+    auto decode=[](Entry entry,size_t bytes){
+        const char* data=reinterpret_cast<const char*>(&entry);
+        Entry result{};
+        return io::nextEntry(data,bytes,result)&&bytes==0&&std::string(result.d_name)=="test";
+    };
+    constexpr unsigned short len=offsetof(Entry,d_name)+5;
+    check(decode({len,4,"test"},len));
+    check(!decode({len,4,"test"},len-1));
+    check(!decode({0,4,"test"},len));
+    check(!decode({len,4,"testx"},len));
+    check(!decode({len,4,"te/t"},len));
+    check(!decode({len,4,"te"},len));
+    check(!decode({len,255,"test"},len));
     auto preview=root/"preview";
     io::directory(preview/"logs");
     io::copyNew(root/"file",preview/"logs"/"before",5);
@@ -82,11 +97,20 @@ int main(){
     fs::create_symlink(root/"file",preview/"symlink");
     fs::create_directory_symlink(root,preview/"escape");
     fs::create_hard_link(root/"file",preview/"alias");
+    io::directory(root/"sibling");
+    io::replace(root/"sibling/file","other");
+    auto siblingMode=mode(root/"sibling/file");
     io::updatePreviewModes(preview);
+    check(mode(root/"sibling/file")==siblingMode&&io::modeResult().verified==3);
     check(mode(preview)==0777&&mode(preview/"logs")==0777&&mode(preview/"logs"/"before")==0777);
     check(mode(root/"file")==prior&&io::modeResult().applied==3&&io::modeResult().skipped==3);
     check(io::modeResult().failed==0);
     io::updatePreviewModes(root);
     check(io::modeResult().failed==1&&mode(root/"file")==prior);
+    check(std::string(io::modeResult().lastStage)=="mode-root");
+    fs::rename(preview,root/"old");
+    fs::create_directory_symlink(root/"sibling",preview);
+    io::updatePreviewModes(preview);
+    check(mode(root/"sibling/file")==siblingMode&&io::modeResult().verified==3);
     fs::remove_all(root);
 }

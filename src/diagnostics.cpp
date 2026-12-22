@@ -73,7 +73,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "tls_ca","ca_bundle","update_key","https","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
-            "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
+            "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-verified","mode-unconfirmed",
+            "mode-parent","mode-root","mode-read","mode-open","mode-stat","mode-record","mode-change",
+            "mode-verify","mode-budget","mode-memory","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
         const char* name="event";
         for(auto e:events)if(e==action){name=e.data();break;}
@@ -146,6 +148,9 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     json_object_object_add(doc.get(),"permissions",access);
     field(access,"requested","0777");
     json_object_object_add(access,"applied",json_object_new_int(permissions.applied));
+    json_object_object_add(access,"verified",json_object_new_int(permissions.verified));
+    json_object_object_add(access,"unconfirmed",json_object_new_int(permissions.unconfirmed));
+    field(access,"last_stage",permissions.lastStage);
     json_object_object_add(access,"skipped",json_object_new_int(permissions.skipped));
     json_object_object_add(access,"errors",json_object_new_int(permissions.failed));
     json_object_object_add(access,"last_code",json_object_new_int(permissions.lastError));

@@ -128,9 +128,11 @@ int main(int argc,char** argv){try{
  platform::storage::updatePreviewModes(root);
  auto modes=platform::storage::modeResult();
  log.event("mode-applied",modes.applied);
+ log.event("mode-verified",modes.verified);
+ log.event("mode-unconfirmed",modes.unconfirmed);
  log.event("mode-skipped",modes.skipped);
  log.event("mode-errors",modes.failed);
- if(modes.lastError)log.event("mode-code",modes.lastError);
+ if(modes.lastError){log.event("mode-code",modes.lastError);log.event(modes.lastStage,modes.lastError);}
 #endif
  UiModel m(root,platform::systemInfo().firmware);
  m.logActive=log.active();

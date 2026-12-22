@@ -29,6 +29,10 @@
         "export_stub": true,
         "declaration": "int32_t sceKernelFchmod(int32_t, OrbisKernelMode);"
       },
+      "sceKernelGetdents": {
+        "export_stub": true,
+        "declaration": "int32_t sceKernelGetdents(int32_t, char *, int);"
+      },
       "sceKernelFstat": {
         "export_stub": true,
         "declaration": "int32_t sceKernelFstat(int32_t, OrbisKernelStat*);"
