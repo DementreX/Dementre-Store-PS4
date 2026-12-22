@@ -278,7 +278,12 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  }
 }
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
-static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries) {
+static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries,dementre::Transfer* progress=nullptr) {
+ if(progress){
+    progress->records=0;
+    progress->recordCount=entries.size();
+    progress->sync=dementre::SyncPhase::Write;
+ }
  d.exec("BEGIN IMMEDIATE");
  try{
     d.exec("CREATE TEMP TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY);DELETE FROM seen");
@@ -301,6 +306,7 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
             insert.set(1,location);insert.set(2,x.key);insert.set(3,choice.url);
             insert.set(4,choice.digest);insert.set(5,choice.label);insert.step();
         }
+        if(progress)++progress->records;
     }
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
@@ -450,12 +456,14 @@ static void applySources(DB& db,const fs::path& resources,const S& bytes,const S
 }
 static void source_enable(DB& d,const S& name,bool enabled){St s(d,"UPDATE sources SET enabled=? WHERE name=?");s.set(1,int64_t(enabled));s.set(2,name);s.step();require(sqlite3_changes(d.p)==1,"unknown source");}
 static void source_list(DB& d){St s(d,"SELECT name,kind,enabled,location,last_sync,last_error FROM sources ORDER BY name");while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.num(2)<<'\t'<<s.str(3)<<'\t'<<s.str(4)<<'\t'<<s.str(5)<<'\n';}
-static int source_sync(DB& d,const S& name){
+static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
  struct Source{S name,kind,location,etag;};std::vector<Source> all;
  {St s(d,"SELECT name,kind,location,etag FROM sources WHERE enabled=1 AND (?='' OR name=?) ORDER BY priority DESC,name");s.set(1,name);s.set(2,name);while(s.step())all.push_back({s.str(0),s.str(1),s.str(2),s.str(3)});}
  if(!name.empty())require(!all.empty(),"source missing or disabled");
  int failures=0;
+ if(progress)progress->sourceCount=all.size();
  for(const auto& x:all){
+ if(progress){progress->sync=dementre::SyncPhase::Source;++progress->sourceIndex;}
  S error;
  try{
     if(x.kind=="https"||x.kind=="crawl"||x.kind=="archive"){
@@ -464,7 +472,7 @@ static int source_sync(DB& d,const S& name){
         require(sqlite3_changes(d.p)==1,"Повторите позже");
         if(x.kind=="archive"){
             auto entries=crawlArchiveGames([](const S& address){return fetch_metadata(address,"").bytes;});
-            save_metadata(d,x.location,entries);
+            save_metadata(d,x.location,entries,progress);
         }else if(x.kind=="crawl"){
             bool first=true;
             auto entries=crawlCatalog(x.location,[&](const S& address){
@@ -472,16 +480,16 @@ static int source_sync(DB& d,const S& name){
                 first=false;
                 return fetch_metadata(address,"").bytes;
             });
-            save_metadata(d,x.location,entries);
+            save_metadata(d,x.location,entries,progress);
         }else{
         auto doc=fetch_metadata(x.location,x.etag);
         if(!doc.unchanged){
-            save_metadata(d,x.location,parse_metadata(doc.bytes,x.location));
+            save_metadata(d,x.location,parse_metadata(doc.bytes,x.location),progress);
             St cache(d,"UPDATE sources SET etag=? WHERE name=?");
             cache.set(1,doc.etag);cache.set(2,x.name);cache.step();
         }
         }
-    }else discover(d,x.location,false);
+    }else save_metadata(d,x.location,parse_site(x.location,false),progress);
  }catch(const std::exception& e){error=e.what();++failures;}
  St history(d,"INSERT INTO sync_history(source,ok,at) VALUES(?,?,strftime('%s','now'))");
  history.set(1,x.name);history.set(2,int64_t(error.empty()));history.step();
@@ -574,7 +582,8 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
 #else
     auto bytes=fetch_metadata(url,"").bytes;
 #endif
-    save_metadata(d,projectCatalog,parseProject(bytes));
+    if(progress)progress->sync=dementre::SyncPhase::Parse;
+    save_metadata(d,projectCatalog,parseProject(bytes),progress);
  }
  else if(cmd=="discover"&&n==2)discover(d,a[1],true);
  else if(cmd=="discover-file"&&n==2)discover(d,a[1],false);
@@ -683,7 +692,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="source-import"&&n==2)source_import(d,a[1]);
  else if(cmd=="sources"&&n==1)source_list(d);
  else if(cmd=="source-enable"&&n==3){require(a[2]=="0"||a[2]=="1","use 0 or 1");source_enable(d,a[1],a[2]=="1");}
- else if(cmd=="source-sync"&&(n==1||n==2))return source_sync(d,n==2?a[1]:"")?1:0;
+ else if(cmd=="source-sync"&&(n==1||n==2))return source_sync(d,n==2?a[1]:"",progress)?1:0;
  else if(cmd=="source-remove"&&n==2)source_remove(d,a[1]);
  else if(cmd=="remove"&&n==2){
     require(match(a[1],"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");

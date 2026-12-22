@@ -92,7 +92,25 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  const bool loading=m.busy&&total;
  if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
  text(r,50,609,loading?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
- text(r,50,641,m.status,2,1180,243,216,139);
+ const auto phase=transfer.sync.load();
+ if(m.busy&&phase!=SyncPhase::Idle){
+    std::string label="Синхронизация  ";
+    const unsigned sources=transfer.sourceCount.load();
+    if(sources)label+="Источник "+std::to_string(transfer.sourceIndex.load())+"/"+std::to_string(sources)+"  ";
+    const unsigned count=transfer.recordCount.load();
+    rect(r,45,583,1182,10,43,66,95);
+    if(phase==SyncPhase::Write&&count){
+        const unsigned done=std::min(count,transfer.records.load());
+        rect(r,45,583,int(1182.0*done/count),10,77,222,204);
+        label+="Запись карточек  "+std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(100ull*done/count)+"%";
+    }else{
+        int step=(SDL_GetTicks()/2)%2000;
+        rect(r,45+(step<1000?step:2000-step),583,182,10,77,222,204);
+        label+=phase==SyncPhase::Refresh?"Обновление списка":phase==SyncPhase::Parse?"Разбор каталога":
+               phase==SyncPhase::Write?"Сохранение базы":"Получение данных";
+    }
+    text(r,50,641,label,2,1180,128,222,211);
+ }else text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
  static std::optional<bool> connected;
  static Uint32 nextLink=0;
@@ -125,6 +143,12 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
     log->event("command-result",w.result.ok?0:-1);
+    if(transfer->sync!=SyncPhase::Idle){
+        transfer->sync=SyncPhase::Refresh;
+        if(w.result.ok)w.result.message="Синхронизация завершена";
+        else if(w.result.message=="One or more tasks failed; see queue or sources")
+            w.result.message="Не все источники обновлены";
+    }
     w.data=snapshot(root);
     log->event("snapshot");
  }catch(const std::exception& e){w.result={false,e.what()};}
@@ -203,6 +227,8 @@ int main(int argc,char** argv){try{
             log.exportTo("/mnt/usb0");m.status="Экспорт завершён";return;
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
+        if(args[0]=="catalog-sync")transfer.sync=SyncPhase::Index;
+        if(args[0]=="source-sync")transfer.sync=SyncPhase::Source;
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
         Device device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight};

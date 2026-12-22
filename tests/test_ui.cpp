@@ -8,6 +8,11 @@
 using namespace dementre;
 void check(bool v,const char* msg){if(!v)throw std::runtime_error(msg);}
 int main(){try{
+ Transfer progress;
+ progress.sync=SyncPhase::Write;progress.recordCount=50;progress.records=25;
+ progress.sourceCount=2;progress.sourceIndex=1;progress.reset();
+ check(progress.sync==SyncPhase::Idle&&!progress.records&&!progress.recordCount&&
+       !progress.sourceCount&&!progress.sourceIndex&&!progress.total,"sync reset");
  auto root=std::filesystem::temp_directory_path()/("dementre-ui-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{root};
  UiModel m(root,"12.02");m.replace(snapshot(root));check(m.tab==Tab::Home,"home");
