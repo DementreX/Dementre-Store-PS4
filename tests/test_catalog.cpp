@@ -12,6 +12,10 @@ int main(int argc,char** argv){
     check(argc==2&&bootstrap(path,argv[1]).ok);
     auto data=snapshot(path);
     check(data.games.size()==3&&data.discovered.size()>=100);
+    auto stray=std::find_if(data.discovered.begin(),data.discovered.end(),[](const auto& game){return game.title_id=="CUSA24899";});
+    check(stray!=data.discovered.end()&&!stray->description.empty()&&!stray->cover.empty());
+    auto card=parse_metadata(R"(<script type="application/ld+json">{"@type":"VideoGame","name":"Example","description":"Details","image":[{"@type":"ImageObject","contentUrl":"/cover.png"}]}</script>)","https://example.org/game");
+    check(card.size()==1&&card[0].cover=="https://example.org/cover.png"&&card[0].description=="Details");
     check(data.search&&data.search->indexed());
     const auto& hits=data.search->matches("24899 stray");
     check(!hits.empty());

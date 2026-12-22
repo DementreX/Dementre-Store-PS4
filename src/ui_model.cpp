@@ -444,7 +444,7 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
-    S action=card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - в очередь";
+    S action=card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }
