@@ -1,4 +1,5 @@
 """Build and validate the isolated Orbis preview from a fresh staging directory."""
+import ssl
 import datetime, hashlib, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -45,6 +46,13 @@ ca = root/"cacert.pem"
 check(sha(ca)=="b6e66569cc3d438dd5abe514d0df50005d570bfc96c14dca8f768d020cb96171","CA bundle mismatch")
 if not probe:
     check(sha(ca).encode() in elf, "The running store must pin the packaged CA bundle")
+    # Validate exactly the bytes going into this PKG, without system roots.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=str(ca))
+    count = context.cert_store_stats()["x509"]
+    check(count == context.cert_store_stats()["x509_ca"] == 145 and ca.read_bytes().count(b"-----BEGIN CERTIFICATE-----") == count,
+          "Incomplete CA store")
+    print("BUILD ONLY: 145 X.509 roots loaded and SHA-256 verified")
 files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png"),
          "ssl/cacert.pem":ca,"update-trust.pem":Path("ps4/update-trust.pem"),
          "sce_module/libc.prx":sdk/"src/modules/libc.prx",

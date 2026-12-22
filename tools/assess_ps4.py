@@ -16,6 +16,7 @@ STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
     "github": {"http_init", "http_template", "http_connect", "http_send", "http_status", "http_read", "http_close"},
+    "ca_bundle": {"ca_read", "ca_digest"},
     "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
 }
 
@@ -56,6 +57,12 @@ def assess(commit, version, digest, report=None, model=None):
             "long_run", "ram_cpu", "display_modes", "controller_reconnect",
         ],
     }
+    # Preserve the meaning of older reports. The SHA-256 probe and the
+    # historical OpenSSL parser are independent tests.
+    expected = TESTS.copy()
+    if not re.fullmatch(r"0\.7\.0-alpha\.[1-4]", version):
+        expected.remove("tls_ca")
+        expected.add("ca_bundle")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")
@@ -70,7 +77,7 @@ def assess(commit, version, digest, report=None, model=None):
         require(type(report.get("started_at")) is int and report["started_at"] > 0,
                 "missing start time")
     if phase == "running":
-        require(type(report.get("active_test")) is str and report["active_test"] in TESTS,
+        require(type(report.get("active_test")) is str and report["active_test"] in expected,
                 "invalid test checkpoint")
     else:
         require("active_test" not in report and "active_step" not in report, "finished report with active test")
@@ -80,7 +87,7 @@ def assess(commit, version, digest, report=None, model=None):
     for entry in tests:
         require(type(entry) is dict, "invalid test")
         name, status = entry.get("id"), entry.get("status")
-        require(type(name) is str and name in TESTS and name not in observed, "unknown or repeated test")
+        require(type(name) is str and name in expected and name not in observed, "unknown or repeated test")
         require(type(status) is str and status in STATUSES, "unknown status")
         require(type(entry.get("backend")) is str and entry["backend"] in BACKENDS, "unknown backend")
         require(all(entry.get(key) == report[key] for key in ("firmware", "version", "commit")),
@@ -101,7 +108,7 @@ def assess(commit, version, digest, report=None, model=None):
             require(type(step) is str and step in STEPS.get(active, ()), "invalid test substep")
             result["last_step"] = step
     result["observed"] = observed
-    result["missing"] = sorted(TESTS - observed.keys())
+    result["missing"] = sorted(expected - observed.keys())
     result["hardware"] = "REVIEW REQUIRED"
     result["matrix"][f"{model}/{firmware}"] = "REVIEW REQUIRED"
     return result

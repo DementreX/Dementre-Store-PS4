@@ -4,6 +4,8 @@
 #include <memory>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <string_view>
 #include <openssl/x509_vfy.h>
 
 namespace dementre::platform::tls {
@@ -24,27 +26,72 @@ std::string readBundle(const fs::path& path,const Checkpoint& step){
     return data;
 }
 
-size_t checkCertificates(const std::string& bytes,const Checkpoint& step){
-    // No SSL_CTX or file BIO is needed to test parsing and the trust store.
-    if(bytes.empty()||bytes.size()>maxBundle)throw std::runtime_error("Размер CA вне границ");
-    if(step)step("ca_parse");
-    std::unique_ptr<BIO,decltype(&BIO_free)> bio(BIO_new_mem_buf(bytes.data(),int(bytes.size())),BIO_free);
-    auto freeList=[](STACK_OF(X509_INFO)* list){sk_X509_INFO_pop_free(list,X509_INFO_free);};
+namespace {
+// Alpha 4 stopped in the bulk PEM reader. Give OpenSSL one bounded PEM at a
+// time. No combined X509_INFO list, password prompts or file lookups.
+size_t populate(X509_STORE* store,std::string_view bytes){
+    if(!store||bytes.empty()||bytes.size()>maxBundle)throw std::runtime_error("Размер CA вне границ");
+    constexpr std::string_view begin="-----BEGIN CERTIFICATE-----";
+    constexpr std::string_view end="-----END CERTIFICATE-----";
     auto noPassword=[](char*,int,int,void*)->int{return 0;};
-    std::unique_ptr<STACK_OF(X509_INFO),decltype(freeList)> list(
-        bio?PEM_X509_INFO_read_bio(bio.get(),nullptr,noPassword,nullptr):nullptr,freeList);
-    const int count=list?sk_X509_INFO_num(list.get()):0;
-    if(count<=0)throw std::runtime_error("Ошибка разбора сертификатов CA");
-    if(step)step("ca_store");
-    std::unique_ptr<X509_STORE,decltype(&X509_STORE_free)> store(X509_STORE_new(),X509_STORE_free);
-    for(int i=0;i<count;++i){
-        auto* entry=sk_X509_INFO_value(list.get(),i);
-        if(!store||!entry||!entry->x509||entry->x_pkey||entry->crl||!X509_STORE_add_cert(store.get(),entry->x509))
+    size_t count=0;
+    for(;;){
+        auto start=bytes.find("-----BEGIN ");
+        if(start==bytes.npos)break;
+        bytes.remove_prefix(start);
+        auto last=bytes.find(end);
+        if(bytes.substr(0,begin.size())!=begin||last==bytes.npos||last>16384||
+           bytes.find("-----BEGIN ",begin.size())<last||count>=256)
+            throw std::runtime_error("Ошибка структуры CA");
+        auto n=last+end.size();
+        if(n<bytes.size()&&bytes[n]=='\r')++n;
+        if(n<bytes.size()&&bytes[n]=='\n')++n;
+        std::unique_ptr<BIO,decltype(&BIO_free)> bio(BIO_new_mem_buf(bytes.data(),int(n)),BIO_free);
+        std::unique_ptr<X509,decltype(&X509_free)> cert(
+            bio?PEM_read_bio_X509(bio.get(),nullptr,noPassword,nullptr):nullptr,X509_free);
+        if(!cert||X509_STORE_add_cert(store,cert.get())!=1)
             throw std::runtime_error("Сертификат CA не загружен");
+        bytes.remove_prefix(n);
+        ++count;
     }
-    if(step)step("ca_free");
-    return size_t(count);
+    if(!count)throw std::runtime_error("Нет сертификатов CA");
+    return count;
 }
+
+CURLcode installRoots(CURL*,void* ctx,void*) noexcept {
+    try{
+        if(!ctx)return CURLE_SSL_CACERT_BADFILE;
+#ifdef DEMENTRE_ORBIS
+        auto bytes=readBundle(bundle);
+#else
+        auto path=std::getenv("DEMENTRE_CA_BUNDLE");
+        if(!path)return CURLE_SSL_CACERT_BADFILE;
+        auto bytes=storage::read(path,maxBundle);
+#endif
+        auto* ssl=static_cast<SSL_CTX*>(ctx);
+        if(!(SSL_CTX_get_verify_mode(ssl)&SSL_VERIFY_PEER))return CURLE_SSL_CACERT_BADFILE;
+        // A fresh store excludes ambient system roots and partly loaded bundles.
+        std::unique_ptr<X509_STORE,decltype(&X509_STORE_free)> store(X509_STORE_new(),X509_STORE_free);
+        auto count=populate(store.get(),bytes);
+#ifdef DEMENTRE_ORBIS
+        if(count!=rootCount)return CURLE_SSL_CACERT_BADFILE;
+#else
+        (void)count;
+#endif
+        if(X509_STORE_set_flags(store.get(),X509_V_FLAG_TRUSTED_FIRST)!=1)
+            return CURLE_SSL_CACERT_BADFILE;
+        SSL_CTX_set_cert_store(ssl,store.release());
+        return CURLE_OK;
+    }catch(...){return CURLE_SSL_CACERT_BADFILE;}
+}
+}
+
+#ifndef DEMENTRE_ORBIS
+size_t checkCertificates(const std::string& bytes){
+    std::unique_ptr<X509_STORE,decltype(&X509_STORE_free)> store(X509_STORE_new(),X509_STORE_free);
+    return populate(store.get(),bytes);
+}
+#endif
 
 void configure(CURL* handle){
     auto set=[&](CURLoption key,auto value){
@@ -53,15 +100,16 @@ void configure(CURL* handle){
     };
     set(CURLOPT_SSL_VERIFYPEER,1L);
     set(CURLOPT_SSL_VERIFYHOST,2L);
-#ifdef DEMENTRE_ORBIS
-    auto data=readBundle(bundle);
-#else
-    auto path=std::getenv("DEMENTRE_CA_BUNDLE");
-    if(!path)return;
-    auto data=storage::read(path,maxBundle);
+#ifndef DEMENTRE_ORBIS
+    if(!std::getenv("DEMENTRE_CA_BUNDLE"))return;
 #endif
-    if(data.empty())throw std::runtime_error("Пустой набор CA");
-    curl_blob blob{data.data(),data.size(),CURL_BLOB_COPY};
-    set(CURLOPT_CAINFO_BLOB,&blob);
+    // libcurl's native CAINFO_BLOB path also calls PEM_X509_INFO_read_bio.
+    // Configure the OpenSSL context before the handshake instead.
+    auto* version=curl_version_info(CURLVERSION_NOW);
+    if(!version||!version->ssl_version||std::string_view(version->ssl_version).substr(0,8)!="OpenSSL/")
+        throw std::runtime_error("Требуется резервный транспорт OpenSSL");
+    set(CURLOPT_CAINFO,static_cast<const char*>(nullptr));
+    set(CURLOPT_CAPATH,static_cast<const char*>(nullptr));
+    set(CURLOPT_SSL_CTX_FUNCTION,static_cast<curl_ssl_ctx_callback>(installRoots));
 }
 }

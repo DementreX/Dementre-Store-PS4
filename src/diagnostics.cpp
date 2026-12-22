@@ -56,7 +56,7 @@ void Log::event(const std::string& action,int result) noexcept {
             "import","import-signed","catalog-sync","update-check","update-stage","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
-            "tls_ca","update_key","github","torrent","installer","installed_apps","sleep",
+            "tls_ca","ca_bundle","update_key","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
             "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
@@ -280,13 +280,13 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
-    // Native TLS is independent of the fallback CA file. Preserve its result first.
-    run("tls_ca","Резервные сертификаты CA","FALLBACK",[&](auto& r){
+    // Only the package digest is verified on the device. Parsing the full
+    // trust store is a build check, never report that as a device PASS.
+    run("ca_bundle","Целостность набора CA","FALLBACK",[&](auto& r){
 #ifdef DEMENTRE_ORBIS
-        auto bytes=platform::tls::readBundle(platform::tls::bundle,step);
-        auto count=platform::tls::checkCertificates(bytes,step);
+        platform::tls::readBundle(platform::tls::bundle,step);
         r.status="PASS";
-        r.detail="Сертификатов в наборе CA  "+std::to_string(count);
+        r.detail="SHA-256 совпадает с пакетом. Разбор X.509 при сборке";
 #else
         (void)step;
         r.status="BLOCKED";r.detail="Требуется пакет PS4";

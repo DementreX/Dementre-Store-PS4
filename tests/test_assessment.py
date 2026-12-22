@@ -52,6 +52,17 @@ class Assessment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assess(*self.build, bad, "Slim")
 
+    def test_pin_probe_is_not_a_parser_result(self):
+        version = "0.7.0-alpha.5"
+        run = dict(self.report, version=version, phase="running", active_test="ca_bundle",
+                   tests=[], started_at=999, active_step="ca_digest")
+        build = (self.build[0], version, self.build[2])
+        result = assess(*build, run, "Slim")
+        self.assertIn("ca_bundle", result["missing"])
+        self.assertNotIn("tls_ca", result["missing"])
+        with self.assertRaises(ValueError):
+            assess(*build, dict(run, active_step="ca_parse"), "Slim")
+
     def test_mismatch_and_duplicates(self):
         for bad in (dict(self.report, target="host"), dict(self.report, version="1.0.0"),
                     dict(self.report, tests=[self.test, self.test]),

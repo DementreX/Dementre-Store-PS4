@@ -20,8 +20,8 @@ int main(){
     diagnose(root,"all",{}, {},&session);
     auto events=platform::storage::read(root/"logs/session.log",65536);
     check(events.find(" dns 0\n")<events.find(" github 0\n"));
-    check(events.find(" github 0\n")<events.find(" tls_ca 0\n"));
-    check(events.find(" tls_ca 0\n")!=std::string::npos);
+    check(events.find(" github 0\n")<events.find(" ca_bundle 0\n"));
+    check(events.find(" ca_bundle 0\n")!=std::string::npos);
     auto file=root/"diagnostics/diagnostics.json";
     auto* report=json_object_from_file(file.c_str());
     check(report!=nullptr);
@@ -43,7 +43,7 @@ int main(){
             check(json_object_object_get(row,key)!=nullptr);
         auto id=std::string(json_object_get_string(json_object_object_get(row,"id")));
         auto status=std::string(json_object_get_string(json_object_object_get(row,"status")));
-        if(id=="tls_ca"||id=="dns"||id=="update_key"||id=="pad"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
+        if(id=="ca_bundle"||id=="dns"||id=="update_key"||id=="pad"||id=="github"||id=="firmware"||id=="installer")check(status=="BLOCKED");
         if(id=="sqlite"||id=="search"||id=="storage")check(status=="PASS");
     }
     json_object_put(report);
