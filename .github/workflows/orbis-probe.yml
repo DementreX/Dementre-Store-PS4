@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.11']
+    tags: ['v0.7.0-alpha.12']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -108,7 +108,7 @@ jobs:
             build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.11'
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.12'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -128,7 +128,7 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/PREVIEW-NOTES.md?ref=$GITHUB_SHA" > notes.md
           test -s notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
-            --title "Dementre Store PS4 0.7.0 Alpha 11 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
+            --title "Dementre Store PS4 0.7.0 Alpha 12 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
           python3 - <<'PY'
           import hashlib, json, os, pathlib
