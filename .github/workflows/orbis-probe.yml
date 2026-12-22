@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.12']
+    tags: ['v0.7.0-alpha.13']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -35,6 +35,7 @@ jobs:
       - name: Target dependencies
         run: |
           bash tools/orbis_data_probe.sh
+          bash tools/orbis_webp.sh
           bash tools/orbis_xml_probe.sh > build-orbis-probe/xml-build.log 2>&1 || { tail -60 build-orbis-probe/xml-build.log; exit 1; }
           bash tools/orbis_net_probe.sh
       - name: Native build and link
@@ -65,8 +66,8 @@ jobs:
             clang-18 --version
             echo "Target: OpenOrbis 0.5.3, x86-64, BUILD ONLY"
             echo "Physical PS4 12.00 and 12.02: NOT TESTED"
-            find build-orbis-probe/{xml,data,net}/deps/lib -type f -name '*.a' -exec sha256sum {} + || true
-            find build-orbis-probe/{xml,data,net}/deps/lib -type f -name '*.a' -printf '%s %p\n' || true
+            find build-orbis-probe/{xml,data,net,webp}/deps/lib -type f -name '*.a' -exec sha256sum {} + || true
+            find build-orbis-probe/{xml,data,net,webp}/deps/lib -type f -name '*.a' -printf '%s %p\n' || true
           } > build-info.txt
       - uses: actions/upload-artifact@v4
         if: always()
@@ -108,7 +109,7 @@ jobs:
             build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.12'
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.13'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -128,7 +129,7 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/PREVIEW-NOTES.md?ref=$GITHUB_SHA" > notes.md
           test -s notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
-            --title "Dementre Store PS4 0.7.0 Alpha 12 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
+            --title "Dementre Store PS4 0.7.0 Alpha 13 · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
           python3 - <<'PY'
           import hashlib, json, os, pathlib

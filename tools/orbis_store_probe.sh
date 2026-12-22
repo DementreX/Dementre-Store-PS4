@@ -8,13 +8,14 @@ out="$root/store"
 mkdir -p "$out"
 data="$root/data/deps"
 xml="$root/xml/deps"
+webp="$root/webp/deps"
 net="$root/net/deps"
-for lib in "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a"; do
+for lib in "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a"; do
  test -s "$lib"
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.12"
+version="$version-alpha.13"
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
@@ -23,16 +24,16 @@ printf '%s\n' "$version" > "$out/version.txt"
 flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBIS=1
  "-DDEMENTRE_GIT_SHA=\"$(git rev-parse HEAD)\"" -O1 -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include" -isystem "$sdk/include/c++/v1" -isystem "$sdk/include/SDL2"
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'
- -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")
+ -DDEMENTRE_WEBP=1 -I"$webp/include" -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")
 objects=()
-for src in access search trust transfer diagnostics native_http platform store site_parser updater ui_model sdl_frontend; do
+for src in peer_download access search trust transfer diagnostics native_http platform store site_parser updater ui_model sdl_frontend; do
  echo "Compile $src.cpp"
  clang++-18 "${flags[@]}" -c "src/$src.cpp" -o "$out/$src.o" 2>&1 | tee "$out/$src.log"
  objects+=("$out/$src.o")
 done
 ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
  -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
- --start-group "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
+ --start-group "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
  "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a" --end-group \
  -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceHttp -lSceSsl -lSceUserService -lSceVideoOut \
  -lSceAudioOut -lScePad -lSceSysmodule -lSceFreeType -lSDL2 -lSDL2_image \
@@ -41,7 +42,7 @@ ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
  --eboot "$out/eboot.bin" --paid 0x3800000000000011
 test -s "$out/eboot.bin"
 file "$out/store.elf" "$out/store.oelf" "$out/eboot.bin" | tee "$out/formats.txt"
-echo 'Actual core + SDL frontend: LINKED; torrent disabled; installer absent; hardware NOT TESTED' | tee "$out/status.txt"
+echo 'Actual core + SDL frontend: LINKED; outbound P2P experimental; installer absent; hardware NOT TESTED' | tee "$out/status.txt"
 # The read-only inventory diagnostic is a separate application. No AppInstUtil
 # import or initializer is added to the storefront process.
 probe="$root/inventory"

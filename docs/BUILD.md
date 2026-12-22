@@ -11,6 +11,7 @@ set +a
 python3 tools/native_api.py > openorbis.json
 bash tools/orbis_data_probe.sh
 bash tools/orbis_xml_probe.sh
+bash tools/orbis_webp.sh
 bash tools/orbis_net_probe.sh
 bash tools/orbis_store_probe.sh
 python3 tools/orbis_package.py
@@ -19,7 +20,7 @@ python3 tools/orbis_package.py --inventory
 (cd build-orbis-probe/inventory-package && sha256sum -c SHA256SUMS)
 ```
 
-Команды запускаются из корня проекта в чистом каталоге. Версии пакетов хоста и необходимые утилиты указаны в workflow. PkgTool.Core требует совместимую с его .NET библиотеку SSL хоста, изолированную в каталоге сборки. Она не линкуется с приложением. Исходники SQLite, json-c, libxml2, OpenSSL и libcurl компилируются для x86_64-pc-freebsd12-elf с sysroot OpenOrbis. CMake из корня создаёт лишь вспомогательную сборку хоста.
+Команды запускаются из корня проекта в чистом каталоге. Версии пакетов хоста и необходимые утилиты указаны в workflow. PkgTool.Core требует совместимую с его .NET библиотеку SSL хоста, изолированную в каталоге сборки. Она не линкуется с приложением. Исходники SQLite, json-c, libxml2, libwebp, OpenSSL и libcurl компилируются для x86_64-pc-freebsd12-elf с sysroot OpenOrbis. CMake из корня создаёт лишь вспомогательную сборку хоста.
 
 Конвейер проверяет архитектуру ELF, тип Orbis OELF, SELF eboot.bin, системные импорты, SFO, перечень GP4, подпись списка homebrew, контейнер и хеш каждого извлечённого файла. Сохраняются два артефакта с PKG и отчёт. Время GP4 берётся из Git. Для Alpha 3 воспроизводимость не подтверждена. В рабочей ветке ниже приведены результаты повторной сборки после исправления. Пользуйтесь SHA256SUMS конкретной сборки.
 

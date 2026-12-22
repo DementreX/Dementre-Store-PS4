@@ -2,6 +2,9 @@
 #include "site_parser.hpp"
 #include "worker.hpp"
 #include <SDL.h>
+#ifdef DEMENTRE_WEBP
+#include <webp/decode.h>
+#endif
 #include <memory>
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
@@ -42,6 +45,17 @@ public:
                 auto data=reinterpret_cast<const unsigned char*>(bytes.data());
                 PosterPixels image;
                 int components=0;
+#ifdef DEMENTRE_WEBP
+                if(WebPGetInfo(data,bytes.size(),&image.width,&image.height)){
+                    const auto area=int64_t(image.width)*image.height;
+                    if(image.width>0&&image.height>0&&image.width<=4096&&image.height<=4096&&area<=4*1024*1024){
+                        image.rgba.reset(static_cast<unsigned char*>(STBI_MALLOC(size_t(area)*4)));
+                        if(image.rgba&&!WebPDecodeRGBAInto(data,bytes.size(),image.rgba.get(),size_t(area)*4,image.width*4))
+                            image.rgba.reset();
+                    }
+                    return image;
+                }
+#endif
                 if(stbi_info_from_memory(data,bytes.size(),&image.width,&image.height,&components)
                    &&image.width>0&&image.height>0&&int64_t(image.width)*image.height<=4*1024*1024)
                     image.rgba.reset(stbi_load_from_memory(data,bytes.size(),&image.width,&image.height,&components,4));
