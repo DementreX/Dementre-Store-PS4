@@ -4,6 +4,7 @@
 #include "native_http.hpp"
 #include "trust.hpp"
 #include "updater.hpp"
+#include "json_text.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
 #include <openssl/evp.h>
@@ -41,17 +42,18 @@ using Json=std::unique_ptr<json_object,decltype(&json_object_put)>;
 Json parse(const S& s,json_type type=json_type_object){
  auto t=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(24),json_tokener_free);
  need(bool(t),"JSON initialization failed");
- json_tokener_set_flags(t.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
- Json j(json_tokener_parse_ex(t.get(),s.data(),static_cast<int>(s.size())),json_object_put);
  const S source=type==json_type_array?"Список релизов GitHub":"Манифест обновления";
- const auto end=json_tokener_get_parse_end(t.get());
  if(s.empty())throw std::runtime_error(source+" пуст");
  if(s.size()>=2&&static_cast<unsigned char>(s[0])==0x1f&&static_cast<unsigned char>(s[1])==0x8b)
     throw std::runtime_error(source+" получен в формате gzip");
  const auto first=s.find_first_not_of(" \t\n\r");
  if(first!=S::npos&&s[first]=='<')throw std::runtime_error(source+" содержит HTML или XML");
- need(j&&json_tokener_get_error(t.get())==json_tokener_success&&end==s.size(),
-      source+" содержит ошибку JSON на байте "+std::to_string(end)+" из "+std::to_string(s.size()));
+ auto ascii=asciiJson(s);
+ json_tokener_set_flags(t.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+ Json j(json_tokener_parse_ex(t.get(),ascii.data(),static_cast<int>(ascii.size())),json_object_put);
+ const auto end=json_tokener_get_parse_end(t.get());
+ need(j&&json_tokener_get_error(t.get())==json_tokener_success&&end==ascii.size(),
+      source+" содержит ошибку JSON на байте "+std::to_string(end)+" из "+std::to_string(ascii.size()));
  need(json_object_get_type(j.get())==type,source+" имеет неверную структуру");
  return j;
 }
