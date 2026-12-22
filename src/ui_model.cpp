@@ -278,6 +278,7 @@ void UiModel::finish(Result r){
     status=(r.ok?"":"Ошибка  ")+r.message;
 }
 void UiModel::open(Tab next){
+    menu.reset();
     focus[static_cast<size_t>(tab)]=selected;
     tab=next;selected=focus[static_cast<size_t>(tab)];
     card.reset();exportId.clear();keyboard=logs=filters=false;
@@ -339,6 +340,20 @@ void UiModel::changeFilter(){
     if(selected==6){filter=sort=0;region.clear();source.clear();packagesOnly=compatible=false;}
 }
 std::optional<Command> UiModel::input(Input k){
+ if(menu){
+    auto& cursor=*menu;
+    if(k==Input::Up||k==Input::Previous)cursor=(cursor+sections.size()-1)%sections.size();
+    if(k==Input::Down||k==Input::Next)cursor=(cursor+1)%sections.size();
+    if(k==Input::Back)menu.reset();
+    else if(k==Input::Options)open(Tab::Settings);
+    else if(k==Input::Confirm||k==Input::Right)open(static_cast<Tab>(cursor));
+    return {};
+ }
+ if(k==Input::Left&&!card&&!keyboard&&!filters&&!logs&&!confirmRestore&&removeSource.empty()&&exportId.empty()){
+    menu=static_cast<size_t>(tab);return {};
+ }
+ if(k==Input::Previous)k=Input::Left;
+ if(k==Input::Next)k=Input::Right;
  if(filters){
     if(k==Input::Up&&selected) --selected;
     if(k==Input::Down&&selected<7) ++selected;
@@ -501,6 +516,7 @@ std::optional<Command> UiModel::input(Input k){
  return {};
 }
 S UiModel::actions()const{
+ if(menu)return "Вверх/вниз - раздел   Крест - открыть   Круг - отмена";
  if(filters)return "Крест - изменить   Круг - к результатам";
  if(confirmRestore)return "Квадрат - восстановить базу   Круг - отменить";
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
@@ -511,7 +527,7 @@ S UiModel::actions()const{
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }
- if(busy)return "Выполняется операция. Можно просматривать другие разделы";
+ if(busy)return "Влево - меню   L1/R1 - сменить раздел";
  if(logs)return "Крест - выбрать   Круг - назад";
  switch(tab){
  case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
@@ -525,7 +541,7 @@ S UiModel::actions()const{
     }
     return "Крест - загрузить   Квадрат - убрать из очереди";
  case Tab::Sources:return selected&&selected<=data.sources.size()?"Крест - обновить   Квадрат - вкл/выкл   Options - первым   Сенсор - удалить":"Крест - выбрать   Треугольник - обновить пользовательские источники";
- default:return "Крест - выбрать   Круг - назад   L1/R1 - разделы   Options - настройки";
+ default:return "Крест - выбрать   Круг - назад   Влево - меню   L1/R1 - разделы   Options - настройки";
  }
 }
 }

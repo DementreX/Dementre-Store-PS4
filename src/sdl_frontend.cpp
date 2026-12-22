@@ -26,18 +26,26 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster){
- SDL_SetRenderDrawColor(r,10,19,34,255);SDL_RenderClear(r);
- rect(r,0,0,1280,93,15,32,55);
- text(r,50,33,"DEMENTRE STORE",4,550);
- text(r,685,37,"ТЕСТОВАЯ СБОРКА   " DEMENTRE_VERSION,2,480,100,213,208);
+ SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
+ rect(r,0,0,1280,88,16,28,47);
+ rect(r,46,23,42,42,90,232,204);
+ text(r,59,34,"D",3,20,8,35,48);
+ text(r,106,34,"DEMENTRE STORE",3,310);
+ text(r,455,37,"Загрузки  "+std::to_string(m.data.jobs.size()),2,275,126,207,234);
+ text(r,922,37,DEMENTRE_VERSION,2,300,149,174,207);
+ rect(r,42,106,268,470,14,26,44);
  for(size_t i=0;i<sections.size();++i){
     int y=114+int(i)*46;
     bool active=i==static_cast<size_t>(m.tab);
-    if(active){rect(r,45,y,261,40,25,76,108);rect(r,45,y,5,40,68,227,201);}
-    text(r,64,y+13,sections[i],2,240,active?255:154,active?255:177,active?255:204);
+    bool focused=m.menu&&*m.menu==i;
+    if(active)rect(r,46,y,260,40,24,66,85);
+    if(focused)rect(r,46,y,260,40,90,232,204);
+    if(active)rect(r,46,y,4,40,90,232,204);
+    text(r,62,y+13,(i<9?"0":"")+std::to_string(i+1),2,28,focused?9:97,focused?49:151,focused?62:179);
+    text(r,102,y+13,sections[i],2,201,focused?8:active?255:177,focused?30:active?255:195,focused?46:active?255:220);
  }
  auto title=m.filters?"Фильтры и сортировка":m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
- text(r,338,119,title,3,830,123,218,216);
+ text(r,338,119,title,3,720,230,240,255);
  if(m.keyboard){
     text(r,341,167,(m.editingRepo?m.repository:m.query)+"_",2,850);
     for(size_t i=0;i<50;++i){
@@ -68,30 +76,39 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
         text(r,372,483,prefix+choice.label,2,820,128,222,211);
     }
     bool available=!m.card->id.empty()||m.card->hasTorrent();
-    rect(r,370,511,824,50,available?17:47,available?108:66,available?134:87);
+    rect(r,370,511,824,50,available?90:47,available?232:66,available?204:87);
     const char* label=!available?"Нет ссылки для загрузки":
         m.cardJob()?"Перейти к загрузке":
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
-    text(r,390,529,label,2,760);
+    text(r,390,529,label,2,760,available?8:182,available?32:193,available?47:208);
  }else{
-    if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
+    if(!rows.empty())text(r,1050,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,172,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);
-    auto first=m.selected>=7?m.selected-6:0;
+    size_t first=rows.size()>7?std::min(rows.size()-7,m.selected>3?m.selected-3:0):0;
+    if(rows.size()>7){
+        rect(r,1220,160,6,374,27,45,68);
+        int height=std::max(16,int(374*7/rows.size()));
+        rect(r,1220,160+int(first*(374-height)/(rows.size()-7)),6,height,90,232,204);
+    }
     for(size_t i=first;i<rows.size()&&i<first+7;++i){
         int y=160+int(i-first)*54;
-        bool sel=i==m.selected;
-        rect(r,338,y,888,50,sel?23:19,sel?94:39,sel?145:64);
-        if(sel)rect(r,338,y,5,50,96,242,210);
-        text(r,358,y+7,rows[i].title,2,846);
-        text(r,358,y+29,rows[i].subtitle,2,846,sel?190:136,sel?239:177,sel?247:206);
+        bool sel=i==m.selected&&!m.menu;
+        rect(r,338,y,870,50,sel?90:19,sel?232:34,sel?204:56);
+        const auto& row=rows[i];
+        text(r,358,y+(row.subtitle.empty()?18:7),row.title,2,805,sel?7:229,sel?32:238,sel?47:249);
+        text(r,358,y+29,row.subtitle,2,805,sel?23:144,sel?69:176,sel?81:209);
+        if(sel){
+            for(int j=0;j<7;++j)rect(r,1177+2*j,y+11+2*j,4,28-4*j,10,64,76);
+        }
     }
     if(m.selected<rows.size())text(r,338,553,rows[m.selected].details,2,881,176,208,239);
  }
+ rect(r,0,591,1280,129,14,26,44);
  rect(r,45,589,1182,2,43,66,95);
  const auto total=transfer.total.load();
  const bool loading=m.busy&&total;
  if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
- text(r,50,609,loading?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
+ text(r,50,609,loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
  if(m.busy&&phase!=SyncPhase::Idle){
     std::string label="Синхронизация  ";
@@ -257,7 +274,7 @@ int main(int argc,char** argv){try{
     if(!smoke&&!m.firmware.empty()&&platform::storage::exists(update_key(root))&&platform::storage::exists(root/"updates.enabled"))
         start({platform::storage::exists(root/"updates.auto-download")?"update-auto-stage":"update-check",m.firmware});
  }catch(const std::exception& e){m.status=e.what();}
- const std::array<SDL_Scancode,12> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2};
+ const std::array<SDL_Scancode,14> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2,SDL_SCANCODE_Q,SDL_SCANCODE_E};
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};
  auto visibleRows=m.rows();
  bool dirty=false;
@@ -314,8 +331,10 @@ int main(int argc,char** argv){try{
   if(!nativeActive&&s.pad){
     auto axis=[&](auto key){return SDL_GameControllerGetAxis(s.pad,key);};
     auto button=[&](auto key){return SDL_GameControllerGetButton(s.pad,key)!=0;};
-    input[0]=button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)||axis(SDL_CONTROLLER_AXIS_LEFTX)<-18000;
-    input[1]=button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)||axis(SDL_CONTROLLER_AXIS_LEFTX)>18000;
+    input[12]=button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    input[0]=axis(SDL_CONTROLLER_AXIS_LEFTX)<-18000;
+    input[13]=button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    input[1]=axis(SDL_CONTROLLER_AXIS_LEFTX)>18000;
     input[2]=axis(SDL_CONTROLLER_AXIS_LEFTY)<-18000;
     input[3]=axis(SDL_CONTROLLER_AXIS_LEFTY)>18000;
     input[8]=axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)>16000;
@@ -327,7 +346,7 @@ int main(int argc,char** argv){try{
   for(unsigned i=0;i<keys.size();++i){
     bool down=k[keys[i]]||input[i]||(!nativeActive&&s.pad&&i<buttons.size()&&SDL_GameControllerGetButton(s.pad,buttons[i]));
     if(edges.pressed(i,down,now)&&!close_requested){
-        if(m.busy&&transfer.total&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
+        if(!m.menu&&m.busy&&transfer.total&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
             if(i==4){log.event("pause");transfer.pause=true;continue;}
             if(i==5){log.event("cancel");transfer.cancel=true;continue;}
         }
@@ -335,11 +354,12 @@ int main(int argc,char** argv){try{
         const auto section=m.tab;
         bool card=bool(m.card),keyboard=m.keyboard,filters=m.filters;
         auto a=m.input(static_cast<Input>(i));
+        if(m.menu)log.detail("menu",int(*m.menu));
         if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
         if(!keyboard&&m.keyboard)log.event("search-open");
         if(filters!=m.filters)log.detail("filter",m.filters);
         if(m.card&&card){
-            if(i<2)log.detail("variant",int(m.card->choice+1));
+            if(i<2||i>=12)log.detail("variant",int(m.card->choice+1));
             if(i==2||i==3||i==8||i==9)log.detail("page",int(m.card->page+1));
         }
         if(m.tab!=section)log.event("section",int(m.tab));

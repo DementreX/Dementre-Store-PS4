@@ -13,6 +13,9 @@ int main(){try{
  progress.sourceCount=2;progress.sourceIndex=1;progress.reset();
  check(progress.sync==SyncPhase::Idle&&!progress.records&&!progress.recordCount&&
        !progress.sourceCount&&!progress.sourceIndex&&!progress.total,"sync reset");
+ UiModel navigation({},"12.00");navigation.input(Input::Left);navigation.input(Input::Up);
+ navigation.input(Input::Confirm);check(!navigation.menu&&navigation.tab==Tab::Diagnostics,"open menu item");
+ navigation.input(Input::Next);check(navigation.tab==Tab::Home,"shoulder wrap");
  auto root=std::filesystem::temp_directory_path()/("dementre-ui-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
  struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{root};
  UiModel m(root,"12.02");m.replace(snapshot(root));check(m.tab==Tab::Home,"home");
@@ -79,7 +82,10 @@ int main(){try{
  m.query="опис мета";m.replace(d);check(!d.search->indexed()||m.rows().size()==2,"full text across fields");
  m.query="описание";
  m.input(Input::Right);a=m.input(Input::Confirm);check(a&&*a==Command{"fetch","demo"},"fetch");
- m.busy=true;check(!m.input(Input::Secondary)&&!m.exit,"busy lock");m.input(Input::Left);check(m.tab==Tab::Search,"navigation while busy");
+ m.busy=true;check(!m.input(Input::Secondary)&&!m.exit,"busy lock");
+ m.input(Input::Left);check(m.menu.has_value(),"menu focus");
+ m.input(Input::Up);m.input(Input::Back);check(!m.menu&&m.tab==Tab::Queue,"menu cancel");
+ m.input(Input::Previous);check(m.tab==Tab::Search,"navigation while busy");
  m.finish({false,"failure"});check(m.status.find("failure")!=std::string::npos,"result");
  m.open(Tab::Queue);
  d.jobs[0]={"demo","Demo","paused","","https",8192,2048};

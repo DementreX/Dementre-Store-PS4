@@ -9,10 +9,10 @@
 #endif
 namespace dementre::platform {
 // Same logical order as Input and the SDL fallback.
-using Buttons=std::array<bool,12>;
+using Buttons=std::array<bool,14>;
 class Edges {
     Buttons held{};
-    std::array<uint32_t,12> next{};
+    std::array<uint32_t,14> next{};
 public:
     bool pressed(size_t key, bool down, uint32_t now) {
         const bool repeat=key==2||key==3||key==8||key==9;
@@ -59,10 +59,10 @@ public:
             return false;
         }
         static constexpr uint32_t bits[]={
-            ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_L1,ORBIS_PAD_BUTTON_RIGHT|ORBIS_PAD_BUTTON_R1,
+            ORBIS_PAD_BUTTON_LEFT,ORBIS_PAD_BUTTON_RIGHT,
             ORBIS_PAD_BUTTON_UP,ORBIS_PAD_BUTTON_DOWN,ORBIS_PAD_BUTTON_CROSS,ORBIS_PAD_BUTTON_SQUARE,
             ORBIS_PAD_BUTTON_TRIANGLE,ORBIS_PAD_BUTTON_CIRCLE,ORBIS_PAD_BUTTON_L2,ORBIS_PAD_BUTTON_R2,
-            ORBIS_PAD_BUTTON_OPTIONS,ORBIS_PAD_BUTTON_TOUCH_PAD};
+            ORBIS_PAD_BUTTON_OPTIONS,ORBIS_PAD_BUTTON_TOUCH_PAD,ORBIS_PAD_BUTTON_L1,ORBIS_PAD_BUTTON_R1};
         for(size_t i=0;i<keys.size();++i)keys[i]=(state.buttons&bits[i])!=0;
         keys[0]|=state.leftStick.x<55;keys[1]|=state.leftStick.x>201;
         keys[2]|=state.leftStick.y<55;keys[3]|=state.leftStick.y>201;

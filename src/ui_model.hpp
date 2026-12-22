@@ -7,7 +7,7 @@
 namespace dementre {
 enum class Tab {Home,Games,VR,Utilities,Search,Queue,Installed,Sources,Settings,Diagnostics};
 constexpr std::array<const char*,10> sections={"Главная","Игры PS4","Игры PS VR","Утилиты","Поиск","Загрузки","Установлено","Источники","Настройки","Диагностика"};
-enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch};
+enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch,Previous,Next};
 using Command=std::vector<std::string>;
 struct Row {
  std::string title,subtitle,details,id,cover,digest,primaryUrl;
@@ -58,5 +58,6 @@ private:
  void changeFilter();
 public:
  bool filters=false;
+ std::optional<size_t> menu;
 };
 }
