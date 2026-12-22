@@ -1,0 +1,115 @@
+"""Generate the offline PS4 catalog from cached public Love Games HTML."""
+import json
+import pathlib
+import re
+import sys
+from collections import Counter
+from love_games_pages import ORIGIN, parse, entries, last_page
+
+def clean(value):
+    return " ".join(value.split())
+
+def field(text, regex):
+    m = re.search(regex, text, re.I)
+    return clean(m.group(1)) if m else ""
+
+def version(text):
+    if not text:
+        return ""
+    major, minor = text.split(".")
+    return f"{int(major)}.{int(minor):02}"
+
+def card(root, num, entry):
+    file = root / (num+".html")
+    detail = parse(file.read_bytes()) if file.exists() else None
+    def read(xpath):
+        return clean(detail.xpath("string("+xpath+")")) if detail is not None else ""
+    title = read("//meta[@name='title']/@content") or clean(entry.xpath("string(.//div[@class='titl'])"))
+    title = re.sub(r"^[\[{]PS4\s+VR\]","[PS VR] ",title,flags=re.I)
+    title = re.sub(r"^[\[{]PS4[\]}]\s*","",title,flags=re.I).strip()
+    story = read("//div[contains(@class,'fstory-content')]")
+    desc = read("//meta[@name='description' and normalize-space(@content)]/@content")
+    if not desc:
+        desc = field(story, r"Описание\s*:\s*(.{12,450})")
+    if len(desc)>550:
+        desc = desc[:547].rsplit(" ",1)[0]+"…"
+    code = field(title,r"\b([A-Z]{4}-?\d{5})\b") or field(story,r"Код (?:диска|игры)\s*:\s*([A-Z]{4}-?\d{5})\b")
+    code = code.replace("-","").upper()
+    ver = version(field(title,r"[\[(]v?(\d{1,2}\.\d{1,2})[\])]") or field(story,r"Версия игры\s*:\s*v?(\d{1,2}\.\d{1,2})\b"))
+    fw = version(field(story,r"Минимальная версия прошивки\s*:\s*(\d{1,2}\.\d{1,2})\b"))
+    region = field(story,r"Регион(?: игры)?\s*:\s*(EUR|USA|JPN|ASIA|RUS|RF)\b").upper()
+    short = re.split(r"\s*(?:\([A-Z]{4}-?\d{5}\)|[\[(]v?\d{1,2}\.\d{1,2}[\])])", title, maxsplit=1,flags=re.I)[0].strip()
+    img = read("//link[@rel='image_src']/@href") or entry.xpath("string(.//div[@id='imag']/img/@src)")
+    img = img.removeprefix(ORIGIN)
+    cover = ORIGIN+img if re.fullmatch(r"/_ld/[0-9]+/[a-zA-Z0-9_.-]+\.(?:png|jpe?g|webp)",img,re.I) else ""
+    data = dict(title=short or title,title_id=code,version=ver,min_fw=fw,region=region,description=desc,cover=cover)
+    if re.search(r"\b(?:PS\s*)?VR\b",title,re.I):
+        data["category"]="VR_GAME"
+    size = field(read("//a[contains(@class,'download_button_like_stat')]"),r"Размер раздачи:\s*([0-9.,]+\s*[A-Za-zА-Яа-я]{1,3})")
+    label = "Love Games #"+num+("  "+size if size else "")
+    links = []
+    if detail is not None:
+        for link in detail.xpath("//a[@href]/@href"):
+            if link in ("/load/0-0-0-"+num+"-20",ORIGIN+"/load/0-0-0-"+num+"-20"):
+                links = [dict(url=ORIGIN+"/load/0-0-0-"+num+"-20",label=label)]
+                break
+    data["choices"]=links
+    return {k:v for k,v in data.items() if v}
+
+def title_key(name):
+    name = re.sub(r"\[[^]]+\]", " ", name)
+    name = re.sub(r"^a ", "", name.casefold()).replace("&", "and")
+    return re.sub(r"[\W_]+", "", name)
+
+
+def generate(root):
+    count=last_page(parse((root/"page1.html").read_bytes()))
+    seen, groups, stats=set(), {}, Counter()
+    for page in range(1,count+1):
+        for num,_,entry in entries(parse((root/f"page{page}.html").read_bytes())):
+            if num in seen or num=="13678":
+                continue
+            seen.add(num)
+            g=card(root,num,entry)
+            if (root/(num+".html")).exists():
+                stats["read"]+=1
+            for key in ["description","cover","choices"]:
+                stats[key]+=bool(g.get(key))
+            key=(g.get("title_id") or g["title"],g.get("version"),g.get("region"),title_key(g["title"]))
+            existing=groups.setdefault(key,g)
+            if existing is not g:
+                existing.setdefault("choices",[]).extend(g.get("choices",[]))
+                for k,v in g.items():
+                    existing.setdefault(k,v)
+    # Retain previously curated records and the pinned direct The Exit 8 file.
+    for entry in parse(pathlib.Path("catalog/ps4-index.html").read_bytes()).xpath("//*[@data-game-title]"):
+        old={k:entry.get("data-"+a) for k,a in [("title","game-title"),("title_id","title-id"),("version","version"),("description","description"),("min_fw","min-fw"),("cover","cover"),("category","category")] if entry.get("data-"+a)}
+        key=old.get("title_id") or old["title"]
+        same=[g for (name,ver,_,_),g in groups.items() if name==key and ver==old.get("version")]
+        if not same and not old.get("title_id") and not old.get("version"):
+            matches=[g for g in groups.values() if title_key(g["title"])==title_key(old["title"])]
+            if matches:
+                same=matches
+        if not same:
+            groups[(key,old.get("version"),None,title_key(old["title"]))]=old
+            same=[old]
+        for g in same:
+            for k,v in old.items():
+                g.setdefault(k,v)
+            if entry.get("data-torrent-url"):
+                for option in g.get("choices",[]):
+                    if option["url"].endswith("-19458-20"):
+                        option.update(url=entry.get("data-torrent-url"),sha256=entry.get("data-torrent-sha256"))
+    for g in groups.values():
+        if re.search(r"\b(?:PS\s*)?VR\b",g["title"],re.I):
+            g["category"]="VR_GAME"
+    cards=sorted(groups.values(),key=lambda g:g["title"].casefold())
+    print(count,len(seen),dict(stats),len(cards),sum(len(g.get("choices",[])) for g in cards),
+          "max options",max(len(g.get("choices",[])) for g in cards))
+    return cards
+
+if __name__=="__main__":
+    data=generate(pathlib.Path(sys.argv[1]))
+    with open(sys.argv[2],"w",encoding="utf-8") as out:
+        for row in [dict(schema=1,count=len(data)),*data]:
+            print(json.dumps(row,ensure_ascii=False,separators=(",",":")),file=out)
