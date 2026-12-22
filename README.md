@@ -1,8 +1,8 @@
 # Dementre Store PS4
 
-Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 14 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
+Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 15 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
 
-[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.14) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
+[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.15) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
 
 На Slim 12.00 все восемь запусков Alpha 4 показали 1920×1080, но отчёт прервался на шаге ca_parse. В Alpha 5 набор корней проверяется при сборке, а на устройстве сверяется его SHA-256. Системный HTTPS и GitHub API проверяются независимо. В журнал добавлены выбор теста до запуска потока и результаты сверки прав файлов.
 
