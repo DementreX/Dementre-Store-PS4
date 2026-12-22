@@ -232,23 +232,43 @@ Result export_update(const fs::path& root,const S& firmware){
     return {true,"PKG "+tag+" в /data/pkg. Закройте магазин и откройте установщик"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
-Result github_update(const fs::path& root,const S& firmware,bool download){
+Result github_update(const fs::path& root,const S& firmware,bool download,bool reuseChecked){
  try{
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
   fw(firmware);
   auto selected=update_channel(root);
+  auto highest=root/"updates.highest";
+  auto checked=root/"updates.checked";
+  auto stageChecked=[&](const Manifest& m,const S& manifest,const S& sig){
+      stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig);
+      return Result{true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
+  };
+  if(download&&reuseChecked&&!missing(highest)&&!missing(checked)){
+      auto tag=read(highest,64);
+      auto bytes=read(checked,64+65536);
+      // The tag is also inside the signed manifest. A partial cache commit
+      // (power loss between replacements) falls back to release discovery.
+      if(channel(tag)==selected&&version(tag)>version(installed())&&bytes.size()>64){
+          auto sig=bytes.substr(0,64);
+          auto manifest=bytes.substr(64);
+          if(str(parse(manifest).get(),"version")==tag.substr(1)){
+              auto m=verify(update_key(root),tag,firmware,manifest,sig);
+              return stageChecked(m,manifest,sig);
+          }
+      }
+  }
   auto tag=candidate(get(api,1024*1024,false),selected,installed());
   if(tag.empty())return {true,"Новых подписанных обновлений нет"};
-  auto highest=root/"updates.highest";
   if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);
   auto m=verify(update_key(root),tag,firmware,manifest,sig);
   platform::storage::replace(highest,tag);
+  platform::storage::replace(checked,sig+manifest);
   auto metadata=parse(manifest);json_object* changes=nullptr;
   S notes;
   if(json_object_object_get_ex(metadata.get(),"changes",&changes))notes=" "+str(metadata.get(),"changes");
   if(!download)return {true,"Доступно обновление "+m.tag+notes};
-  stage(root,m,base+filename,manifest,sig);return {true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
+  return stageChecked(m,manifest,sig);
  }catch(const std::exception& e){return {false,e.what()};}
 }
 }

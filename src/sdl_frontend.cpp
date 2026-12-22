@@ -105,7 +105,9 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         return w;
     }
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
+    log->event("command-result",w.result.ok?0:-1);
     w.data=snapshot(root);
+    log->event("snapshot");
  }catch(const std::exception& e){w.result={false,e.what()};}
  return w;
 }
@@ -195,7 +197,7 @@ int main(int argc,char** argv){try{
  // Probe the network only after explicit opt-in on the isolated preview.
  try{
     if(!smoke&&!m.firmware.empty()&&platform::storage::exists(update_key(root))&&platform::storage::exists(root/"updates.enabled"))
-        start({platform::storage::exists(root/"updates.auto-download")?"update-stage":"update-check",m.firmware});
+        start({platform::storage::exists(root/"updates.auto-download")?"update-auto-stage":"update-check",m.firmware});
  }catch(const std::exception& e){m.status=e.what();}
  const std::array<SDL_Scancode,12> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2};
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};

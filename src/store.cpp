@@ -589,7 +589,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
  io::replace(p,"1\n");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
  if(args.size()==2&&args[0]=="update-export")return export_update(root,args[1]);
- if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage")){auto r=github_update(root,args[1],args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
+ if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")){auto r=github_update(root,args[1],args[0]!="update-check",args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}

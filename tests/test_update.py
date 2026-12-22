@@ -54,6 +54,14 @@ with tempfile.TemporaryDirectory() as t:
     (staged/pkg.name).write_bytes(wrong)
     run("update-export","12.02",ok=False)
     (staged/pkg.name).write_bytes(payload)
+    cache=root/'updates.checked'
+    metadata=(out/'dementre-update.json').read_bytes()
+    signature=(out/'dementre-update.sig').read_bytes()
+    cache.write_bytes(signature+metadata)
+    run("update-stage","12.02")
+    run("update-stage","4.00",ok=False)
+    cache.write_bytes(bytes(64)+metadata)
+    assert 'signature invalid' in run("update-stage","12.02",ok=False)
     run("update-export","4.00",ok=False)
     run("update-export","12.02")
     copied=root/'pkg'/f'Dementre-Store-PS4-{tag}.pkg'
