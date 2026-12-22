@@ -135,6 +135,31 @@ void xmlRecords(xmlNode* node,const S& location,std::vector<GameMetadata>& out,u
     }
 }
 }
+namespace {
+bool loveGamesCard(const S& location){
+    return location.rfind("https://love-games1.net/load/igry_dlja_konsolej/igry_dlja_playstation_4/",0)==0;
+}
+GameMetadata parseLoveGamesCard(xmlDoc* doc){
+    std::unique_ptr<xmlXPathContext,decltype(&xmlXPathFreeContext)> ctx(xmlXPathNewContext(doc),xmlXPathFreeContext);
+    check(bool(ctx),"XPath initialization failed");
+    auto value=[&](const char* expression){
+        std::unique_ptr<xmlXPathObject,decltype(&xmlXPathFreeObject)> obj(xmlXPathEvalExpression(BAD_CAST expression,ctx.get()),xmlXPathFreeObject);
+        check(bool(obj)&&obj->type==XPATH_STRING,"Invalid metadata selector");
+        return obj->stringval?clip(reinterpret_cast<const char*>(obj->stringval)):S();
+    };
+    auto title=value("string((//meta[@name='title']/@content)[1])");
+    static const std::regex pattern(R"(^\[PS4\] (.+) \((CUSA[0-9]{5})\) \[([0-9]{1,2}\.[0-9]{1,2})\]$)",std::regex::icase);
+    std::smatch m;
+    check(std::regex_match(title,m,pattern),"Love Games: неизвестный формат названия PS4");
+    GameMetadata game;
+    game.title=m[1];game.title_id=m[2];game.version=m[3];
+    if(game.version.size()-game.version.find('.')==2)game.version.insert(game.version.find('.')+1,1,'0');
+    game.category="GAME";
+    game.description=value("string((//meta[@name='description']/@content)[1])");
+    game.cover=value("string((//link[@rel='image_src']/@href)[1])");
+    return game;
+}
+}
 std::vector<GameMetadata> parse_metadata(const std::string& html,const std::string& location) {
  check(!html.empty()&&html.size()<=limit&&html.find('\0')==S::npos,"Invalid metadata size or encoding");
  auto pos=html.find_first_not_of(" \r\n\t");check(pos!=S::npos,"Empty metadata");
@@ -164,6 +189,10 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  }else {
     std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)> doc(htmlReadMemory(html.data(),html.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING|HTML_PARSE_COMPACT),xmlFreeDoc);
     check(bool(doc),"HTML parse failed");
+    if(loveGamesCard(location)){
+        add(out,parseLoveGamesCard(doc.get()),location);
+        return out;
+    }
     GameMetadata page;S heading,doc_title;
     walk(xmlDocGetRootElement(doc.get()),out,page,location,heading,doc_title);
     if(out.empty()){if(page.title.empty())page.title=heading.empty()?doc_title:heading;add(out,std::move(page),location);}
@@ -305,7 +334,7 @@ std::vector<GameMetadata> crawlCatalog(const S& index,const PageReader& read){
         auto cards=parse_metadata(raw,page);
         // File declarations apply only to a single publisher card. A license
         // for its description alone does not grant file distribution rights.
-        if(cards.size()==1){
+        if(cards.size()==1&&!loveGamesCard(page)){
             Doc detail(htmlReadMemory(raw.data(),raw.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING),xmlFreeDoc);
             if(detail)for(auto* a:selectNodes(detail.get(),"//a[@type='application/x-bittorrent' and @data-redistribution='allowed']")){
                 auto file=url(prop(a,"href"),page),sum=prop(a,"data-sha256");
