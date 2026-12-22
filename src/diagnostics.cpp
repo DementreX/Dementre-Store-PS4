@@ -6,6 +6,7 @@
 #include "text.hpp"
 #include <chrono>
 #include <ctime>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <json-c/json.h>
@@ -39,12 +40,24 @@ Log::Log(const fs::path& root) noexcept {
             if(io::exists(prev))fs::rename(prev,dir/filename(i));
         }
         auto header=now()+" start " DEMENTRE_VERSION " " DEMENTRE_GIT_SHA "\n";
-        io::replace(dir/filename(0),header);
+        session=dir/filename(0);
+        io::replace(session,header);
         written=header.size();
         enabled=true;
     } catch(...) { enabled=false; }
 }
-void Log::event(const std::string& action,int result) noexcept {
+void Log::requested(std::string_view id) noexcept {
+    // Log the selection from the UI thread, before creating the worker.
+    // Never persist arbitrary command arguments.
+    constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
+        "space","sqlite","catalog","search","parser","entropy","network","dns",
+        "update_key","https","github","ca_bundle"};
+    for(auto test:tests)if(test==id){
+        record(test,0,true);return;
+    }
+}
+void Log::event(std::string_view action,int result) noexcept {record(action,result,false);}
+void Log::record(std::string_view action,int result,bool request) noexcept {
     if(!enabled)return;
     if(!level&&!result&&action!="quit"&&action!="shutdown")return;
     if(level<2&&(action=="section"||action=="focus"))return;
@@ -52,7 +65,7 @@ void Log::event(const std::string& action,int result) noexcept {
         std::lock_guard<std::mutex> lock(guard);
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
-        static const std::vector<std::string> events={"db","video","pad","section","focus","disconnect","quit","worker","finish","open",
+        static constexpr std::string_view events[]={"all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
@@ -62,12 +75,16 @@ void Log::event(const std::string& action,int result) noexcept {
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
             "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
-        bool known=false;for(auto& e:events)if(e==action)known=true;
-        const auto line=now()+" "+(known?action:"event")+" "+std::to_string(result)+"\n";
-        if(written+line.size()>limit)return;
-        io::Writer out(dir/filename(0),written);
-        enabled=out.write(line.data(),line.size())&&out.close();
-        if(enabled)written+=line.size();
+        const char* name="event";
+        for(auto e:events)if(e==action){name=e.data();break;}
+        // No temporary string or path allocation in the worker's first write.
+        char line[96];
+        int n=std::snprintf(line,sizeof(line),"%lld %s%s %d\n",
+            static_cast<long long>(std::time(nullptr)),request?"request-":"",name,result);
+        if(n<=0||size_t(n)>=sizeof(line)||written+size_t(n)>limit)return;
+        io::Writer out(session,written);
+        enabled=out.write(line,size_t(n))&&(!request||out.sync())&&out.close();
+        if(enabled)written+=size_t(n);
     }catch(...){enabled=false;}
 }
 void Log::exportTo(const fs::path& usb)const {
@@ -137,6 +154,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     field(doc.get(),"commit",DEMENTRE_GIT_SHA);
     field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);
     field(doc.get(),"phase","running");
+    field(doc.get(),"requested_test",test);
     json_object_object_add(doc.get(),"started_at",json_object_new_int64(std::time(nullptr)));
     auto save=[&]{
         const char* json=json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PLAIN);

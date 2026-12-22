@@ -174,6 +174,7 @@ int main(int argc,char** argv){try{
     if(m.busy)return;
     try{
         log.event(args.front());
+        if(args.front()=="diagnostics"&&args.size()==2)log.requested(args[1]);
         if(args.front()=="export"){
             log.exportTo("/mnt/usb0");m.status="Экспорт завершён";return;
         }

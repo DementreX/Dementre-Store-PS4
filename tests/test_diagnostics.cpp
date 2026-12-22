@@ -1,5 +1,7 @@
 #include "diagnostics.hpp"
 #include <chrono>
+#include "worker.hpp"
+#include <sstream>
 #include <stdexcept>
 #include <json-c/json.h>
 namespace fs=std::filesystem;
@@ -17,6 +19,33 @@ int main(){
     auto bytes=platform::storage::read(root/"logs/session.9.log",4096);
     check(bytes.find("worker 2\n")!=std::string::npos&&bytes.find("secret")==std::string::npos);
     Log session(root);
+    session.requested("all");
+    session.requested("token=secret");
+    // Interleave dispatch/worker messages and UI events. Every entry must
+    // survive as one complete record without logging arbitrary values.
+    platform::Worker<int> task;
+    for(int id=0;id<10;++id){
+        task.start([&](bool,int){
+            for(int i=0;i<20;++i)session.event("worker-sce",i);
+            return 7;
+        });
+        for(int i=0;i<20;++i)session.event("pad",i);
+        check(task.get()==7);
+    }
+    auto lines=platform::storage::read(root/"logs/session.log",65536);
+    check(lines.find("token")==std::string::npos&&lines.find("secret")==std::string::npos);
+    check(lines.find(" request-all 0\n")<lines.find(" worker-sce 0\n"));
+    size_t count=0;
+    std::istringstream input(lines);
+    std::string line;
+    while(std::getline(input,line)){
+        if(count++==0)continue;
+        std::istringstream words(line);
+        long long time=0;std::string name,extra;int code=-1;
+        check((words>>time>>name>>code)&&!(words>>extra)&&time>0&&code>=0&&code<20);
+        check(name=="request-all"||name=="worker-sce"||name=="pad");
+    }
+    check(count==402);
     diagnose(root,"all",{}, {},&session);
     auto events=platform::storage::read(root/"logs/session.log",65536);
     check(events.find(" dns 0\n")<events.find(" https 0\n"));
@@ -26,6 +55,7 @@ int main(){
     auto file=root/"diagnostics/diagnostics.json";
     auto* report=json_object_from_file(file.c_str());
     check(report!=nullptr);
+    check(std::string(json_object_get_string(json_object_object_get(report,"requested_test")))=="all");
     check(std::string(json_object_get_string(json_object_object_get(report,"phase")))=="complete");
     check(!json_object_object_get(report,"active_test"));
     check(!json_object_object_get(report,"active_step"));
@@ -63,6 +93,7 @@ int main(){
     const auto interrupted=read(file);
     report=json_object_from_file(file.c_str());
     check(report!=nullptr);
+    check(std::string(json_object_get_string(json_object_object_get(report,"requested_test")))=="all");
     check(std::string(json_object_get_string(json_object_object_get(report,"phase")))=="running");
     check(std::string(json_object_get_string(json_object_object_get(report,"active_test")))=="graphics");
     auto* done=json_object_object_get(report,"tests");
