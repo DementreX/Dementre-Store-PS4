@@ -101,7 +101,13 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
             for(int j=0;j<7;++j)rect(r,1177+2*j,y+11+2*j,4,28-4*j,10,64,76);
         }
     }
-    if(m.selected<rows.size())text(r,338,553,rows[m.selected].details,2,881,176,208,239);
+    if(m.selected<rows.size()){
+        std::string_view details=rows[m.selected].details;
+        auto rest=details;
+        for(int i=0;i<71&&!rest.empty();++i)nextCodepoint(rest);
+        if(rest.empty())text(r,338,553,details,2,881,176,208,239);
+        else text(r,338,553,std::string(details.substr(0,details.size()-rest.size()))+"…",2,881,176,208,239);
+    }
  }
  rect(r,0,591,1280,129,14,26,44);
  rect(r,45,589,1182,2,43,66,95);
@@ -189,7 +195,7 @@ int main(int argc,char** argv){try{
  std::filesystem::path root=argc>1?argv[1]:"./store";
 #endif
  platform::storage::directory(root);
- Log log(root);log.event("open");
+ Log log(root);log.event("open");log.previousExit();
 #ifdef DEMENTRE_ORBIS
  log.event("mode-start");
  platform::storage::updatePreviewModes(root);
@@ -218,6 +224,9 @@ int main(int argc,char** argv){try{
  log.event("db");
  try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.error(e.what());log.event("failure",-1);}
  log.setLevel(m.data.prefs.logLevel);
+ log.event("cards",int(m.data.discovered.size()));
+ log.event("queue-size",int(m.data.jobs.size()));
+ log.event("sources",int(m.data.sources.size()));
  log.event("video");
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
@@ -356,7 +365,7 @@ int main(int argc,char** argv){try{
         auto a=m.input(static_cast<Input>(i));
         if(m.menu)log.detail("menu",int(*m.menu));
         if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
-        if(!keyboard&&m.keyboard)log.event("search-open");
+        if(!keyboard&&m.keyboard&&!m.editingRepo)log.event("search-open");
         if(filters!=m.filters)log.detail("filter",m.filters);
         if(m.card&&card){
             if(i<2||i>=12)log.detail("variant",int(m.card->choice+1));

@@ -46,10 +46,12 @@ int main(){
         check(name=="request-all"||name=="worker-sce"||name=="pad");
     }
     check(count==402);
+    session.previousExit();
     session.error("HTTP 403 https://host/?token=secret");
     session.setLevel(0);session.event("cards",200);session.error("DNS secret");
     session.setLevel(2);session.detail("variant",2);
     auto trace=platform::storage::read(root/"logs/session.log",65536);
+    check(trace.find("previous-incomplete -1")!=std::string::npos);
     check(trace.find("secret")==std::string::npos&&trace.find("cards 200")==std::string::npos);
     check(trace.find("error-http -1")!=std::string::npos&&trace.find("error-dns -1")!=std::string::npos&&trace.find("variant 2")!=std::string::npos);
     diagnose(root,"all",{}, {},&session);

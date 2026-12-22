@@ -47,6 +47,17 @@ Log::Log(const fs::path& root) noexcept {
         enabled=true;
     } catch(...) { enabled=false; }
 }
+void Log::previousExit() noexcept {
+    if(!enabled)return;
+    try{
+        auto path=dir/filename(1);
+        if(!io::exists(path))return;
+        auto previous=io::read(path,limit);
+        constexpr std::string_view end=" shutdown 0\n";
+        if(previous.size()<end.size()||previous.compare(previous.size()-end.size(),end.size(),end)!=0)
+            event("previous-incomplete",-1);
+    }catch(...){event("previous-read",-1);}
+}
 void Log::error(std::string_view message) noexcept {
     // Match fixed categories only. Never copy exception text or command arguments.
     struct Rule{std::string_view key,event;};
@@ -81,7 +92,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
-            "http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
+            "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "export-pkg","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-auto-stage","command-result","update-export","update-toggle","update-auto-download",
@@ -102,7 +113,11 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             static_cast<long long>(std::time(nullptr)),request?"request-":"",name,result);
         if(n<=0||size_t(n)>=sizeof(line)||written+size_t(n)>limit)return;
         io::Writer out(session,written);
-        enabled=out.write(line,size_t(n))&&(!(request||result<0)||out.sync())&&out.close();
+        // Preserve the last boundary reached even if a platform call aborts the process.
+        const bool durable=request||result<0||action=="shutdown"||action=="torrent-read"||
+            action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
+            action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
+        enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
         if(enabled)written+=size_t(n);
     }catch(...){enabled=false;}
 }

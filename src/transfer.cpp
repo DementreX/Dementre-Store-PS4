@@ -134,7 +134,8 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
     if(platform::http::isReleaseFile(url)){
         for(unsigned attempt=0;attempt<3;++attempt){
             try{
-                auto response=platform::http::open(url,{},offset);
+                progress.trace("attempt",attempt+1);
+                auto response=platform::http::open(url,{},offset,[&](const char* stage){progress.trace(stage);});
                 if(!response){
                     if(!attempt)break; // no request sent, safe to select libcurl
                     throw TransferInterrupted("Продолжение через SceHttp недоступно");
@@ -148,7 +149,8 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
                 if(progress.cancel)return DownloadResult::Cancelled;
                 if(progress.pause)return DownloadResult::Paused;
                 std::this_thread::sleep_for(std::chrono::milliseconds(300*(attempt+1)));
-            }catch(const platform::NativeError&){
+            }catch(const platform::NativeError& e){
+                progress.trace("http-code",e.code);
                 if(offset)throw TransferInterrupted("Сбой SceHttp. Можно продолжить загрузку");
                 throw;
             }
@@ -158,6 +160,7 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
     progress.transport=Transport::Curl;
     initialize_network();
     for(unsigned attempt=0;attempt<3&&offset<size;++attempt){
+        progress.trace("attempt",attempt+1);
         std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> c(curl_easy_init(),curl_easy_cleanup);
         if(!c)throw std::runtime_error("Ошибка HTTPS");
         auto set=[&](CURLoption key,auto value){
@@ -181,6 +184,8 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         sink.checkCapacity(path);
         long status=0;
         curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
+        progress.trace("http-code",int(status));
+        if(code!=CURLE_OK)progress.trace("curl-code",-int(code));
         if(code==CURLE_ABORTED_BY_CALLBACK){
             if(progress.cancel)return DownloadResult::Cancelled;
             if(progress.pause&&sink.done>0&&sink.done<size&&sink.file.sync())return DownloadResult::Paused;
