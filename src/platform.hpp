@@ -28,8 +28,8 @@ System currentNetwork();
 void resolveGithub();
 struct NativeError : std::runtime_error {
     int code;
-    NativeError(const char* stage, int value)
-        : std::runtime_error(std::string(stage)+" "+std::to_string(value)),code(value){}
+    NativeError(const std::string& stage, int value)
+        : std::runtime_error(value?stage+" "+std::to_string(value):stage),code(value){}
 };
 std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={});
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);

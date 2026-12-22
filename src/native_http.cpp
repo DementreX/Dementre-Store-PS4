@@ -1,6 +1,9 @@
 #include "endpoints.hpp"
 #include "native_http.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <ctime>
 #include <stdexcept>
 #ifdef DEMENTRE_ORBIS
 #include <orbis/Net.h>
@@ -55,6 +58,13 @@ bool validTag(View value){
     for(unsigned char c:value.substr(1,value.size()-2))if(c<=32||c>=127||c=='"')return false;
     return true;
 }
+int rateDelay(int status,const Headers& h,int64_t now){
+    if(status!=403&&status!=429)return 0;
+    if(status==403&&h.remaining!=0&&h.retryAfter<0)return 0;
+    int64_t wait=h.retryAfter;
+    if(h.remaining==0&&now>0&&h.resetAt>now)wait=std::max(wait,h.resetAt-now);
+    return wait>0?int(std::min<int64_t>(wait,86400)):60;
+}
 Headers parseHeaders(View raw){
     if(!raw.empty()&&raw.back()=='\0')raw.remove_suffix(1);
     if(raw.size()>65536||raw.find('\0')!=View::npos)throw std::runtime_error("Недопустимый заголовок HTTP");
@@ -78,6 +88,18 @@ Headers parseHeaders(View raw){
             if(!field.empty()||value.empty())throw std::runtime_error("Неоднозначный заголовок HTTP");
             field=value;
         };
+        auto numeric=[&](int64_t& field){
+            if(field!=-1||value.empty()||value.size()>12){field=-2;return;}
+            int64_t n=0;
+            for(char c:value){
+                if(c<'0'||c>'9'){field=-2;return;}
+                n=n*10+(c-'0');
+            }
+            field=n;
+        };
+        if(key=="x-ratelimit-remaining")numeric(result.remaining);
+        if(key=="x-ratelimit-reset")numeric(result.resetAt);
+        if(key=="retry-after")numeric(result.retryAfter);
         if(key=="location")unique(result.location);
         if(key=="content-range")unique(result.range);
         if(key=="content-type")unique(result.contentType);
@@ -97,6 +119,13 @@ std::string Response::body(size_t limit){
 
 #ifdef DEMENTRE_ORBIS
 namespace {
+// Shared across the diagnostic, update checks and synchronous feed reads.
+// A clock correction during a run must not cause a tight retry loop.
+std::atomic<int64_t> resumeApi{0};
+int64_t monotonicSeconds(){
+    using namespace std::chrono;
+    return duration_cast<seconds>(steady_clock::now().time_since_epoch()).count();
+}
 int checked(int rc,const char* stage){
     if(rc<0)throw NativeError(stage,rc);
     return rc;
@@ -135,6 +164,11 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
     const bool file=isReleaseFile(url),feed=isFeed(url);
     const bool fixed=fixedOrigin&&endpoints::allowed(url)&&etag.empty()&&!offset;
     if((!fixed&&!file&&!feed)||(offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
+    const bool rest=prefix(url,api);
+    if(rest){
+        auto left=resumeApi.load()-monotonicSeconds();
+        if(left>0)throw RateLimited(0,int(left));
+    }
     if(step)step("http_init");
     // Process-lifetime pools. No SSL exception callback, cookies or credentials.
     static const Context ctx;
@@ -162,6 +196,7 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
         checked(sceHttpSetResolveTimeOut(r->req,8000000),"DNS timeout");
         checked(sceHttpSetConnectTimeOut(r->req,12000000),"Connect timeout");
         checked(sceHttpSetSendTimeOut(r->req,12000000),"Send timeout");
+        if(rest)checked(sceHttpAddRequestHeader(r->req,"Accept","application/vnd.github+json",0),"HTTP Accept");
         if(!etag.empty())checked(sceHttpAddRequestHeader(r->req,"If-None-Match",etag.c_str(),0),"ETag");
         if(offset){
             auto range="bytes="+std::to_string(offset)+"-";
@@ -171,11 +206,21 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
         checked(sceHttpSendRequest(r->req,nullptr,0),"HTTPS send");
         if(step)step("http_status");
         checked(sceHttpGetStatusCode(r->req,&r->status),"HTTP status");
-        if(!fixed){
+        const bool denied=rest&&(r->status==403||r->status==429);
+        if(!fixed||denied){
             char* raw=nullptr;size_t length=0;
-            checked(sceHttpGetAllResponseHeaders(r->req,&raw,&length),"HTTP headers");
-            if(!raw||!length||length>65536)throw std::runtime_error("Ошибочные заголовки HTTPS");
-            r->headers=parseHeaders(View(raw,length));
+            auto rc=sceHttpGetAllResponseHeaders(r->req,&raw,&length);
+            if(!denied)checked(rc,"HTTP headers");
+            if(rc>=0&&raw&&length&&length<=65536){
+                try{r->headers=parseHeaders(View(raw,length));}
+                catch(const std::runtime_error&){if(!denied)throw;}
+            }else if(!denied)throw std::runtime_error("Ошибочные заголовки HTTPS");
+        }
+        if(denied){
+            int wait=rateDelay(r->status,r->headers,std::time(nullptr));
+            if(!wait)throw NativeError("GitHub отказал в доступе. HTTP",r->status);
+            resumeApi=monotonicSeconds()+wait;
+            throw RateLimited(r->status,wait);
         }
         if(file&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
             if(!isAssetRedirect(r->headers.location))throw std::runtime_error("Отклонено перенаправление GitHub");

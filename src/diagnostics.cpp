@@ -1,4 +1,5 @@
 #include "endpoints.hpp"
+#include "native_http.hpp"
 #include "diagnostics.hpp"
 #include "store.hpp"
 #include "site_parser.hpp"
@@ -56,7 +57,7 @@ void Log::event(const std::string& action,int result) noexcept {
             "import","import-signed","catalog-sync","update-check","update-stage","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","space","sqlite","catalog","search","parser","entropy","network","dns",
-            "tls_ca","ca_bundle","update_key","github","torrent","installer","installed_apps","sleep",
+            "tls_ca","ca_bundle","update_key","https","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
             "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-errors","mode-skipped","mode-code",
@@ -164,6 +165,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         auto start=steady_clock::now();
         ReportRow row{name,"NOT TESTED","",backend,0};
         try{fn(row);}
+        catch(const platform::http::RateLimited& e){
+            row.status="BLOCKED";row.code=e.code;
+            row.detail="Лимит GitHub. Повтор через "+std::to_string(e.retrySeconds)+" с";
+        }
         catch(const platform::NativeError& e){row.status="FAIL";row.detail=e.what();row.code=e.code;}
         catch(const std::exception&){
             row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;
@@ -266,7 +271,18 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status=pk&&EVP_PKEY_base_id(pk.get())==EVP_PKEY_ED25519?"PASS":"FAIL";
         r.detail="Формат Ed25519";
     });
-    bool githubOK=false;
+    bool httpsOK=false,githubOK=false;
+    run("https","HTTPS через SceHttp и SceSsl",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        auto expected=io::read("/app0/homebrew.sig",64);
+        auto body=platform::nativeMetadata(platform::endpoints::probe,64,step);
+        httpsOK=expected.size()==64&&body==expected;
+        r.status=httpsOK?"PASS":"FAIL";
+        r.detail=httpsOK?"SceHttp и SceSsl. Файл совпал":"Ответ не совпадает с пакетом";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
     run("github","GitHub API по HTTPS",os,[&](auto& r){
 #ifdef DEMENTRE_ORBIS
         auto body=platform::nativeMetadata(platform::endpoints::repository,256*1024,step);
@@ -310,8 +326,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(lib=="libSceNetCtl")code=sys.linkError;
         if(lib=="libScePad")code=device.padError;
         if(lib=="libkernel")code=sys.versionError;
-        if(lib=="libSceHttp"&&githubOK)observed="sceHttpReadData";
-        if(lib=="libSceSsl"&&githubOK)observed="sceSslInit";
+        if(lib=="libSceHttp"&&(githubOK||httpsOK))observed="sceHttpReadData";
+        if(lib=="libSceSsl"&&(githubOK||httpsOK))observed="sceSslInit";
 #ifdef DEMENTRE_ORBIS
         if(std::string(name)=="libkernel"&&!sys.firmware.empty())observed="sceKernelGetSystemSwVersion";
         if(std::string(name)=="libSceNet"&&!sys.networkError)observed="sceNetInit";

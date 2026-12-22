@@ -24,7 +24,7 @@ int main(){
     {platform::Worker<int> last;last.start([&](bool,int){return ++finalized;});}
     check(finalized==1);
     using namespace platform::endpoints;
-    check(allowed(repository)&&allowed(releases)&&allowed(index));
+    check(allowed(repository)&&allowed(releases)&&allowed(index)&&allowed(probe)&&!allowed(std::string(probe)+"?"));
     for(auto invalid:{std::string(repository)+"-other",std::string(repository)+"/../other",
                       std::string(index)+"?more",std::string(releases)+"&page=2",
                       std::string("http://api.github.com/repos/DementreX/Dementre-Store-PS4"),

@@ -47,6 +47,15 @@ int main(){
     reject([]{http::parseHeaders("Content-Range: bytes 3-5/6\ncontent-range: bytes 3-5/6");});
     reject([]{http::parseHeaders(std::string(65537,'a'));});
     reject([]{http::parseHeaders(std::string("X: a\0b",6));});
+    auto denied=http::parseHeaders("HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1030\r\n");
+    check(http::rateDelay(403,denied,1000)==30);
+    check(http::rateDelay(403,{},1000)==0&&http::rateDelay(429,{},1000)==60);
+    check(http::rateDelay(200,denied,1000)==0);
+    check(http::rateDelay(403,http::parseHeaders("retry-after: 72\n"),1000)==72);
+    check(http::rateDelay(429,http::parseHeaders("retry-after: 86401\n"),1000)==86400);
+    for(auto line:{"X-RateLimit-Remaining: 5","Retry-After: -2","Retry-After: 6s",
+                   "Retry-After: 99999999999999999999","Retry-After: 4\nRetry-After: 9"})
+        check(http::rateDelay(403,http::parseHeaders(line),1000)==0);
     Stream s;
     s.bytes="012345";check(s.body(6)=="012345");
     s.bytes="012345";reject([&]{s.body(5);});

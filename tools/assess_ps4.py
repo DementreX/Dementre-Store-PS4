@@ -21,6 +21,9 @@ STEPS = {
 }
 
 
+STEPS["https"] = STEPS["github"]
+
+
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -62,7 +65,7 @@ def assess(commit, version, digest, report=None, model=None):
     expected = TESTS.copy()
     if not re.fullmatch(r"0\.7\.0-alpha\.[1-4]", version):
         expected.remove("tls_ca")
-        expected.add("ca_bundle")
+        expected.update(("ca_bundle", "https"))
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

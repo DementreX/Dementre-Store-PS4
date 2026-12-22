@@ -6,6 +6,15 @@
 namespace dementre::platform::http {
 struct Headers {
     std::string etag,contentType,location,range;
+    int64_t remaining=-1,resetAt=-1,retryAfter=-1;
+};
+// Only explicit server evidence can turn a 403 into a quota error.
+int rateDelay(int status,const Headers& headers,int64_t unixTime);
+struct RateLimited : NativeError {
+    int retrySeconds;
+    RateLimited(int status,int wait)
+        : NativeError("Лимит GitHub. Повтор через "+std::to_string(wait)+" с"+(status?". HTTP":""),status),
+          retrySeconds(wait) {}
 };
 Headers parseHeaders(std::string_view raw);
 bool validTag(std::string_view tag);
