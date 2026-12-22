@@ -374,7 +374,7 @@ std::optional<Command> UiModel::input(Input k){
         card->digest=card->choices[card->choice].digest;
         return {};
     }
-    if(k==Input::Secondary&&!busy&&!card->digest.empty()){
+    if(!busy&&!card->digest.empty()&&(k==Input::Secondary||(k==Input::Confirm&&card->descriptorOnly()))){
         if(!card->choices.empty())return Command{"torrent-file",card->digest,card->choices[card->choice].url};
         return Command{"torrent-file",card->digest};
     }
@@ -484,7 +484,8 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
-    S action=!card->digest.empty()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
+    S action=card->descriptorOnly()?"Крест - скачать .torrent":
+        !card->digest.empty()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }

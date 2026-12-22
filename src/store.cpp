@@ -1,4 +1,5 @@
 #include "endpoints.hpp"
+#include "native_http.hpp"
 #include "torrent_descriptor.hpp"
 #include "network_runtime.hpp"
 #include "site_parser.hpp"
@@ -303,7 +304,7 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
     del.set(1,location);del.step();
     d.exec("COMMIT");
  }catch(...){d.exec("ROLLBACK");throw;}
- std::cout<<"Metadata records: "<<entries.size()<<"; no download entries imported.\n";
+ std::cout<<"Metadata records: "<<entries.size()<<"; download queue unchanged.\n";
 }
 static void discover(DB& d,const S& location,bool remote){
  save_metadata(d,location,parse_site(location,remote));
@@ -567,11 +568,11 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="catalog-sync"&&n==1){
     const S url=platform::endpoints::index;
 #ifdef DEMENTRE_ORBIS
-    auto rows=parse_metadata(platform::nativeMetadata(url,2097152),"Dementre PS4");
+    auto bytes=platform::nativeMetadata(url,2097152);
 #else
-    auto rows=parse_site(url,true);
+    auto bytes=fetch_metadata(url,"").bytes;
 #endif
-    save_metadata(d,"Dementre PS4",rows);
+    save_metadata(d,projectCatalog,parse_metadata(bytes,projectCatalog));
  }
  else if(cmd=="discover"&&n==2)discover(d,a[1],true);
  else if(cmd=="discover-file"&&n==2)discover(d,a[1],false);
@@ -608,8 +609,17 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  }
  else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
     require(match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
-    St q(d,"SELECT g.torrent,i.title,i.id FROM game_details g JOIN items i ON i.id=g.id WHERE i.catalog_origin='builtin' AND g.digest=?1 AND (?2='' OR g.torrent=?2) UNION ALL SELECT t.url,d.title,'' FROM torrent_choices t JOIN discovered d USING(source,item_key) JOIN sources s ON d.source=s.location WHERE t.digest=?1 AND (?2='' OR t.url=?2) AND s.kind='crawl' AND s.enabled=1 LIMIT 1");
-    q.set(1,a[1]);q.set(2,n==3?a[2]:"");require(q.step(),"Раздача недоступна");
+    // Project index links save descriptors only. They never authorize a PKG job.
+    St q(d,"SELECT g.torrent,i.title,i.id,0 FROM game_details g JOIN items i ON i.id=g.id "
+           "WHERE i.catalog_origin='builtin' AND g.digest=?1 AND (?2='' OR g.torrent=?2) "
+           "UNION ALL SELECT t.url,d.title,'',d.source=?3 "
+           "FROM torrent_choices t JOIN discovered d USING(source,item_key) "
+           "WHERE t.digest=?1 AND (?2='' OR t.url=?2) AND "
+           "CASE WHEN d.source=?3 THEN ?4 ELSE EXISTS("
+           "SELECT 1 FROM sources s WHERE s.location=d.source AND s.kind='crawl' AND s.enabled=1) END LIMIT 1");
+    q.set(1,a[1]);q.set(2,n==3?a[2]:"");q.set(3,projectCatalog);q.set(4,int64_t(cmd=="torrent-file"));
+    require(q.step(),"Раздача недоступна");
+    if(q.num(3))require(platform::http::isCatalogTorrent(q.str(0)),"Недопустимый адрес .torrent");
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(a[1]+".torrent");
     if(!io::exists(path)||sha256(path)!=a[1]){
@@ -711,8 +721,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
                    "INSERT INTO app_settings(key,value) VALUES('archive_tracker_seed','1');COMMIT");
         }catch(...){d.exec("ROLLBACK");throw;}
     }
-    const S name="Dementre PS4";
-    auto cards=parse_metadata(io::read(resources/"ps4-index.html",2*1024*1024),name);
+    auto cards=parse_metadata(io::read(resources/"ps4-index.html",2*1024*1024),projectCatalog);
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
     struct Detail{const char* id;const char* description;const char* digest;};
     for(auto entry:std::initializer_list<Detail>{
@@ -725,7 +734,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         detail.set(2,S("https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/47490fe43dce8280f0a6e6f1a4b7891b2ff5438c/catalog/torrents/")+entry.id+".torrent");
         detail.set(3,entry.digest);detail.set(4,entry.id);detail.step();
     }
-    save_metadata(d,name,cards);
+    save_metadata(d,projectCatalog,cards);
     St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");q.set(1,DEMENTRE_VERSION);q.step();
     d.save();return {true,"Каталог готов"};
  }catch(const std::exception& e){return {false,e.what()};}
@@ -768,10 +777,10 @@ Snapshot snapshot(const fs::path& root){
  {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest,item_key "
     "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
     "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step()){v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
-    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15)});
+    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15),{}});
     St opts(d,"SELECT url,digest,label FROM torrent_choices WHERE source=? AND item_key=? ORDER BY rowid");
     opts.set(1,s.str(4));opts.set(2,s.str(16));
-    while(opts.step())v.discovered.back().choices.push_back({opts.str(0),opts.str(1),opts.str(2)});
+    while(opts.step())v.discovered.back().choices.push_back({opts.str(0),opts.str(1),opts.str(2),s.str(4)==projectCatalog});
  }}
  {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size FROM queue JOIN items USING(id) ORDER BY queue.rowid");
   while(s.step()){

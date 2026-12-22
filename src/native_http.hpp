@@ -19,6 +19,7 @@ struct RateLimited : NativeError {
 Headers parseHeaders(std::string_view raw);
 bool validTag(std::string_view tag);
 bool isFeed(std::string_view url);
+bool isCatalogTorrent(std::string_view url);
 bool isReleaseFile(std::string_view url);
 bool isAssetRedirect(std::string_view url);
 struct Response {

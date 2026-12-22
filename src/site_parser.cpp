@@ -41,6 +41,15 @@ size_t header(char* ptr,size_t width,size_t count,void* arg){
 }
 S local(const S& location){std::ifstream f(location,std::ios::binary);check(bool(f),"cannot open HTML");S s(limit+1,'\0');f.read(s.data(),s.size());check(!f.bad(),"HTML read failed");s.resize(f.gcount());check(s.size()<=limit,"HTML exceeds 2 MiB");return s;}
 S jstr(json_object* j,const char* key){json_object* v=nullptr;if(j&&json_object_object_get_ex(j,key,&v)&&v&&json_object_get_type(v)==json_type_string)return clip(S(json_object_get_string(v),json_object_get_string_len(v)));return {};}
+void readCatalogTorrent(xmlNode* node,GameMetadata& game){
+    auto file=prop(node,"data-torrent-url");
+    if(!dementre::platform::http::isCatalogTorrent(file))return;
+    auto digest=prop(node,"data-torrent-sha256");
+    if(digest.size()!=64||digest.find_first_not_of("0123456789abcdef")!=S::npos)return;
+    game.torrent=file;
+    game.digest=digest;
+    game.choices.push_back({file,digest,"Love Games  /  Для PKG нужен P2P",true});
+}
 void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
     g.title=clip(g.title,300);
     if(g.title.empty()||out.size()>=500)return;
@@ -78,7 +87,17 @@ S imageUrl(json_object* value){
     auto result=jstr(value,"contentUrl");return result.empty()?jstr(value,"url"):result;
 }
 void json_games(json_object* j,std::vector<GameMetadata>& out,const S& source,unsigned depth=0){if(!j||depth>32||out.size()>=500)return;if(json_object_get_type(j)==json_type_array){for(size_t i=0;i<json_object_array_length(j);++i)json_games(json_object_array_get_idx(j,i),out,source,depth+1);}else if(json_object_get_type(j)==json_type_object){if(game_type(j)){GameMetadata g;g.title=jstr(j,"name");g.description=jstr(j,"description");g.cover=imageUrl(json_object_object_get(j,"image"));g.title_id=jstr(j,"identifier");g.version=jstr(j,"softwareVersion");g.category="GAME";add(out,std::move(g),source);}json_object_object_foreach(j,k,v){(void)k;json_games(v,out,source,depth+1);}}}
-void walk(xmlNode* n,std::vector<GameMetadata>& out,GameMetadata& page,const S& source,S& heading,S& doc_title,unsigned depth=0){if(depth>128)return;for(;n;n=n->next){if(n->type!=XML_ELEMENT_NODE)continue;if(tag(n,"meta")){S k=prop(n,"property");if(k.empty())k=prop(n,"name");S v=prop(n,"content");if(k=="og:title")page.title=v;else if(k=="og:description"||(k=="description"&&page.description.empty()))page.description=v;else if(k=="og:image")page.cover=v;}if(tag(n,"h1")&&heading.empty())heading=clip(content(n));if(tag(n,"title")&&doc_title.empty())doc_title=clip(content(n));S title=prop(n,"data-game-title");if(!title.empty()){GameMetadata g;g.title=title;g.description=prop(n,"data-description");g.cover=prop(n,"data-cover");g.title_id=prop(n,"data-title-id");g.version=prop(n,"data-version");g.min_fw=prop(n,"data-min-fw");g.category=prop(n,"data-category");g.vr=prop(n,"data-vr");g.developer=prop(n,"data-developer");g.region=prop(n,"data-region");g.package_type=prop(n,"data-package-type");add(out,std::move(g),source);}if(tag(n,"script")&&prop(n,"type")=="application/ld+json"){auto s=content(n);auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);if(tok){auto obj=std::unique_ptr<json_object,decltype(&json_object_put)>(json_tokener_parse_ex(tok.get(),s.data(),static_cast<int>(s.size())),json_object_put);if(json_tokener_get_error(tok.get())==json_tokener_success)json_games(obj.get(),out,source);}}walk(n->children,out,page,source,heading,doc_title,depth+1);}}
+void walk(xmlNode* n,std::vector<GameMetadata>& out,GameMetadata& page,const S& source,S& heading,S& doc_title,unsigned depth=0){if(depth>128)return;for(;n;n=n->next){if(n->type!=XML_ELEMENT_NODE)continue;if(tag(n,"meta")){S k=prop(n,"property");if(k.empty())k=prop(n,"name");S v=prop(n,"content");if(k=="og:title")page.title=v;else if(k=="og:description"||(k=="description"&&page.description.empty()))page.description=v;else if(k=="og:image")page.cover=v;}if(tag(n,"h1")&&heading.empty())heading=clip(content(n));if(tag(n,"title")&&doc_title.empty())doc_title=clip(content(n));S title=prop(n,"data-game-title");
+    if(!title.empty()){
+        GameMetadata g;
+        g.title=title;g.description=prop(n,"data-description");g.cover=prop(n,"data-cover");
+        g.title_id=prop(n,"data-title-id");g.version=prop(n,"data-version");g.min_fw=prop(n,"data-min-fw");
+        g.category=prop(n,"data-category");g.vr=prop(n,"data-vr");g.developer=prop(n,"data-developer");
+        g.region=prop(n,"data-region");g.package_type=prop(n,"data-package-type");
+        if(source==projectCatalog)readCatalogTorrent(n,g);
+        add(out,std::move(g),source);
+    }
+    if(tag(n,"script")&&prop(n,"type")=="application/ld+json"){auto s=content(n);auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);if(tok){auto obj=std::unique_ptr<json_object,decltype(&json_object_put)>(json_tokener_parse_ex(tok.get(),s.data(),static_cast<int>(s.size())),json_object_put);if(json_tokener_get_error(tok.get())==json_tokener_success)json_games(obj.get(),out,source);}}walk(n->children,out,page,source,heading,doc_title,depth+1);}}
 }
 namespace {
 using Json=std::unique_ptr<json_object,decltype(&json_object_put)>;
@@ -200,11 +219,22 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  check(!out.empty(),"no metadata found");return out;
 }
 enum class Document { Metadata, Poster, Torrent };
+static bool torrentType(const S& header){
+    auto type=header.substr(0,header.find(';'));
+    return type=="application/x-bittorrent"||type=="application/octet-stream"||type=="text/plain";
+}
 static SourceResponse fetchDocument(const S& location,const S& etag,Document kind){
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
     if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
 #ifdef DEMENTRE_ORBIS
+    if(kind==Document::Torrent&&dementre::platform::http::isCatalogTorrent(location)){
+        if(auto r=dementre::platform::http::open(location)){
+            if(r->status!=200)throw dementre::platform::NativeError("Торрент HTTP",r->status);
+            check(torrentType(r->headers.contentType),"Сервер не вернул .torrent");
+            return {r->body(limit),{},false};
+        }
+    }
     if(kind==Document::Metadata&&dementre::platform::http::isFeed(location)){
         if(auto r=dementre::platform::http::open(location,etag)){
             if(r->status==304&&!etag.empty())return {{},etag,true};
@@ -244,7 +274,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
     check(status==200,"Сервер не вернул данные");
     char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);
-    check(type&&(kind==Document::Torrent?(S(type).rfind("text/plain",0)==0||S(type)=="application/x-bittorrent"||S(type)=="application/octet-stream"):kind==Document::Poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
+    check(type&&(kind==Document::Torrent?torrentType(type):kind==Document::Poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
         S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
         S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0)),"Unsupported content type");
     if(!doc.etag.empty()&&!dementre::platform::http::validTag(doc.etag))doc.etag.clear();

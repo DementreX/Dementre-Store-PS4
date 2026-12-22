@@ -42,6 +42,13 @@ struct Stream : http::Response {
     }
 };
 int main(){
+    const std::string torrent="https://love-games1.net/_ld/194/19458_-PS4-The_Exit_8.torrent";
+    check(http::isCatalogTorrent(torrent));
+    for(auto invalid:{torrent+"?abc",torrent+"/../a.torrent",torrent+"#other",
+                      std::string("https://love-games1.net.example/_ld/194/a.torrent"),
+                      std::string("https://love-games1.net/_ld/../a.torrent"),
+                      std::string("http://love-games1.net/_ld/194/a.torrent")})
+        check(!http::isCatalogTorrent(invalid));
     std::string feed="https://api.github.com/repos/example/test-app/releases?per_page=20";
     check(http::isFeed(feed));
     for(auto invalid:{feed+"x",feed+"&extra=yes",std::string("https://api.github.com/repos/a/../releases?per_page=20")})

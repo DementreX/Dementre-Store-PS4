@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "store.hpp"
 #include "site_parser.hpp"
+#include "ui_model.hpp"
 #include <chrono>
 #include <stdexcept>
 using namespace dementre;
@@ -28,6 +29,28 @@ int main(int argc,char** argv){
     });
     check(rssRequests==1&&tracker.size()==1&&tracker.front().category=="GAME"&&tracker.front().torrent.empty());
     auto data=snapshot(path);
+    const std::string url="https://love-games1.net/_ld/194/19458_-PS4-The_Exit_8.torrent";
+    const std::string sha="556b0165c0b27df55f7cba7ec23defc091726a53660aa02b3ae6087437dd53f8";
+    const auto html="<div data-game-title='Test' data-torrent-url='"+url+"' data-torrent-sha256='"+sha+"'></div>";
+    check(parse_metadata(html,"https://other.example/")[0].choices.empty());
+    check(parse_metadata("<div data-game-title='Test' data-torrent-url='"+url+"'></div>",projectCatalog)[0].choices.empty());
+    auto invalid=html;
+    invalid.replace(invalid.find(sha),1,"z");
+    check(parse_metadata(invalid,projectCatalog)[0].choices.empty());
+    UiModel model(path,"12.00");
+    model.replace(data);
+    model.open(Tab::Games);
+    auto games=model.rows();
+    auto exit8=std::find_if(games.begin(),games.end(),[](const Row& x){return x.title=="The Exit 8";});
+    check(exit8!=games.end()&&exit8->choices.size()==1&&exit8->subtitle.find("CUSA49405")!=std::string::npos);
+    model.selected=exit8-games.begin();
+    check(!model.input(Input::Confirm)&&model.card&&model.card->descriptorOnly());
+    check(model.actions().find(".torrent")!=std::string::npos);
+    check(model.input(Input::Confirm)==Command{"torrent-file",sha,url});
+    check(model.input(Input::Secondary)==Command{"torrent-file",sha,url});
+    check(!command(path,{"torrent-pkg",sha,url}).ok);
+    check(!command(path,{"torrent-file",sha,url+".other"}).ok);
+    check(snapshot(path).jobs.empty()&&!fs::exists(path/"torrents"));
     check(data.prefs.syncMinutes==60&&data.sources.size()==1&&data.sources[0].enabled&&data.sources[0].syncDue);
     unsigned pages=0;
     auto archive=crawlArchiveGames([&](const std::string& url){

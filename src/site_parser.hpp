@@ -2,6 +2,7 @@
 #include "torrent_choice.hpp"
 #include <string>
 #include <vector>
+inline constexpr char projectCatalog[]="Dementre PS4";
 struct GameMetadata {
     std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;std::vector<TorrentChoice> choices;
 };
