@@ -300,3 +300,44 @@ std::vector<GameMetadata> crawlCatalog(const S& index,const PageReader& read){
     check(!games.empty(),"В списке нет ссылок на карточки");
     return games;
 }
+
+const std::string& archiveGameIndex(){
+    static const S endpoint="https://archive.org/advancedsearch.php";
+    return endpoint;
+}
+std::vector<GameMetadata> crawlArchiveGames(const PageReader& read){
+    const S query="q=mediatype%3Asoftware+AND+%28subject%3A%22PS4+Games%22+OR+subject%3A%22PlayStation+4+Games%22+OR+%28%28subject%3A%22PlayStation+4%22+OR+subject%3APS4%29+AND+%28subject%3A%22video+games%22+OR+subject%3A%22video+game%22+OR+subject%3A%22PS4+homebrew%22%29%29%29+AND+format%3A%22Archive+BitTorrent%22&output=json&rows=50&sort%5B%5D=identifier+asc&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=description";
+    std::vector<GameMetadata> records;
+    std::unordered_set<S> seen;
+    for(int page=1;page<=10;++page){
+        auto raw=read(archiveGameIndex()+"?"+query+"&page="+std::to_string(page));
+        check(!raw.empty()&&raw.size()<=limit,"Некорректный ответ Internet Archive");
+        std::unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new_ex(24),json_tokener_free);
+        check(bool(parser),"JSON initialization failed");
+        json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+        Json doc(json_tokener_parse_ex(parser.get(),raw.data(),int(raw.size())),json_object_put);
+        check(doc&&json_tokener_get_error(parser.get())==json_tokener_success&&json_tokener_get_parse_end(parser.get())==raw.size(),"Ошибка JSON Internet Archive");
+        auto response=json_object_object_get(doc.get(),"response");
+        auto docs=json_object_object_get(response,"docs");
+        auto total=json_object_object_get(response,"numFound");
+        auto start=json_object_object_get(response,"start");
+        check(json_object_is_type(docs,json_type_array)&&json_object_is_type(total,json_type_int)&&
+              json_object_get_int64(total)>=0&&json_object_is_type(start,json_type_int)&&
+              json_object_get_int64(start)==(page-1)*50,"Неверная страница Internet Archive");
+        auto count=json_object_array_length(docs);
+        check(count<=50&&int64_t(count)>=std::min<int64_t>(50,std::max<int64_t>(0,json_object_get_int64(total)-(page-1)*50)),"Неполная страница Internet Archive");
+        for(size_t i=0;i<count;++i){
+            auto item=json_object_array_get_idx(docs,i);
+            auto key=jstr(item,"identifier"),title=jstr(item,"title");
+            if(title.empty()||key.empty()||key.size()>100||key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=S::npos||
+               key=="."||key==".."||!seen.insert(key).second)continue;
+            GameMetadata game;
+            game.key=key;game.title=clip(title,300);game.description=jstr(item,"description");
+            game.category="UNKNOWN";game.source=archiveGameIndex();
+            game.cover="https://archive.org/services/img/"+key;
+            records.push_back(std::move(game));
+        }
+        if(page*50>=json_object_get_int64(total))break;
+    }
+    return records;
+}

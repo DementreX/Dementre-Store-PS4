@@ -48,6 +48,7 @@ private:
  unsigned interval=0;
  uint32_t due=0;
  size_t syncCursor=0;
+ bool startupSyncChecked=false;
  int filter=0,sort=0;
  bool compatible=false;
  std::string region,source;

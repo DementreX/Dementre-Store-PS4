@@ -421,11 +421,14 @@ static int source_sync(DB& d,const S& name){
  for(const auto& x:all){
  S error;
  try{
-    if(x.kind=="https"||x.kind=="crawl"){
+    if(x.kind=="https"||x.kind=="crawl"||x.kind=="archive"){
         St cooldown(d,"UPDATE sources SET retry_at=unixepoch()+30 WHERE name=? AND retry_at<=unixepoch()");
         cooldown.set(1,x.name);cooldown.step();
         require(sqlite3_changes(d.p)==1,"Повторите позже");
-        if(x.kind=="crawl"){
+        if(x.kind=="archive"){
+            auto entries=crawlArchiveGames([](const S& address){return fetch_metadata(address,"").bytes;});
+            save_metadata(d,x.location,entries);
+        }else if(x.kind=="crawl"){
             bool first=true;
             auto entries=crawlCatalog(x.location,[&](const S& address){
                 if(!first)std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -643,6 +646,16 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
  try {
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step()&&q.str(0)==DEMENTRE_VERSION)return {true,"Каталог готов"};}
+    // Provision once so deleting or disabling the source survives an upgrade.
+    if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
+        d.exec("BEGIN IMMEDIATE");
+        try{
+            St source(d,"INSERT OR IGNORE INTO sources(name,location,kind,priority) VALUES(?,?,'archive',1)");
+            source.set(1,"Internet-Archive-PS4");source.set(2,archiveGameIndex());source.step();
+            d.exec("INSERT OR IGNORE INTO app_settings(key,value) VALUES('sync_minutes','60');"
+                   "INSERT INTO app_settings(key,value) VALUES('archive_tracker_seed','1');COMMIT");
+        }catch(...){d.exec("ROLLBACK");throw;}
+    }
     const S name="Dementre PS4";
     auto cards=parse_metadata(io::read(resources/"ps4-index.html",2*1024*1024),name);
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
@@ -704,7 +717,7 @@ Snapshot snapshot(const fs::path& root){
     }
     v.jobs.push_back(std::move(job));
   }}
- {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled FROM sources ORDER BY priority DESC,name");while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0});}
+ {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled,retry_at<=unixepoch() AND coalesce(unixepoch(last_sync),0)<=unixepoch()-? FROM sources ORDER BY priority DESC,name");s.set(1,int64_t(v.prefs.syncMinutes)*60);while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0,s.num(6)!=0});}
  v.search=std::make_shared<SearchIndex>(v);
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
 }

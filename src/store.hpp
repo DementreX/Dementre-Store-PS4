@@ -11,7 +11,7 @@ struct Job {
     std::string id,title,state,error,kind;
     uint64_t size=0,saved=0;
 };
-struct Source {std::string name,kind,location,last_sync,error; bool enabled=false;};
+struct Source {std::string name,kind,location,last_sync,error; bool enabled=false,syncDue=false;};
 struct Preferences {
     unsigned syncMinutes=0,downloadKiB=0,uploadKiB=0,logLevel=1;
 };

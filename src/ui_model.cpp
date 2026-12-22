@@ -271,6 +271,12 @@ std::optional<Command> UiModel::scheduled(uint32_t now){
         due=now+interval*60000u;
         syncCursor=0;
     }
+    if(!startupSyncChecked&&interval&&!busy&&!keyboard&&!card&&!filters&&!logs&&!confirmRestore&&!exit&&
+       removeSource.empty()&&exportId.empty()){
+        startupSyncChecked=true;
+        for(const auto& item:data.sources)
+            if(item.kind=="archive"&&item.enabled&&item.syncDue)return Command{"source-sync",item.name};
+    }
     if(!interval||busy||keyboard||card||filters||logs||confirmRestore||exit||
        !removeSource.empty()||!exportId.empty()||static_cast<int32_t>(now-due)<0)return {};
     // One operation per turn. Leave the UI available between sources and

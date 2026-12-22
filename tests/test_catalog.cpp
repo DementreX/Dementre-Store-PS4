@@ -20,6 +20,18 @@ int main(int argc,char** argv){
     });
     check(calls==2&&crawled.size()==1&&crawled[0].description=="Demo game"&&crawled[0].digest==digest&&crawled[0].torrent=="https://publisher.example/demo.torrent");
     auto data=snapshot(path);
+    check(data.prefs.syncMinutes==60&&data.sources.size()==1&&data.sources[0].enabled&&data.sources[0].syncDue);
+    unsigned pages=0;
+    auto archive=crawlArchiveGames([&](const std::string& url){
+        ++pages;check(url.find("&page="+std::to_string(pages))!=std::string::npos);
+        std::string docs;
+        for(int i=0;i<(pages==1?50:1);++i){
+            if(i)docs+=",";
+            docs+="{\"identifier\":\"item-"+std::to_string(pages*100+i)+"\",\"title\":\"Game\"}";
+        }
+        return "{\"response\":{\"numFound\":51,\"start\":"+std::to_string((pages-1)*50)+",\"docs\":["+docs+"]}}";
+    });
+    check(pages==2&&archive.size()==51&&archive[0].torrent.empty()&&archive[0].category=="UNKNOWN");
     check(data.games.size()==3&&data.discovered.size()>=100);
     auto stray=std::find_if(data.discovered.begin(),data.discovered.end(),[](const auto& game){return game.title_id=="CUSA24899";});
     check(stray!=data.discovered.end()&&!stray->description.empty()&&!stray->cover.empty());
