@@ -1,6 +1,7 @@
 #include <fstream>
 #include <algorithm>
 #include "store.hpp"
+#include "local_cover.hpp"
 #include "site_parser.hpp"
 #include "ui_model.hpp"
 #include "json_text.hpp"
@@ -57,6 +58,9 @@ int main(int argc,char** argv){
     auto games=model.rows();
     auto exit8=std::find_if(games.begin(),games.end(),[](const Row& x){return x.title=="The Exit 8";});
     check(exit8!=games.end()&&exit8->choices.size()==1&&exit8->subtitle.find("CUSA49405")!=std::string::npos);
+    const auto covers=fs::path(argv[1])/"covers";
+    check(localCover(covers,exit8->cover).substr(0,2)=="\xff\xd8");
+    check(localCover(covers,"https://unknown.example/missing").empty());
     model.selected=exit8-games.begin();
     check(!model.input(Input::Confirm)&&model.card&&model.card->hasTorrent());
     check(model.actions().find(".torrent")!=std::string::npos);
