@@ -1,4 +1,5 @@
 #include "ui_model.hpp"
+#include <map>
 #include "text.hpp"
 #include <algorithm>
 #include <set>
@@ -87,8 +88,8 @@ Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details,cover
     }
 }
 std::optional<size_t> UiModel::cardJob()const{
-    if(card&&!card->id.empty())
-        for(size_t i=0;i<data.jobs.size();++i)if(data.jobs[i].id==card->id)return i;
+    if(card&&(!card->id.empty()||!card->digest.empty()))
+        for(size_t i=0;i<data.jobs.size();++i)if(data.jobs[i].id==((!card->id.empty()&&(card->choices.empty()||card->choices[card->choice].url==card->primaryUrl))?card->id:"bt-"+card->digest))return i;
     return {};
 }
 std::vector<Row> UiModel::rows() const {
@@ -136,6 +137,7 @@ std::vector<Row> UiModel::rows() const {
         return term.empty()||(hits&&i<hits->size()&&(*hits)[i])||folded(text).find(term)!=std::u32string::npos;
     };
     if(tab==Tab::Search)out.emplace_back(query.empty()?"Ввести запрос":query,"Экранная клавиатура","Название, описание, ID, категория, регион или разработчик");
+    std::map<S,size_t> seen;
     for(auto& x:data.games) {
         size_t row=next++;
         if(!accept(x.category,"",x.firmware,"Пакеты",""))continue;
@@ -143,18 +145,15 @@ std::vector<Row> UiModel::rows() const {
         S desc=category(x.category,"");
         desc+="  "+x.developer+"  "+x.license;
 
-        if(x.id=="OTYR00001")desc+=". Космический шутер с вертикальной прокруткой. В пакет входят Tyrian 2.1 и Tyrian 2000.";
-        if(x.id=="CKEP01991")desc+=". Платформер о приключениях командира Кина. Нужны собственные данные игры.";
-        if(x.id=="DOOM00001")desc+=". Тестовый порт Doom 3 для PS4. Нужны собственные игровые данные.";
-        if(x.id=="STMK03020")desc+=". Версия Stormakt 3020 для PlayStation 4.";
-        if(x.id=="JZEP01994")desc+=". Движок для платформера Jazz Jackrabbit.";
-        if(x.id=="PSYD00001")desc+=". Порт движка PlayStation Doom.";
-        if(x.id=="JZEP01994"||x.id=="PSYD00001")desc+=". Нужны собственные игровые данные.";
-        if(x.id=="PSYD00001")desc+=" Тестовая сборка.";
+        if(!x.description.empty())desc=x.description+"  "+desc;
         if(!match(row,x.title+" "+info+" "+desc))continue;
-        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;out.back().cover=packageCover(x.id);
+        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;out.back().cover=packageCover(x.id);out.back().digest=x.digest;
+        if(!x.digest.empty()){
+            out.back().primaryUrl=x.torrent;
+            out.back().choices.push_back({x.torrent,x.digest,"Релиз разработчика"});
+            seen.emplace(x.id+"||"+x.version+"|",out.size()-1);
+        }
     }
-    std::set<S> seen;
     if(!packagesOnly)for(auto& x:data.discovered) {
         size_t row=next++;
         if(!accept(x.category,x.vr,x.firmware,x.source,x.region))continue;
@@ -162,9 +161,17 @@ std::vector<Row> UiModel::rows() const {
         S desc=category(x.category,x.vr);
         desc+="  "+x.developer+" "+x.region+" "+x.license+" "+x.description+"  "+x.source;
         if(!match(row,x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
-        if(!x.title_id.empty()&&!seen.insert(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type).second)continue;
+        if(!x.title_id.empty()){
+            auto slot=seen.emplace(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type,out.size());
+            if(!slot.second){
+                auto& row=out[slot.first->second];
+                for(const auto& choice:x.choices)addTorrentChoice(row.choices,choice);
+                if(!row.choices.empty())row.digest=row.choices.front().digest;
+                continue;
+            }
+        }
         out.emplace_back(x.title,"Описание  "+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
-        out.back().cover=x.cover;out.back().digest=x.digest;
+        out.back().cover=x.cover;out.back().choices=x.choices;out.back().digest=x.choices.empty()?x.digest:x.choices.front().digest;
     }
     if(tab==Tab::Search){
         if(sort)std::stable_sort(out.begin()+1,out.end(),[&](const Row& a,const Row& b){
@@ -361,8 +368,23 @@ std::optional<Command> UiModel::input(Input k){
     if(k==Input::Back){card.reset();return {};}
     if((k==Input::Up||k==Input::PageUp)&&card->page)--card->page;
     if((k==Input::Down||k==Input::PageDown)&&card->page+1<card->pages())++card->page;
+    if(!card->choices.empty()&&(k==Input::Left||k==Input::Right)){
+        auto n=card->choices.size();
+        card->choice=(card->choice+(k==Input::Right?1:n-1))%n;
+        card->digest=card->choices[card->choice].digest;
+        return {};
+    }
+    if(k==Input::Secondary&&!busy&&!card->digest.empty()){
+        if(!card->choices.empty())return Command{"torrent-file",card->digest,card->choices[card->choice].url};
+        return Command{"torrent-file",card->digest};
+    }
     if(k==Input::Confirm&&!busy){
-        if(!card->digest.empty())return Command{"torrent-file",card->digest};
+        if(!card->digest.empty()){
+            if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
+            if(!card->id.empty()&&(card->choices.empty()||card->choices[card->choice].url==card->primaryUrl))return Command{"torrent-pkg",card->digest,card->id,firmware};
+            if(!card->choices.empty())return Command{"torrent-pkg",card->digest,card->choices[card->choice].url};
+            return Command{"torrent-pkg",card->digest};
+        }
         if(card->id.empty()){status="Нет разрешённого пакета для этой записи";return {};}
         if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
         if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
@@ -462,7 +484,7 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
-    S action=!card->digest.empty()?"Крест - скачать .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
+    S action=!card->digest.empty()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }

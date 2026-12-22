@@ -1,4 +1,5 @@
 #include "endpoints.hpp"
+#include "torrent_descriptor.hpp"
 #include "network_runtime.hpp"
 #include "site_parser.hpp"
 #include "store.hpp"
@@ -182,9 +183,19 @@ static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
  }catch(...){::unlink(tmp.c_str());throw;}
 }
 
+static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item& x){
+ require(match(x.sha,"[0-9a-f]{64}")&&x.id=="bt-"+x.sha,"Неверный ID раздачи");
+ auto path=root/"torrents"/(x.sha+".torrent");
+ require(sha256(path)==x.sha,"Файл .torrent изменился");
+ auto bytes=io::read(path,2*1024*1024);
+ auto result=dementre::DescriptorReader(bytes).parse();
+ require(result.size==uint64_t(x.size),"Размер раздачи изменился");
+ return result;
+}
 static void verify_download(const fs::path& path,const Item& x) {
  require(io::size(path)==static_cast<uint64_t>(x.size),"size mismatch");
- require(sha256(path)==x.sha,"SHA-256 mismatch");
+ if(x.kind=="descriptor")dementre::verifyTorrentPieces(path,load_descriptor(path.parent_path().parent_path(),x));
+ else require(sha256(path)==x.sha,"SHA-256 mismatch");
  std::ifstream f(path,std::ios::binary);
  char magic[4]{};
  f.read(magic,sizeof(magic));
@@ -196,7 +207,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
  bool resume=false;
  {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
-  resume=s.str(0)=="paused"&&(x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
+  resume=s.str(0)=="paused"&&(x.kind=="descriptor"||x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
   require(resume||s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}
  auto dir=root/"packages";io::directory(dir);
  auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
@@ -210,7 +221,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
     state(d,id,"verified");return;
  }
  require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
- uint64_t offset=resume&&x.kind=="https"?io::size(tmp):0;
+ uint64_t offset=resume&&(x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
  auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
  state(d,id,"downloading");d.save();
@@ -218,6 +229,22 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
     if(x.kind=="local"){
         require(io::size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");
         io::copyNew(x.uri,tmp,uint64_t(x.size));
+    }else if(x.kind=="descriptor"){
+        auto pkg=load_descriptor(root,x);
+        dementre::Transfer local;auto& transfer=progress?*progress:local;
+        dementre::DownloadResult result;
+        if(!pkg.seed.empty())result=dementre::download(pkg.seed,tmp,x.size,offset,transfer);
+        else{
+#ifdef DEMENTRE_TORRENT
+            result=dementre::torrent_download((root/"torrents"/(x.sha+".torrent")).string(),false,tmp,x.size,transfer);
+#else
+            throw std::runtime_error("В раздаче нет HTTPS-сида для PS4");
+#endif
+        }
+        if(result!=dementre::DownloadResult::Complete){
+            if(result==dementre::DownloadResult::Cancelled&&io::exists(tmp))fs::remove(tmp);
+            state(d,id,result==dementre::DownloadResult::Paused?"paused":"queued");return;
+        }
     }else if(x.kind=="https"){
         dementre::Transfer local;
         auto result=dementre::download(x.uri,tmp,x.size,offset,progress?*progress:local);
@@ -265,6 +292,12 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
         s.step();
         St file(d,"UPDATE discovered SET torrent=?,digest=? WHERE source=? AND item_key=?");
         file.set(1,x.torrent);file.set(2,x.digest);file.set(3,location);file.set(4,x.key);file.step();
+        St clear(d,"DELETE FROM torrent_choices WHERE source=? AND item_key=?");clear.set(1,location);clear.set(2,x.key);clear.step();
+        for(const auto& choice:x.choices){
+            St insert(d,"INSERT INTO torrent_choices(source,item_key,url,digest,label) VALUES(?,?,?,?,?)");
+            insert.set(1,location);insert.set(2,x.key);insert.set(3,choice.url);
+            insert.set(4,choice.digest);insert.set(5,choice.label);insert.step();
+        }
     }
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
@@ -297,8 +330,8 @@ static bool migrate(DB& d) {
  check_database(d);
  int rev=0;
  {St q(d,"PRAGMA user_version");require(q.step(),"SQLite: версия схемы");rev=q.num(0);}
- require(rev<=4,"SQLite: база создана более новой версией");
- if(rev==4)return false;
+ require(rev<=5,"SQLite: база создана более новой версией");
+ if(rev==5)return false;
  d.exec("BEGIN IMMEDIATE");
  try{
     if(rev<2){
@@ -318,8 +351,9 @@ static bool migrate(DB& d) {
     if(rev<3)d.exec("ALTER TABLE sources ADD COLUMN etag TEXT NOT NULL DEFAULT '';"
            "ALTER TABLE sources ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;"
            "PRAGMA user_version=3;");
-    d.exec("ALTER TABLE discovered ADD COLUMN torrent TEXT NOT NULL DEFAULT '';"
-           "ALTER TABLE discovered ADD COLUMN digest TEXT NOT NULL DEFAULT '';PRAGMA user_version=4; COMMIT;");
+    if(rev<4)d.exec("ALTER TABLE discovered ADD COLUMN torrent TEXT NOT NULL DEFAULT '';"
+           "ALTER TABLE discovered ADD COLUMN digest TEXT NOT NULL DEFAULT '';PRAGMA user_version=4;");
+    d.exec("CREATE TABLE game_details(id TEXT PRIMARY KEY REFERENCES items(id),description TEXT NOT NULL,torrent TEXT NOT NULL,digest TEXT NOT NULL); CREATE TABLE torrent_choices(source TEXT,item_key TEXT,url TEXT,digest TEXT,label TEXT,PRIMARY KEY(source,item_key,url,digest),FOREIGN KEY(source,item_key) REFERENCES discovered(source,item_key) ON DELETE CASCADE); INSERT INTO torrent_choices SELECT source,item_key,torrent,digest,torrent FROM discovered WHERE torrent<>''; PRAGMA user_version=5; COMMIT");
  }catch(...){d.exec("ROLLBACK");throw;}
  d.save();
  return true;
@@ -337,7 +371,7 @@ static void restore_db(const fs::path& root) {
     DB candidate(backup,&bytes);
     check_database(candidate);
     St ver(candidate,"PRAGMA user_version");
-    require(ver.step()&&(ver.num(0)==3||ver.num(0)==4),"Версия резервной копии не поддерживается");
+    require(ver.step()&&(ver.num(0)==3||ver.num(0)==4||ver.num(0)==5),"Версия резервной копии не поддерживается");
     St layout(candidate,"SELECT i.catalog_origin,q.state,s.etag,d.category,a.value,h.ok FROM items i,queue q,sources s,discovered d,app_settings a,sync_history h LIMIT 0");
     layout.step();
     St fk(candidate,"PRAGMA foreign_key_check");
@@ -349,7 +383,7 @@ static void restore_db(const fs::path& root) {
     if(old.size()>=64&&std::memcmp(old.data(),"SQLite format 3",16)==0){
         DB active(live,&old);
         St ver(active,"PRAGMA user_version");
-        require(ver.step()&&ver.num(0)<=3,"Нельзя заменить более новую схему");
+        require(ver.step()&&ver.num(0)<=5,"Нельзя заменить более новую схему");
     }
     fs::path retained;
     for(int i=1;i<=10;++i){
@@ -473,9 +507,9 @@ static void recover(DB& d,const fs::path& root){
     continue;
   }
 #ifdef DEMENTRE_TORRENT
-  if((x.kind=="torrent"||x.kind=="magnet")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
+  if((x.kind=="torrent"||x.kind=="magnet"||x.kind=="descriptor")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
 #endif
-  if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
+  if((x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
   state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");
  }
@@ -572,10 +606,10 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     }
     source_add(d,name,"crawl",a[1]);
  }
- else if(cmd=="torrent-file"&&n==2){
+ else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
     require(match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
-    St q(d,"SELECT d.torrent FROM discovered d JOIN sources s ON d.source=s.location WHERE d.digest=? AND s.kind='crawl' AND s.enabled=1 AND d.torrent<>'' LIMIT 1");
-    q.set(1,a[1]);require(q.step(),"Раздача недоступна");
+    St q(d,"SELECT g.torrent,i.title,i.id FROM game_details g JOIN items i ON i.id=g.id WHERE i.catalog_origin='builtin' AND g.digest=?1 AND (?2='' OR g.torrent=?2) UNION ALL SELECT t.url,d.title,'' FROM torrent_choices t JOIN discovered d USING(source,item_key) JOIN sources s ON d.source=s.location WHERE t.digest=?1 AND (?2='' OR t.url=?2) AND s.kind='crawl' AND s.enabled=1 LIMIT 1");
+    q.set(1,a[1]);q.set(2,n==3?a[2]:"");require(q.step(),"Раздача недоступна");
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(a[1]+".torrent");
     if(!io::exists(path)||sha256(path)!=a[1]){
@@ -586,6 +620,27 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         std::ostringstream hex;for(unsigned i=0;i<n;++i)hex<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(hash[i]);
         require(hex.str()==a[1],"SHA-256 файла .torrent не совпадает");
         io::replace(path,bytes);
+    }
+    if(cmd=="torrent-pkg"){
+        auto bytes=io::read(path,2*1024*1024);
+        auto pkg=dementre::DescriptorReader(bytes).parse();
+#ifndef DEMENTRE_TORRENT
+        require(!pkg.seed.empty(),"Торрент сохранён. Для этой раздачи нужен клиент P2P");
+#endif
+        if(!q.str(2).empty()){
+            require(n==4&&a[2]==q.str(2),"Выберите пакет в каталоге");
+            auto item=get(d,a[2]);
+            require(pkg.seed==item.uri&&pkg.size==uint64_t(item.size),"Раздача не совпадает с подписанным пакетом");
+            enqueue(d,a[2],a[3]);
+            return 0;
+        }
+        require(n<=3,"Неверная карточка");
+        S id="bt-"+a[1];
+        St item(d,"INSERT OR IGNORE INTO items(id,title,version,fw,license,kind,uri,sha,size,catalog_origin) VALUES(?,?,'','0.00','publisher','descriptor','',?,?,'descriptor')");
+        item.set(1,id);item.set(2,q.str(1));item.set(3,a[1]);item.set(4,int64_t(pkg.size));item.step();
+        auto saved=get(d,id);require(saved.kind=="descriptor"&&saved.sha==a[1]&&saved.size==int64_t(pkg.size),"Конфликт ID раздачи");
+        St queue(d,"INSERT OR IGNORE INTO queue(id,state) VALUES(?,'queued')");
+        queue.set(1,id);queue.step();
     }
  }
  else if(cmd=="github-source"&&n==2){
@@ -659,6 +714,17 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
     const S name="Dementre PS4";
     auto cards=parse_metadata(io::read(resources/"ps4-index.html",2*1024*1024),name);
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
+    struct Detail{const char* id;const char* description;const char* digest;};
+    for(auto entry:std::initializer_list<Detail>{
+        {"JZEP01994","Порт движка OpenJazz для платформера Jazz Jackrabbit. Для игры нужны собственные игровые данные.","cc6f73186cb3a05f158a94b86df22a21d1a043628b20be6ea224ac5014ff1c10"},
+        {"OTYR00001","Космический шутер с вертикальной прокруткой. В пакет входят Tyrian 2.1 и Tyrian 2000.","805d2a3cbc579d7b603ac3aa552f7d57c92c9a1cf9aa75e6bb745e3835af718c"},
+        {"PSYD00001","Тестовый порт PsyDoom для PlayStation Doom. Для запуска нужны собственные игровые данные.","5ff22467c419547e35fa9c5f410316bd7b51bebeb9d6fd45a552cb3f3d858fa4"},
+    }){
+        St detail(d,"INSERT OR REPLACE INTO game_details SELECT id,?,?,? FROM items WHERE id=? AND catalog_origin='builtin'");
+        detail.set(1,entry.description);
+        detail.set(2,S("https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/47490fe43dce8280f0a6e6f1a4b7891b2ff5438c/catalog/torrents/")+entry.id+".torrent");
+        detail.set(3,entry.digest);detail.set(4,entry.id);detail.step();
+    }
     save_metadata(d,name,cards);
     St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");q.set(1,DEMENTRE_VERSION);q.step();
     d.save();return {true,"Каталог готов"};
@@ -695,14 +761,18 @@ static Inventory readInventory(const fs::path& root){
 }
 Snapshot snapshot(const fs::path& root){
  io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
- {St s(d,"SELECT id,title,version,fw,kind,size,license,catalog_origin FROM items ORDER BY title,id");while(s.step()){
+ {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
-    v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});
+    v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});
  }}
- {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest "
+ {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest,item_key "
     "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
-    "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
-    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15)});}
+    "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step()){v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
+    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15)});
+    St opts(d,"SELECT url,digest,label FROM torrent_choices WHERE source=? AND item_key=? ORDER BY rowid");
+    opts.set(1,s.str(4));opts.set(2,s.str(16));
+    while(opts.step())v.discovered.back().choices.push_back({opts.str(0),opts.str(1),opts.str(2)});
+ }}
  {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size FROM queue JOIN items USING(id) ORDER BY queue.rowid");
   while(s.step()){
     Job job{s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)};

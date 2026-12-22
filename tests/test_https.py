@@ -5,11 +5,11 @@ torrent=b'd4:infod6:lengthi1e4:name4:demo12:piece lengthi16384e6:pieces20:'+hash
 torrent_digest=hashlib.sha256(torrent).hexdigest()
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path in ('/feed','/game','/descriptor'):
+        if self.path in ('/feed','/game','/descriptor','/mirror'):
             pages={
                 '/feed':('application/rss+xml',b'<rss><channel><item><link>/game</link></item></channel></rss>'),
-                '/game':('text/html',f'<title>Fixture Game</title><a type="application/x-bittorrent" data-redistribution="allowed" data-sha256="{torrent_digest}" href="/descriptor">Download</a>'.encode()),
-                '/descriptor':('application/x-bittorrent',torrent)
+                '/game':('text/html',f'<title>Fixture Game</title><a type="application/x-bittorrent" data-redistribution="allowed" data-sha256="{torrent_digest}" href="/descriptor">Publisher</a><a type="application/x-bittorrent" data-redistribution="allowed" data-sha256="{mirror_digest}" href="/mirror">Mirror</a>'.encode()),
+                '/descriptor':('application/x-bittorrent',torrent), '/mirror':('application/x-bittorrent',mirror)
             }
             mime,body=pages[self.path]
             self.send_response(200);self.send_header('Content-Type',mime)
@@ -73,11 +73,27 @@ with tempfile.TemporaryDirectory() as t:
             assert (r.returncode==0)==ok,(a,r.stdout,r.stderr)
             return r.stdout
         base=f'https://localhost:{srv.server_port}'
+        def encode(data):return str(len(data)).encode()+b':'+data
+        pieces=b''.join(hashlib.sha1(payload[i:i+16384]).digest() for i in range(0,len(payload),16384))
+        info=b'4:infod6:lengthi'+str(len(payload)).encode()+b'e4:name8:demo.pkg12:piece lengthi16384e6:pieces'+encode(pieces)+b'e'
+        torrent=b'd'+info+b'8:url-list'+encode((base+'/wrong').encode())+b'e'
+        mirror=b'd'+info+b'8:url-list'+encode((base+'/ok').encode())+b'e'
+        torrent_digest=hashlib.sha256(torrent).hexdigest()
+        mirror_digest=hashlib.sha256(mirror).hexdigest()
         run('source-add','publisher','crawl',base+'/feed')
         run('source-sync','publisher')
         assert 'Fixture Game' in run('discovered')
         run('torrent-file',torrent_digest)
         assert (root/'torrents'/(torrent_digest+'.torrent')).read_bytes()==torrent
+        run('torrent-pkg',mirror_digest,base+'/descriptor',ok=False)
+        run('torrent-pkg',mirror_digest,base+'/mirror')
+        run('fetch','bt-'+mirror_digest)
+        assert (root/'packages'/('bt-'+mirror_digest+'.pkg')).read_bytes()==payload
+        run('torrent-pkg',torrent_digest,base+'/descriptor')
+        run('fetch','bt-'+torrent_digest,ok=False)
+        assert not (root/'packages'/('bt-'+torrent_digest+'.pkg')).exists()
+        run('remove','bt-'+mirror_digest)
+        run('remove','bt-'+torrent_digest)
         run('source-enable','publisher','0')
         run('torrent-file',torrent_digest,ok=False)
         rows=[]

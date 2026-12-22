@@ -30,6 +30,17 @@ int main(){try{
     preview.input(Input::PageUp);check(!preview.input(Input::Confirm),"no package on page");
     preview.input(Input::Back);preview.input(Input::Confirm);check(preview.card->page==0,"reset page");
  }
+ {
+    Snapshot games;Discovery item;
+    item.title="Demo";item.title_id="CUSA00001";item.category="GAME";
+    item.choices={{"https://a.example/one","digest1","Первый"},{"https://b.example/two","digest2","Второй"}};
+    games.discovered.push_back(item);
+    UiModel choose(root,"12.00");choose.replace(games);choose.open(Tab::Games);
+    choose.input(Input::Confirm);choose.input(Input::Right);
+    check(choose.input(Input::Confirm)==Command{"torrent-pkg","digest2","https://b.example/two"},"selected torrent");
+    choose.input(Input::Left);
+    check(choose.input(Input::Secondary)==Command{"torrent-file","digest1","https://a.example/one"},"selected descriptor only");
+ }
  Snapshot d;
  d.games.push_back({"demo","Demo","1.0","5.05","local",100,"test","GAME","dev"});
  d.games.push_back({"demo2","Demo 2","1.0","5.05","local",200,"test","GAME","dev"});

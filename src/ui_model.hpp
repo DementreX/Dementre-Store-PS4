@@ -1,4 +1,5 @@
 #pragma once
+#include "torrent_choice.hpp"
 #include "store.hpp"
 #include "diagnostics.hpp"
 #include <array>
@@ -9,7 +10,8 @@ constexpr std::array<const char*,10> sections={"Главная","Игры PS4","
 enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch};
 using Command=std::vector<std::string>;
 struct Row {
- std::string title,subtitle,details,id,cover,digest;
+ std::string title,subtitle,details,id,cover,digest,primaryUrl;
+ std::vector<TorrentChoice> choices;
  uint64_t size=0;
  Row(std::string t,std::string s="",std::string d="",std::string key="")
     :title(std::move(t)),subtitle(std::move(s)),details(std::move(d)),id(std::move(key)){}
@@ -17,7 +19,7 @@ struct Row {
 struct Card : Row {
  static constexpr size_t linesPerPage=5;
  std::vector<std::string> heading,body;
- size_t page=0;
+ size_t page=0,choice=0;
  explicit Card(const Row& row);
  size_t pages()const{return body.empty()?1:1+(body.size()-1)/linesPerPage;}
 };

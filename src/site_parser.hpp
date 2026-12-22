@@ -1,8 +1,9 @@
 #pragma once
+#include "torrent_choice.hpp"
 #include <string>
 #include <vector>
 struct GameMetadata {
-    std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;
+    std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;std::vector<TorrentChoice> choices;
 };
 std::vector<GameMetadata> parse_site(const std::string& location, bool remote);
 std::vector<GameMetadata> parse_metadata(const std::string& bytes,const std::string& location);

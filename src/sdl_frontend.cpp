@@ -53,11 +53,15 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     bool hasPoster=!m.card->cover.empty();
     if(hasPoster&&!poster.draw(r,m.card->cover))text(r,365,364,poster.loading()?"Загрузка…":"Нет обложки",2,190);
     paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage,hasPoster?578:372);
+    if(!m.card->choices.empty()){
+        const auto& choice=m.card->choices[m.card->choice];
+        text(r,372,537,"L1/R1  "+std::to_string(m.card->choice+1)+"/"+std::to_string(m.card->choices.size())+"  "+choice.label,2,815);
+    }
     if(m.card->pages()>1)
         text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
     bool available=!m.card->id.empty()||!m.card->digest.empty();
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
-    text(r,390,492,!m.card->digest.empty()?"Скачать .torrent":available?(m.cardJob()?"Перейти к загрузке":"Скачать"):
+    text(r,390,492,!m.card->digest.empty()?(m.cardJob()?"Перейти к загрузке":"Скачать PKG из раздачи"):available?(m.cardJob()?"Перейти к загрузке":"Скачать"):
         "Нет разрешённого пакета. Доступно только описание",2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
@@ -108,6 +112,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         return w;
     }
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
+    if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=args.size()==4?args.at(2):"bt-"+args.at(1);
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
     log->event("command-result",w.result.ok?0:-1);
     w.data=snapshot(root);

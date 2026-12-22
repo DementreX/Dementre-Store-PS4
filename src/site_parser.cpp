@@ -45,7 +45,8 @@ void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
     g.title=clip(g.title,300);
     if(g.title.empty()||out.size()>=500)return;
     g.description=clip(g.description);g.cover=url(g.cover,source);
-    g.title_id=id(g.title_id.empty()?g.title:g.title_id);
+    if(g.title_id!="JZEP01994"&&g.title_id!="OTYR00001"&&g.title_id!="PSYD00001")
+        g.title_id=id(g.title_id.empty()?g.title:g.title_id);
     if(source.rfind("https://api.github.com/",0)==0){
         if(g.version.size()>64||g.version.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-_+")!=S::npos)
             g.version.clear();
@@ -214,7 +215,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
     check(status==200,"Сервер не вернул данные");
     char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);
-    check(type&&(kind==Document::Torrent?(S(type)=="application/x-bittorrent"||S(type)=="application/octet-stream"):kind==Document::Poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
+    check(type&&(kind==Document::Torrent?(S(type).rfind("text/plain",0)==0||S(type)=="application/x-bittorrent"||S(type)=="application/octet-stream"):kind==Document::Poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
         S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
         S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0)),"Unsupported content type");
     if(!doc.etag.empty()&&!dementre::platform::http::validTag(doc.etag))doc.etag.clear();
@@ -309,11 +310,19 @@ std::vector<GameMetadata> crawlCatalog(const S& index,const PageReader& read){
             if(detail)for(auto* a:selectNodes(detail.get(),"//a[@type='application/x-bittorrent' and @data-redistribution='allowed']")){
                 auto file=url(prop(a,"href"),page),sum=prop(a,"data-sha256");
                 if(origin(file)==host&&sum.size()==64&&sum.find_first_not_of("0123456789abcdef")==S::npos){
-                    cards[0].torrent=file;cards[0].digest=sum;break;
+                    auto& card=cards.front();
+                    if(card.torrent.empty()){card.torrent=file;card.digest=sum;}
+                    auto label=clip(content(a),120);
+                    addTorrentChoice(card.choices,{file,sum,label.empty()?file:label});
                 }
             }
         }
-        for(auto& card:cards)if(keys.insert(card.key).second){
+        for(auto& card:cards){
+            if(!keys.insert(card.key).second){
+                auto prior=std::find_if(games.begin(),games.end(),[&](const auto& game){return game.key==card.key;});
+                if(prior!=games.end())for(const auto& choice:card.choices)addTorrentChoice(prior->choices,choice);
+                continue;
+            }
             check(games.size()<500,"Слишком много карточек");
             games.push_back(std::move(card));
         }
