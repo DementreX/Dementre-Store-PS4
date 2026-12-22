@@ -12,3 +12,5 @@ struct SourceResponse {
     bool unchanged=false;
 };
 SourceResponse fetch_metadata(const std::string& location,const std::string& etag);
+
+std::string fetchPoster(const std::string& url);

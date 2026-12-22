@@ -37,6 +37,13 @@ int main(){
     check(candidate(list,"stable","0.1.1").empty());
     check(candidate(list,"alpha","0.1.1").empty());
     check(candidate(list,"beta","1.2.0").empty());
+    auto large=list;
+    large.insert(2,"\"id\":4294967297,\"body\":\""+std::string(158166,'x')+"\",");
+    check(candidate(large,"beta","1.2.0-alpha.4")=="v1.2.0-beta.3");
+    bool invalidList=false;
+    try{candidate(large.substr(0,1645),"beta","1.2.0-alpha.4");}
+    catch(const std::runtime_error&){invalidList=true;}
+    check(invalidList);
     platform::Edges e;
     check(e.pressed(4,true,0));check(!e.pressed(4,true,1010));check(!e.pressed(4,false,1200));check(e.pressed(4,true,1201));
     check(e.pressed(2,true,100));check(!e.pressed(2,true,480));check(e.pressed(2,true,490));

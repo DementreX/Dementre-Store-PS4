@@ -1,0 +1,61 @@
+#pragma once
+#include "site_parser.hpp"
+#include "worker.hpp"
+#include <SDL.h>
+#include <memory>
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 4096
+#define STB_IMAGE_IMPLEMENTATION
+#include "../third_party/stb/stb_image.h"
+
+namespace dementre {
+struct PosterPixels {
+    int width=0,height=0;
+    std::unique_ptr<unsigned char,decltype(&stbi_image_free)> rgba{nullptr,stbi_image_free};
+};
+class Poster {
+    platform::Worker<PosterPixels> worker;
+    std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> texture{nullptr,SDL_DestroyTexture};
+    std::string requested;
+    int width=0,height=0;
+public:
+    void update(SDL_Renderer* renderer,const std::string& url){
+        if(worker.ready()){
+            try{
+                auto image=worker.get();
+                if(requested==url&&image.rgba){
+                    texture.reset(SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_STATIC,image.width,image.height));
+                    if(texture&&SDL_UpdateTexture(texture.get(),nullptr,image.rgba.get(),image.width*4)!=0)texture.reset();
+                    width=image.width;height=image.height;
+                }
+            }catch(const std::exception&){texture.reset();}
+        }
+        if(worker.valid()||requested==url)return;
+        requested=url;texture.reset();
+        if(url.empty())return;
+        try{
+            worker.start([url](bool,int){
+                auto bytes=fetchPoster(url);
+                auto data=reinterpret_cast<const unsigned char*>(bytes.data());
+                PosterPixels image;
+                int components=0;
+                if(stbi_info_from_memory(data,bytes.size(),&image.width,&image.height,&components)
+                   &&image.width>0&&image.height>0&&int64_t(image.width)*image.height<=4*1024*1024)
+                    image.rgba.reset(stbi_load_from_memory(data,bytes.size(),&image.width,&image.height,&components,4));
+                return image;
+            });
+        }catch(const std::exception&){texture.reset();}
+    }
+    bool draw(SDL_Renderer* renderer,const std::string& url)const{
+        if(requested!=url||!texture)return false;
+        int w=184,h=184;
+        if(width>height)h=std::max(1,w*height/width);else w=std::max(1,h*width/height);
+        SDL_Rect dest{365+(184-w)/2,275+(184-h)/2,w,h};
+        return SDL_RenderCopy(renderer,texture.get(),nullptr,&dest)==0;
+    }
+    bool loading()const{return worker.valid();}
+};
+}

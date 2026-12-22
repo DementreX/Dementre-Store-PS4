@@ -44,8 +44,7 @@ bool section(Tab tab,const S& type,const S& vr){
 }
 // The bitmap renderer advances one cell per code point. Wrap once on opening
 // the card, keeping UTF-8 characters intact even in long IDs without spaces.
-std::vector<S> wrap(std::string_view input) {
-    constexpr size_t columns=66;
+std::vector<S> wrap(std::string_view input,size_t columns=66) {
     std::vector<S> lines;
     while(!input.empty()) {
         auto start=input.find_first_not_of(" \t\r\n");
@@ -69,7 +68,19 @@ std::vector<S> wrap(std::string_view input) {
     return lines;
 }
 }
-Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details)){
+static std::string packageCover(const std::string& id){
+    static constexpr std::pair<const char*,const char*> art[]={
+        {"OTYR00001","OpenTyrian_PS4/035e4a9467cbb99f86546f1fa77f196b9c76b101/ps4/assets/icon0.png"},
+        {"STMK03020","Stormakt3020_PS4/bf45d308d375daaf26255b859fc28977954f35d6/assets/stormakt-cover.png"},
+        {"JZEP01994","Jazz_Jackrabbit_PS4/abe60895777a9e4d61d7f5e3e08253377aa6857b/OpenJazz/builds/ps4/assets/icon0.png"},
+        {"CKEP01991","CKeen4_2_PS4/92b44468b824351e35e3ec2bfcb6bedb13a270e8/assets/icon0.png"},
+        {"DOOM00001","Doom3-Ps4/ca02c5b8b0ffcc5a162f21b9f0c46a98ded4e125/assets/icon0.png"},
+        {"PSYD00001","PsyDoom-PS4/f298ff8cda9d42abd154ce6a55514be4eba8a3d5/ps4/assets/icon0.png"}
+    };
+    for(auto& entry:art)if(id==entry.first)return std::string("https://raw.githubusercontent.com/NichlasEk/")+entry.second;
+    return {};
+}
+Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details,cover.empty()?66:45)){
     if(heading.size()>2){
         body.insert(body.begin(),heading.begin()+2,heading.end());
         heading.resize(2);
@@ -132,11 +143,16 @@ std::vector<Row> UiModel::rows() const {
         S desc=category(x.category,"");
         desc+="  "+x.developer+"  "+x.license;
 
-        if(x.id=="OTYR00001")desc+=". Две версии Tyrian с бесплатными данными.";
+        if(x.id=="OTYR00001")desc+=". Космический шутер с вертикальной прокруткой. В пакет входят Tyrian 2.1 и Tyrian 2000.";
+        if(x.id=="CKEP01991")desc+=". Платформер о приключениях командира Кина. Нужны собственные данные игры.";
+        if(x.id=="DOOM00001")desc+=". Тестовый порт Doom 3 для PS4. Нужны собственные игровые данные.";
+        if(x.id=="STMK03020")desc+=". Версия Stormakt 3020 для PlayStation 4.";
+        if(x.id=="JZEP01994")desc+=". Движок для платформера Jazz Jackrabbit.";
+        if(x.id=="PSYD00001")desc+=". Порт движка PlayStation Doom.";
         if(x.id=="JZEP01994"||x.id=="PSYD00001")desc+=". Нужны собственные игровые данные.";
         if(x.id=="PSYD00001")desc+=" Тестовая сборка.";
         if(!match(row,x.title+" "+info+" "+desc))continue;
-        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;
+        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;out.back().cover=packageCover(x.id);
     }
     std::set<S> seen;
     if(!packagesOnly)for(auto& x:data.discovered) {
@@ -147,7 +163,8 @@ std::vector<Row> UiModel::rows() const {
         desc+="  "+x.developer+" "+x.region+" "+x.license+" "+x.description+"  "+x.source;
         if(!match(row,x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
         if(!x.title_id.empty()&&!seen.insert(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type).second)continue;
-        out.emplace_back(x.title,"Описание  "+info,desc);
+        out.emplace_back(x.title,"Описание  "+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
+        out.back().cover=x.cover;
     }
     if(tab==Tab::Search){
         if(sort)std::stable_sort(out.begin()+1,out.end(),[&](const Row& a,const Row& b){

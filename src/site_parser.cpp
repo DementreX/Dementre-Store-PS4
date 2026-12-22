@@ -64,7 +64,18 @@ void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
     out.push_back(std::move(g));
 }
 bool game_type(json_object* j){if(!j||!json_object_is_type(j,json_type_object))return false;json_object* t=nullptr;if(!json_object_object_get_ex(j,"@type",&t)||!t)return false;auto match=[](json_object* v){if(!v||json_object_get_type(v)!=json_type_string)return false;S s=json_object_get_string(v);return s=="VideoGame"||s=="https://schema.org/VideoGame"||s=="http://schema.org/VideoGame";};if(json_object_get_type(t)==json_type_array){for(size_t i=0;i<json_object_array_length(t);++i)if(match(json_object_array_get_idx(t,i)))return true;return false;}return match(t);}
-void json_games(json_object* j,std::vector<GameMetadata>& out,const S& source,unsigned depth=0){if(!j||depth>32||out.size()>=500)return;if(json_object_get_type(j)==json_type_array){for(size_t i=0;i<json_object_array_length(j);++i)json_games(json_object_array_get_idx(j,i),out,source,depth+1);}else if(json_object_get_type(j)==json_type_object){if(game_type(j)){GameMetadata g;g.title=jstr(j,"name");g.description=jstr(j,"description");g.cover=jstr(j,"image");g.title_id=jstr(j,"identifier");g.version=jstr(j,"softwareVersion");g.category="GAME";add(out,std::move(g),source);}json_object_object_foreach(j,k,v){(void)k;json_games(v,out,source,depth+1);}}}
+S imageUrl(json_object* value){
+    if(json_object_is_type(value,json_type_array)){
+        for(size_t i=0;i<json_object_array_length(value);++i){
+            auto image=json_object_array_get_idx(value,i);
+            if(json_object_is_type(image,json_type_array))continue;
+            auto result=imageUrl(image);if(!result.empty())return result;
+        }
+    }
+    if(json_object_is_type(value,json_type_string))return clip(json_object_get_string(value));
+    auto result=jstr(value,"contentUrl");return result.empty()?jstr(value,"url"):result;
+}
+void json_games(json_object* j,std::vector<GameMetadata>& out,const S& source,unsigned depth=0){if(!j||depth>32||out.size()>=500)return;if(json_object_get_type(j)==json_type_array){for(size_t i=0;i<json_object_array_length(j);++i)json_games(json_object_array_get_idx(j,i),out,source,depth+1);}else if(json_object_get_type(j)==json_type_object){if(game_type(j)){GameMetadata g;g.title=jstr(j,"name");g.description=jstr(j,"description");g.cover=imageUrl(json_object_object_get(j,"image"));g.title_id=jstr(j,"identifier");g.version=jstr(j,"softwareVersion");g.category="GAME";add(out,std::move(g),source);}json_object_object_foreach(j,k,v){(void)k;json_games(v,out,source,depth+1);}}}
 void walk(xmlNode* n,std::vector<GameMetadata>& out,GameMetadata& page,const S& source,S& heading,S& doc_title,unsigned depth=0){if(depth>128)return;for(;n;n=n->next){if(n->type!=XML_ELEMENT_NODE)continue;if(tag(n,"meta")){S k=prop(n,"property");if(k.empty())k=prop(n,"name");S v=prop(n,"content");if(k=="og:title")page.title=v;else if(k=="og:description"||(k=="description"&&page.description.empty()))page.description=v;else if(k=="og:image")page.cover=v;}if(tag(n,"h1")&&heading.empty())heading=clip(content(n));if(tag(n,"title")&&doc_title.empty())doc_title=clip(content(n));S title=prop(n,"data-game-title");if(!title.empty()){GameMetadata g;g.title=title;g.description=prop(n,"data-description");g.cover=prop(n,"data-cover");g.title_id=prop(n,"data-title-id");g.version=prop(n,"data-version");g.min_fw=prop(n,"data-min-fw");g.category=prop(n,"data-category");g.vr=prop(n,"data-vr");g.developer=prop(n,"data-developer");g.region=prop(n,"data-region");g.package_type=prop(n,"data-package-type");add(out,std::move(g),source);}if(tag(n,"script")&&prop(n,"type")=="application/ld+json"){auto s=content(n);auto tok=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(32),json_tokener_free);if(tok){auto obj=std::unique_ptr<json_object,decltype(&json_object_put)>(json_tokener_parse_ex(tok.get(),s.data(),static_cast<int>(s.size())),json_object_put);if(json_tokener_get_error(tok.get())==json_tokener_success)json_games(obj.get(),out,source);}}walk(n->children,out,page,source,heading,doc_title,depth+1);}}
 }
 namespace {
@@ -157,12 +168,12 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  }
  check(!out.empty(),"no metadata found");return out;
 }
-SourceResponse fetch_metadata(const S& location,const S& etag){
+static SourceResponse fetchDocument(const S& location,const S& etag,bool poster){
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
     if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
 #ifdef DEMENTRE_ORBIS
-    if(dementre::platform::http::isFeed(location)){
+    if(!poster&&dementre::platform::http::isFeed(location)){
         if(auto r=dementre::platform::http::open(location,etag)){
             if(r->status==304&&!etag.empty())return {{},etag,true};
             check(r->status!=403&&r->status!=429,"Лимит запросов или отказ в доступе");
@@ -201,12 +212,15 @@ SourceResponse fetch_metadata(const S& location,const S& etag){
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
     check(status==200,"Сервер не вернул данные");
     char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);
-    check(type&&(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
+    check(type&&(poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
         S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
-        S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0),"Unsupported content type");
+        S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0)),"Unsupported content type");
     if(!doc.etag.empty()&&!dementre::platform::http::validTag(doc.etag))doc.etag.clear();
     return doc;
 }
 std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
  return parse_metadata(remote?fetch_metadata(location,"").bytes:local(location),location);
 }
+
+SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,false);}
+std::string fetchPoster(const S& url){return fetchDocument(url,"",true).bytes;}

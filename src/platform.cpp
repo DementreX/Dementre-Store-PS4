@@ -115,6 +115,11 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
 namespace storage {
 namespace {
 [[noreturn]] void error(const fs::path& path, int code) {
+    if(code==ENOENT
+#ifdef DEMENTRE_ORBIS
+       ||code==ORBIS_KERNEL_ERROR_ENOENT
+#endif
+    )throw std::runtime_error("Файл отсутствует: "+path.string());
     throw std::runtime_error(path.filename().string()+" (код "+std::to_string(code)+")");
 }
 struct File {

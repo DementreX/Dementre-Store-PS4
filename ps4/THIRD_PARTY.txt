@@ -1538,3 +1538,5 @@ Apache License
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+Poster decoding: stb_image v2.30, public domain alternative (see third_party/stb/stb_image.h).

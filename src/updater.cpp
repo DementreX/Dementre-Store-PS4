@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <regex>
+#include <sqlite3.h>
 #include <array>
 #include <iomanip>
 #include <sstream>
@@ -122,14 +123,15 @@ Curl connect(const S& url,long timeout,bool follow){
 void perform(CURL* c){auto rc=curl_easy_perform(c);long status=0;curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);if(status==404)throw std::runtime_error("GitHub release unavailable: repository is private or has no release");need(rc==CURLE_OK,curl_easy_strerror(rc));need(status==200,"Expected HTTP 200");}
 struct Buffer{S bytes;size_t limit;};
 size_t append(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Buffer*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.limit-x.bytes.size())return 0;try{x.bytes.append(p,n);return n;}catch(...){return 0;}}
-S get(const S& url,size_t limit,bool follow){
+S get(const S& url,size_t limit,bool follow,bool native=true){
 #ifdef DEMENTRE_ORBIS
- if(!follow)return platform::nativeMetadata(url,limit);
- if(auto r=platform::http::open(url)){
+ if(native&&!follow)return platform::nativeMetadata(url,limit);
+ if(native)if(auto r=platform::http::open(url)){
     if(r->status!=200)throw platform::NativeError("GitHub HTTP",r->status);
     return r->body(limit);
  }
 #endif
+ (void)native;
  initialize_network();
  Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}
 void validate_file(const fs::path& p,const Manifest& m){
@@ -174,27 +176,47 @@ std::string update_channel(const fs::path& root){
  auto value=read(path,12);need(value=="stable"||value=="beta"||value=="alpha","Неверный канал");
  return value;
 }
+class InvalidReleaseList : public std::runtime_error { using std::runtime_error::runtime_error; };
 std::string candidate(const S& bytes,const S& selected,const S& current){
- auto list=parse(bytes,json_type_array);S best=current;
- for(size_t i=0;i<json_object_array_length(list.get());++i){
-    auto* entry=json_object_array_get_idx(list.get(),i);
-    if(!json_object_is_type(entry,json_type_object))continue;
-    try{
-        if(json_object_get_boolean(field(entry,"draft",json_type_boolean)))continue;
-        auto tag=str(entry,"tag_name");
-        if(tag.front()!='v'||channel(tag)!=selected||version(tag)<=version(best))continue;
-        if(bool(json_object_get_boolean(field(entry,"prerelease",json_type_boolean)))!=(selected!="stable"))continue;
-        bool pkg=false,manifest=false,sig=false;
-        auto assets=field(entry,"assets",json_type_array);
-        for(size_t a=0;a<json_object_array_length(assets);++a){
-            auto* file=json_object_array_get_idx(assets,a);
-            if(!json_object_is_type(file,json_type_object))continue;
-            auto name=str(file,"name");
-            pkg|=name==filename;manifest|=name=="dementre-update.json";sig|=name=="dementre-update.sig";
-        }
-        if(pkg&&manifest&&sig)best=tag;
-    }catch(const std::runtime_error&){continue;}
+ // The release API includes long descriptions, uploader objects and large
+ // numeric IDs. Project only the fields used for discovery in SQLite JSON1.
+ need(!bytes.empty()&&bytes.size()<=1024*1024&&bytes.find('\0')==S::npos,"Некорректный размер списка релизов");
+ sqlite3* raw=nullptr;
+ int rc=sqlite3_open(":memory:",&raw);
+ std::unique_ptr<sqlite3,decltype(&sqlite3_close)> db(raw,sqlite3_close);
+ need(rc==SQLITE_OK,"Не удалось открыть обработчик списка релизов");
+ auto query=[&](const char* sql){
+     sqlite3_stmt* stmt=nullptr;
+     int result=sqlite3_prepare_v2(db.get(),sql,-1,&stmt,nullptr);
+     std::unique_ptr<sqlite3_stmt,decltype(&sqlite3_finalize)> q(stmt,sqlite3_finalize);
+     need(result==SQLITE_OK,"Недоступна обработка JSON SQLite");
+     need(sqlite3_bind_text(stmt,1,bytes.data(),int(bytes.size()),SQLITE_STATIC)==SQLITE_OK,"Ошибка чтения списка релизов");
+     return q;
+ };
+ auto valid=query("SELECT CASE WHEN json_valid(?1) THEN json_type(?1)='array' ELSE 0 END");
+ if(sqlite3_step(valid.get())!=SQLITE_ROW||!sqlite3_column_int(valid.get(),0))throw InvalidReleaseList("GitHub вернул некорректный список релизов");
+ auto rows=query(R"SQL(
+ SELECT r.value ->> '$.tag_name', json_type(r.value,'$.prerelease')
+ FROM json_each(?1) r
+ WHERE CASE WHEN r.type='object' THEN
+   json_type(r.value,'$.tag_name')='text' AND json_type(r.value,'$.draft')='false'
+   AND json_type(r.value,'$.assets')='array'
+   AND (SELECT count(DISTINCT a.value ->> '$.name') FROM json_each(r.value,'$.assets') a
+        WHERE CASE WHEN a.type='object' THEN a.value ->> '$.name' IN
+        ('Dementre-Store-PS4.pkg','dementre-update.json','dementre-update.sig') END)=3
+ END)SQL");
+ S best=current;
+ while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
+     auto pre=sqlite3_column_text(rows.get(),1);
+     if(!pre||S(reinterpret_cast<const char*>(pre))!=(selected=="stable"?"false":"true"))continue;
+     auto text=sqlite3_column_text(rows.get(),0);
+     if(!text||sqlite3_column_bytes(rows.get(),0)>32)continue;
+     S tag(reinterpret_cast<const char*>(text),sqlite3_column_bytes(rows.get(),0));
+     try{
+         if(!tag.empty()&&tag.front()=='v'&&channel(tag)==selected&&version(tag)>version(best))best=tag;
+     }catch(const std::runtime_error&){continue;}
  }
+ need(rc==SQLITE_DONE,"Ошибка чтения списка релизов GitHub");
  return best==current?S():best;
 }
 Result export_update(const fs::path& root,const S& firmware){
@@ -257,7 +279,16 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
           }
       }
   }
-  auto tag=candidate(get(api,1024*1024,false),selected,installed());
+  S tag;
+  try{tag=candidate(get(api,1024*1024,false),selected,installed());}
+  catch(const InvalidReleaseList&){
+#ifdef DEMENTRE_ORBIS
+      // Only retry discovery after a completed but unparsable system response.
+      tag=candidate(get(api,1024*1024,false,false),selected,installed());
+#else
+      throw;
+#endif
+  }
   if(tag.empty())return {true,"Новых подписанных обновлений нет"};
   if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
   auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);

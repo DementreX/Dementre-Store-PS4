@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "poster.hpp"
 #include "screen.hpp"
 #include "access.hpp"
 // Native SDL2 frontend with ScePad and an optional host smoke harness.
@@ -20,11 +21,11 @@
 using namespace dementre;
 namespace {
 using namespace dementre::display;
-void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_t first,size_t count){
+void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_t first,size_t count,int x=372){
  for(size_t i=0;i<count&&first+i<lines.size();++i)
-    text(r,372,y+26*int(i),lines[first+i],2,826,191,213,236);
+    text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
-void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer){
+void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster){
  SDL_SetRenderDrawColor(r,10,19,34,255);SDL_RenderClear(r);
  rect(r,0,0,1280,93,15,32,55);
  text(r,50,33,"DEMENTRE STORE",4,550);
@@ -49,12 +50,14 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     rect(r,338,160,888,399,19,41,70);
     paragraph(r,m.card->heading,190,0,2);
     text(r,372,265,m.card->subtitle,2,805,128,222,211);
-    paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage);
+    bool hasPoster=!m.card->cover.empty();
+    if(hasPoster&&!poster.draw(r,m.card->cover))text(r,365,364,poster.loading()?"Загрузка…":"Нет обложки",2,190);
+    paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage,hasPoster?578:372);
     if(m.card->pages()>1)
         text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
     bool available=!m.card->id.empty();
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
-    text(r,390,492,available?(m.cardJob()?"Перейти к загрузке":"Добавить в очередь"):
+    text(r,390,492,available?(m.cardJob()?"Перейти к загрузке":"Скачать"):
         "Нет разрешённого пакета. Доступно только описание",2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
@@ -87,7 +90,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"Н/Д")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
 }
-struct Work{Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
+struct Work{std::string queued;Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
 Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer,
              std::atomic<const char*>* probe,Log* log){
  Work w;
@@ -105,6 +108,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         return w;
     }
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
+    if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
     log->event("command-result",w.result.ok?0:-1);
     w.data=snapshot(root);
     log->event("snapshot");
@@ -171,6 +175,7 @@ int main(int argc,char** argv){try{
  if(!s.r||!fitScreen(s.r,screen))throw std::runtime_error(SDL_GetError());
  log.event("display-width",screen.width);log.event("display-height",screen.height);
  log.event("render-width",screen.renderWidth);log.event("render-height",screen.renderHeight);
+ Poster poster;
  Transfer transfer;std::string active;
  std::atomic<const char*> probe{nullptr};
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
@@ -225,6 +230,10 @@ int main(int argc,char** argv){try{
         if(transfer.transport!=Transport::None)
             log.event(transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
+        if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);
+            for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
+            start({"fetch",w.queued});
+        }
     }catch(const std::exception& e){m.finish({false,e.what()});log.event("failure",-1);}
   }
   if(close_requested&&!m.busy)break;
@@ -275,7 +284,8 @@ int main(int argc,char** argv){try{
   }
   m.logActive=log.active();
   if(dirty){visibleRows=m.rows();dirty=false;}
-  draw(s.r,m,visibleRows,transfer);
+  poster.update(s.r,m.card?m.card->cover:"");
+  draw(s.r,m,visibleRows,transfer,poster);
   if(smoke&&frames>=3)break;
   SDL_Delay(16);
  }
