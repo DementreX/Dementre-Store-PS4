@@ -266,6 +266,27 @@ std::vector<GameMetadata> crawlCatalog(const S& index,const PageReader& read){
     Doc doc(feed?xmlReadMemory(listing.data(),listing.size(),nullptr,nullptr,XML_PARSE_NONET):
         htmlReadMemory(listing.data(),listing.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING),xmlFreeDoc);
     check(bool(doc),"Ошибка страницы каталога");
+    // Torrent feeds often point <link> straight at a descriptor or a magnet.
+    // Read the item's public metadata without following that download URL.
+    auto torrents=selectNodes(doc.get(),"//*[local-name()='item'][*[local-name()='enclosure' and @type='application/x-bittorrent'] or *[local-name()='attr' and @name='infohash']]");
+    if(feed&&!torrents.empty()){
+        std::vector<GameMetadata> result;
+        for(auto* item:torrents){
+            GameMetadata game;
+            bool ps4=false;
+            for(auto* child=item->children;child;child=child->next){
+                if(tag(child,"title"))game.title=clip(content(child),300);
+                if(tag(child,"description"))game.description=clip(content(child));
+                if(tag(child,"category")&&clip(content(child))=="PS4")ps4=true;
+                if(tag(child,"attr")&&prop(child,"name")=="category"&&prop(child,"value")=="1180")ps4=true;
+            }
+            if(ps4)game.category="GAME";
+            add(result,std::move(game),index);
+            if(result.size()==500)break;
+        }
+        check(!result.empty(),"В RSS трекера нет названий");
+        return result;
+    }
     auto links=selectNodes(doc.get(),feed?"//*[local-name()='item']/*[local-name()='link'] | //*[local-name()='entry']/*[local-name()='link' and (not(@rel) or @rel='alternate')]":"//a[@data-game-card or @itemprop='url']");
     std::unordered_set<S> visited{index},keys;
     std::vector<GameMetadata> games;

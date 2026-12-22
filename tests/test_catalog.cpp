@@ -19,6 +19,12 @@ int main(int argc,char** argv){
         return "<html><title>Homebrew</title><meta name='description' content='Demo game'><a type='application/x-bittorrent' data-redistribution='allowed' data-sha256='"+digest+"' href='/demo.torrent'>Torrent</a></html>";
     });
     check(calls==2&&crawled.size()==1&&crawled[0].description=="Demo game"&&crawled[0].digest==digest&&crawled[0].torrent=="https://publisher.example/demo.torrent");
+    unsigned rssRequests=0;
+    auto tracker=crawlCatalog("https://publisher.example/rss",[&](const std::string&){
+        ++rssRequests;
+        return "<rss><channel><item><title>Demo PS4</title><category>PS4</category><description>Описание</description><link>https://publisher.example/file.torrent</link><enclosure type='application/x-bittorrent' url='https://publisher.example/file.torrent'/></item></channel></rss>";
+    });
+    check(rssRequests==1&&tracker.size()==1&&tracker.front().category=="GAME"&&tracker.front().torrent.empty());
     auto data=snapshot(path);
     check(data.prefs.syncMinutes==60&&data.sources.size()==1&&data.sources[0].enabled&&data.sources[0].syncDue);
     unsigned pages=0;
