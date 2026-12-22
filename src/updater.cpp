@@ -42,7 +42,17 @@ Json parse(const S& s,json_type type=json_type_object){
  need(bool(t),"JSON initialization failed");
  json_tokener_set_flags(t.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
  Json j(json_tokener_parse_ex(t.get(),s.data(),static_cast<int>(s.size())),json_object_put);
- need(j&&json_tokener_get_error(t.get())==json_tokener_success&&json_tokener_get_parse_end(t.get())==s.size()&&json_object_get_type(j.get())==type,"Invalid update JSON");return j;
+ const S source=type==json_type_array?"Список релизов GitHub":"Манифест обновления";
+ const auto end=json_tokener_get_parse_end(t.get());
+ if(s.empty())throw std::runtime_error(source+" пуст");
+ if(s.size()>=2&&static_cast<unsigned char>(s[0])==0x1f&&static_cast<unsigned char>(s[1])==0x8b)
+    throw std::runtime_error(source+" получен в формате gzip");
+ const auto first=s.find_first_not_of(" \t\n\r");
+ if(first!=S::npos&&s[first]=='<')throw std::runtime_error(source+" содержит HTML или XML");
+ need(j&&json_tokener_get_error(t.get())==json_tokener_success&&end==s.size(),
+      source+" содержит ошибку JSON на байте "+std::to_string(end)+" из "+std::to_string(s.size()));
+ need(json_object_get_type(j.get())==type,source+" имеет неверную структуру");
+ return j;
 }
 json_object* field(json_object* j,const char* k,json_type t){
  json_object* p=nullptr;need(json_object_object_get_ex(j,k,&p)&&p&&json_object_get_type(p)==t,S("Invalid update field: ")+k);return p;

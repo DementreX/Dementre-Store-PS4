@@ -196,6 +196,7 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
         checked(sceHttpSetResolveTimeOut(r->req,8000000),"DNS timeout");
         checked(sceHttpSetConnectTimeOut(r->req,12000000),"Connect timeout");
         checked(sceHttpSetSendTimeOut(r->req,12000000),"Send timeout");
+        if(rest)checked(sceHttpAddRequestHeader(r->req,"Accept-Encoding","identity",0),"HTTP encoding");
         if(rest)checked(sceHttpAddRequestHeader(r->req,"Accept","application/vnd.github+json",0),"HTTP Accept");
         if(!etag.empty())checked(sceHttpAddRequestHeader(r->req,"If-None-Match",etag.c_str(),0),"ETag");
         if(offset){
