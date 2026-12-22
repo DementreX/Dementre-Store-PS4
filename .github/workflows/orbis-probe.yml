@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.15']
+    tags: ['v0.7.0-alpha.16']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -31,6 +31,7 @@ jobs:
       - name: Native API validation
         run: |
           python3 tests/test_orbis_imports.py
+          python3 tests/test_cover_db.py
           python3 tools/native_api.py > openorbis.json
       - name: Target dependencies
         run: |
@@ -109,7 +110,7 @@ jobs:
             build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.15'
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.16'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -14,7 +14,7 @@ out = root/("inventory-package" if probe else "package")
 out.mkdir(exist_ok=True)
 title = "DMTR00701" if probe else "DMTR00700"
 cid = "IV0000-"+title+"_00-DEMENTRESTORE000"
-version = "01.03" if probe else "01.14"
+version = "01.03" if probe else "01.15"
 def check(ok, message):
     if not ok:
         sys.exit(message)
@@ -61,6 +61,10 @@ files = {"eboot.bin":store/"eboot.bin","sce_sys/icon0.png":Path("ps4/icon0.png")
 for name in ("ps4-games.jsonl","homebrew.json","homebrew.sig","homebrew.pem"):
     files[name]=Path("catalog")/name
 subprocess.run("openssl pkeyutl -verify -pubin -inkey catalog/homebrew.pem -rawin -in catalog/homebrew.json -sigfile catalog/homebrew.sig".split(),check=True)
+if not probe:
+    for i in range(32):
+        name=f"covers{i}.db"
+        files[name]=Path("catalog/covers")/name
 if probe:
     files={k:v for k,v in files.items() if k=="eboot.bin" or k.startswith(("sce_sys/","sce_module/"))}
 files["THIRD_PARTY.txt"]=Path("ps4/THIRD_PARTY.txt")
