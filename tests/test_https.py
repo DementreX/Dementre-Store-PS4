@@ -1,8 +1,19 @@
 import sqlite3,hashlib,http.server,json,os,pathlib,ssl,subprocess,sys,tempfile,threading
 exe=sys.argv[1]
 payload=b'\x7fCNT'+b'TEST ONLY - NOT INSTALLABLE'*2048
+torrent=b'd4:infod6:lengthi1e4:name4:demo12:piece lengthi16384e6:pieces20:'+hashlib.sha1(b'x').digest()+b'ee'
+torrent_digest=hashlib.sha256(torrent).hexdigest()
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ('/feed','/game','/descriptor'):
+            pages={
+                '/feed':('application/rss+xml',b'<rss><channel><item><link>/game</link></item></channel></rss>'),
+                '/game':('text/html',f'<title>Fixture Game</title><a type="application/x-bittorrent" data-redistribution="allowed" data-sha256="{torrent_digest}" href="/descriptor">Download</a>'.encode()),
+                '/descriptor':('application/x-bittorrent',torrent)
+            }
+            mime,body=pages[self.path]
+            self.send_response(200);self.send_header('Content-Type',mime)
+            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
         if self.path=='/interrupted':
             header=self.headers.get('Range')
             start=int(header[6:-1]) if header else 0
@@ -62,6 +73,13 @@ with tempfile.TemporaryDirectory() as t:
             assert (r.returncode==0)==ok,(a,r.stdout,r.stderr)
             return r.stdout
         base=f'https://localhost:{srv.server_port}'
+        run('source-add','publisher','crawl',base+'/feed')
+        run('source-sync','publisher')
+        assert 'Fixture Game' in run('discovered')
+        run('torrent-file',torrent_digest)
+        assert (root/'torrents'/(torrent_digest+'.torrent')).read_bytes()==torrent
+        run('source-enable','publisher','0')
+        run('torrent-file',torrent_digest,ok=False)
         rows=[]
         for name,path in [('good','ok'),('redirect','redirect'),('short','short'),('large','large'),('wrong','wrong'),('downgrade','downgrade'),('missing','missing'),('untrusted','ok'),('hostname','ok')]:
             url=(base.replace('localhost','127.0.0.1') if name=='hostname' else base)+'/'+path

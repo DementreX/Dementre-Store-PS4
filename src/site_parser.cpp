@@ -244,7 +244,13 @@ std::vector<xmlNode*> selectNodes(xmlDoc* doc,const char* expression){
 S origin(const S& address){
     if(address.rfind("https://",0)!=0||address.find_first_of("\\ \r\n\t")!=S::npos)return {};
     auto host=address.substr(8,address.find_first_of("/?#",8)-8);
-    if(host.empty()||host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=S::npos)return {};
+    auto colon=host.find(':');
+    auto name=host.substr(0,colon);
+    if(colon!=S::npos){
+        auto port=host.substr(colon+1);
+        if(port.empty()||port.size()>5||port.find_first_not_of("0123456789")!=S::npos||std::stoi(port)>65535)return {};
+    }
+    if(name.empty()||name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=S::npos)return {};
     return "https://"+host;
 }
 }
