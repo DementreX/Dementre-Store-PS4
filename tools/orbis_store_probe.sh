@@ -14,7 +14,7 @@ for lib in "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a"
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.5"
+version="$version-alpha.6"
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
