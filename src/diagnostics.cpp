@@ -74,7 +74,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "tls_ca","ca_bundle","update_key","https","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
-            "fetch-sce","fetch-curl","worker-sce","worker-fallback","mode-start","mode-applied","mode-verified","mode-unconfirmed",
+            "fetch-sce","fetch-curl","diag-enter","diag-services","diag-network","diag-rotate","diag-save","worker-sce","worker-fallback","mode-start","mode-applied","mode-verified","mode-unconfirmed",
             "mode-parent","mode-root","mode-read","mode-open","mode-stat","mode-record","mode-change",
             "mode-verify","mode-budget","mode-memory","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};
@@ -114,12 +114,14 @@ std::string statusRu(const std::string& status) {
 std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Device device,
                                 const ProbeStarted& started,Log* log) {
     using namespace std::chrono;
+    if(log)log->event("diag-enter");
     std::vector<ReportRow> results;
     Json doc(json_object_new_object(),json_object_put);
     auto* rows=json_object_new_array();
     json_object_object_add(doc.get(),"tests",rows);
     auto* services=json_object_new_array();
     json_object_object_add(doc.get(),"services",services);
+    if(log)log->event("diag-services");
     for(const auto& service:platform::services(device.pad,device.sdlPad,device.video)) {
         auto* j=json_object_new_object();
         field(j,"id",service.name);field(j,"backend",platform::label(service.backend));
@@ -133,6 +135,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     field(worker,"reason",device.workerError?"Не удалось запустить системный поток":"");
     json_object_object_add(worker,"code",json_object_new_int(device.workerError));
     json_object_array_add(services,worker);
+    if(log)log->event("diag-network");
     auto sys=platform::currentNetwork();
 #ifdef DEMENTRE_ORBIS
     field(doc.get(),"target","orbis");
@@ -179,9 +182,11 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         // A native fault can terminate the process before the next C++ statement.
         // Publish only completed results and the next step, never a speculative PASS.
         if(results.empty()){
+            if(log)log->event("diag-rotate");
             io::directory(directory);
             if(io::exists(report))io::replace(directory/"diagnostics.previous.json",io::read(report,limit));
         }
+        if(results.empty()&&log)log->event("diag-save");
         field(doc.get(),"active_test",id);
         save();
         if(log)log->event(id);
