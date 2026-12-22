@@ -11,6 +11,7 @@ struct Discovery {std::string title,title_id,version,firmware,source,description
 struct Job {
     std::string id,title,state,error,kind;
     uint64_t size=0,saved=0;
+    std::string sourceUrl{};
 };
 struct Source {std::string name,kind,location,last_sync,error; bool enabled=false,syncDue=false;};
 struct Preferences {
@@ -22,7 +23,7 @@ struct Inventory {
     int64_t unixTime=0;
 };
 struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
-struct Result {bool ok=false; std::string message;};
+struct Result {bool ok=false; std::string message,queued{};};
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);
 Snapshot snapshot(const std::filesystem::path& root);

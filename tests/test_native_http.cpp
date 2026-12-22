@@ -44,6 +44,9 @@ struct Stream : http::Response {
 int main(){
     const std::string torrent="https://love-games1.net/_ld/194/19458_-PS4-The_Exit_8.torrent";
     check(http::isCatalogTorrent(torrent));
+    const std::string counter="https://love-games1.net/load/0-0-0-19458-20";
+    check(http::isCatalogReference(counter)&&!http::isCatalogReference(counter+"?x")&&
+          !http::isCatalogReference("https://love-games1.net/load/0-0-0-a-20"));
     for(auto invalid:{torrent+"?abc",torrent+"/../a.torrent",torrent+"#other",
                       std::string("https://love-games1.net.example/_ld/194/a.torrent"),
                       std::string("https://love-games1.net/_ld/../a.torrent"),

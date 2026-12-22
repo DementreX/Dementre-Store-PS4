@@ -1,4 +1,5 @@
 #include "ui_model.hpp"
+#include "site_parser.hpp"
 #include <map>
 #include "text.hpp"
 #include <algorithm>
@@ -88,8 +89,11 @@ Card::Card(const Row& row):Row(row),heading(wrap(title)),body(wrap(details,cover
     }
 }
 std::optional<size_t> UiModel::cardJob()const{
-    if(card&&(!card->id.empty()||!card->digest.empty()))
-        for(size_t i=0;i<data.jobs.size();++i)if(data.jobs[i].id==((!card->id.empty()&&(card->choices.empty()||card->choices[card->choice].url==card->primaryUrl))?card->id:"bt-"+card->digest))return i;
+    if(!card)return {};
+    S url=card->choices.empty()?"":card->choices[card->choice].url;
+    S id=(!card->id.empty()&&(url.empty()||url==card->primaryUrl))?card->id:"bt-"+card->digest;
+    for(size_t i=0;i<data.jobs.size();++i)
+        if(data.jobs[i].id==id||(!url.empty()&&data.jobs[i].sourceUrl==url))return i;
     return {};
 }
 std::vector<Row> UiModel::rows() const {
@@ -104,10 +108,14 @@ std::vector<Row> UiModel::rows() const {
  switch(tab){
  case Tab::Home:{
     auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
-    out={{"Игры PlayStation 4","Пакетов в каталоге  "+std::to_string(data.games.size()),"Открыть список игр"},
+    size_t games=data.games.size(),torrents=0;
+    for(const auto& item:data.discovered)if(section(Tab::Games,item.category,item.vr)){
+        ++games;torrents+=item.choices.size();
+    }
+    out={{"Игры PlayStation 4","Карточек  "+std::to_string(games)+"   Раздач  "+std::to_string(torrents),"Открыть список игр"},
          {"Игры PS VR","Обязательная и дополнительная поддержка"},
          {"Утилиты","Приложения и инструменты"},
-         {"Поиск по всем записям","Справочных карточек  "+std::to_string(data.discovered.size()),"Включая записи без категории"},
+         {"Поиск по всем записям","Карточек  "+std::to_string(data.games.size()+data.discovered.size()),"Включая записи без категории"},
          {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
          {"Источники","Подключено пользователем  "+std::to_string(active),"Встроенный каталог доступен без сети"},
          {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,"GitHub Releases"}};
@@ -154,15 +162,21 @@ std::vector<Row> UiModel::rows() const {
             seen.emplace(x.id+"||"+x.version+"|",out.size()-1);
         }
     }
-    if(!packagesOnly)for(auto& x:data.discovered) {
+    for(auto& x:data.discovered) {
         size_t row=next++;
+        if(packagesOnly&&x.choices.empty())continue;
         if(!accept(x.category,x.vr,x.firmware,x.source,x.region))continue;
         auto info=meta(x.title_id,x.version,x.firmware);
         S desc=category(x.category,x.vr);
         desc+="  "+x.developer+" "+x.region+" "+x.license+" "+x.description+"  "+x.source;
         if(!match(row,x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
         if(!x.title_id.empty()){
-            auto slot=seen.emplace(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type,out.size());
+            auto key=x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type;
+            auto existing=seen.find(key);
+            // The index already merges mirrors. Some unrelated ports share a disc ID.
+            if(existing!=seen.end()&&x.source==projectCatalog&&out[existing->second].title!=x.title)
+                key+="|"+x.title;
+            auto slot=seen.emplace(key,out.size());
             if(!slot.second){
                 auto& row=out[slot.first->second];
                 for(const auto& choice:x.choices)addTorrentChoice(row.choices,choice);
@@ -170,7 +184,7 @@ std::vector<Row> UiModel::rows() const {
                 continue;
             }
         }
-        out.emplace_back(x.title,"Описание  "+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
+        out.emplace_back(x.title,(x.choices.empty()?"Описание  ":"Торрент  ")+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
         out.back().cover=x.cover;out.back().choices=x.choices;out.back().digest=x.choices.empty()?x.digest:x.choices.front().digest;
     }
     if(tab==Tab::Search){
@@ -186,14 +200,14 @@ std::vector<Row> UiModel::rows() const {
  }
  case Tab::Queue:
     for(const auto& x:data.jobs){
-        S info=x.id+"  "+state(x.state);
+        S info=(x.kind=="descriptor"?"":x.id+"  ")+state(x.state);
         if(x.kind=="https")info+="  HTTPS";
-        else if(x.kind=="magnet"||x.kind=="torrent")info+="  BitTorrent";
+        else if(x.kind=="magnet"||x.kind=="torrent"||x.kind=="descriptor")info+="  BitTorrent";
         if(x.size){
             if(x.saved)info+="  "+std::to_string(int(100.0*x.saved/x.size))+"%  "+std::to_string(x.saved/1024)+" /";
             info+=" "+std::to_string(x.size/1024)+" КиБ";
         }
-        S detail=x.state=="verified"?"PKG проверен. Системная установка не подтверждена":
+        S detail=x.state=="verified"&&x.kind=="descriptor"?"PKG сохранён в /data/DementreStore/preview/packages":x.state=="verified"?"PKG проверен. Системная установка не подтверждена":
                  x.state=="paused"?"Крест - продолжить загрузку":"Крест - загрузить";
         out.emplace_back(x.title,info,x.error.empty()?detail:x.error,x.id);
     }
@@ -212,7 +226,7 @@ std::vector<Row> UiModel::rows() const {
     }else out.emplace_back("Нет результатов проверки","Отдельная диагностика Inventory Test","Проверенный файл не означает установку");
     break;
  case Tab::Sources:
-    out.emplace_back("Индекс PS4 на GitHub","Встроенный источник описаний","Обновить без изменения списка пакетов");
+    out.emplace_back("Индекс PS4 на GitHub","Карточки игр и раздачи","Обновить описания, обложки и ссылки на торренты");
     for(auto& x:data.sources)out.emplace_back(x.name,x.enabled?"Включён":"Отключён",x.error.empty()?x.last_sync:x.error,x.name);
     out.emplace_back("Добавить проект GitHub","Введите владелец/проект","Только данные релизов. Загрузка файлов не включается");
     out.emplace_back("Добавить обход каталога","Введите домен и путь к RSS, Atom или HTML","Для источника, разрешающего автоматический сбор");
@@ -374,12 +388,12 @@ std::optional<Command> UiModel::input(Input k){
         card->digest=card->choices[card->choice].digest;
         return {};
     }
-    if(!busy&&!card->digest.empty()&&(k==Input::Secondary||(k==Input::Confirm&&card->descriptorOnly()))){
+    if(!busy&&card->hasTorrent()&&k==Input::Secondary){
         if(!card->choices.empty())return Command{"torrent-file",card->digest,card->choices[card->choice].url};
         return Command{"torrent-file",card->digest};
     }
     if(k==Input::Confirm&&!busy){
-        if(!card->digest.empty()){
+        if(card->hasTorrent()){
             if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
             if(!card->id.empty()&&(card->choices.empty()||card->choices[card->choice].url==card->primaryUrl))return Command{"torrent-pkg",card->digest,card->id,firmware};
             if(!card->choices.empty())return Command{"torrent-pkg",card->digest,card->choices[card->choice].url};
@@ -433,6 +447,7 @@ std::optional<Command> UiModel::input(Input k){
     auto& j=data.jobs[selected];
     if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"||j.state=="paused"))return Command{"fetch",j.id};
     if(k==Input::Confirm&&j.state=="verified"){
+        if(j.kind=="descriptor"){status="Файл сохранён в /data/DementreStore/preview/packages";return {};}
         exportId=j.id;status="Скопировать "+j.id+" в /data/pkg для установки через GoldHEN?";
     }
     if(k==Input::Secondary)return Command{"remove",j.id};
@@ -484,8 +499,7 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
-    S action=card->descriptorOnly()?"Крест - скачать .torrent":
-        !card->digest.empty()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
+    S action=cardJob()?"Крест - к загрузке":card->hasTorrent()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }
@@ -498,6 +512,7 @@ S UiModel::actions()const{
     if(selected<data.jobs.size()){
         const auto& job=data.jobs[selected];
         if(job.state=="paused")return "Крест - продолжить   Квадрат - удалить частичную загрузку";
+        if(job.state=="verified"&&job.kind=="descriptor")return "Крест - папка файла   Квадрат - убрать из очереди";
         if(job.state=="verified")return "Крест - передать в /data/pkg   Квадрат - убрать из очереди";
     }
     return "Крест - загрузить   Квадрат - убрать из очереди";

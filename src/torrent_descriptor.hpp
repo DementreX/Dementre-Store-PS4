@@ -1,5 +1,6 @@
 #pragma once
 #include <openssl/evp.h>
+#include "platform.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -14,7 +15,14 @@
 namespace dementre {
 struct TorrentPackage {
     std::string name,pieces,seed;
-    uint64_t size=0,pieceSize=0;
+    uint64_t size=0,pieceSize=0,total=0,start=0;
+    bool multi=false,privateTorrent=false;
+    std::string infoHash;
+    size_t first()const{return start/pieceSize;}
+    size_t last()const{return (start+size-1)/pieceSize;}
+    uint64_t pieceBytes(size_t i)const{return std::min(pieceSize,total-i*pieceSize);}
+    size_t prefix()const{return start%pieceSize;}
+    size_t suffix()const{return last()*pieceSize+pieceBytes(last())-start-size;}
 };
 
 // Read bencoded values directly from a bounded descriptor, without allocating
@@ -48,6 +56,44 @@ class DescriptorReader {
         }else if(c=='i'){take('i');if(front()=='-')take('-');number('e');}
         else bytes();
     }
+    void fileList(TorrentPackage& pkg){
+        need(!pkg.multi&&!pkg.size);
+        pkg.multi=true;
+        take('l');
+        size_t count=0;
+        while(front()!='e'){
+            need(++count<=8192);
+            take('d');
+            uint64_t length=0;
+            bool gotSize=false,regular=true;
+            std::string_view leaf;
+            while(front()!='e'){
+                auto key=bytes();
+                if(key=="length"){need(!gotSize);gotSize=true;length=integer();}
+                else if(key=="path"){
+                    need(leaf.empty());
+                    take('l');
+                    while(front()!='e'){
+                        leaf=bytes();
+                        need(!leaf.empty()&&leaf.size()<=1024&&leaf!="."&&leaf!=".."&&
+                             leaf.find_first_of("/\\")==leaf.npos&&leaf.find('\0')==leaf.npos);
+                    }
+                    take('e');
+                }else if(key=="attr")regular=bytes().find_first_of("pl")==std::string_view::npos;
+                else skip(0);
+            }
+            take('e');
+            need(gotSize&&!leaf.empty()&&length<=uint64_t(INT64_MAX)-pkg.total);
+            // Never use a peer-supplied path. Prefer the largest package, not the first entry.
+            if(regular&&length>pkg.size&&leaf.size()>4&&
+               (leaf.substr(leaf.size()-4)==".pkg"||leaf.substr(leaf.size()-4)==".PKG")){
+                pkg.start=pkg.total;pkg.size=length;
+            }
+            pkg.total+=length;
+        }
+        take('e');
+        if(pkg.size<4)throw std::runtime_error("В раздаче нет PKG");
+    }
     static bool usableSeed(std::string_view url){
         return url.size()<=4096&&url.substr(0,8)=="https://"&&url.size()>8&&
             url.find_first_of("\r\n\t \\") == url.npos&&url.find('\0')==url.npos;
@@ -60,17 +106,23 @@ public:
         while(front()!='e'){
             auto key=bytes();
             if(key=="info"){
-                need(!info);info=true;take('d');
+                need(!info);info=true;
+                auto raw=input;
+                take('d');
                 while(front()!='e'){
                     auto k=bytes();
-                    if(k=="length"){need(!pkg.size);pkg.size=integer();need(pkg.size>=4&&pkg.size<=uint64_t(INT64_MAX));}
+                    if(k=="length"){need(!pkg.size&&!pkg.multi);pkg.size=integer();need(pkg.size>=4&&pkg.size<=uint64_t(INT64_MAX));}
                     else if(k=="piece length"){need(!pkg.pieceSize);pkg.pieceSize=integer();need(pkg.pieceSize>0&&pkg.pieceSize<=64*1024*1024);}
-                    else if(k=="name"){need(pkg.name.empty());auto name=bytes();need(name.size()>4&&name.size()<=255);pkg.name=name;}
+                    else if(k=="name"){need(pkg.name.empty());auto name=bytes();need(!name.empty()&&name.size()<=255);pkg.name=name;}
                     else if(k=="pieces"){need(pkg.pieces.empty());auto pieces=bytes();need(!pieces.empty());pkg.pieces=pieces;}
-                    else if(k=="files")throw std::runtime_error("Ожидается раздача с одним PKG");
+                    else if(k=="files")fileList(pkg);
+                    else if(k=="private")pkg.privateTorrent=integer()!=0;
                     else skip(0);
                 }
                 take('e');
+                unsigned char hash[20];unsigned len=0;
+                need(EVP_Digest(raw.data(),raw.size()-input.size(),hash,&len,EVP_sha1(),nullptr)==1&&len==20);
+                pkg.infoHash.assign(reinterpret_cast<char*>(hash),len);
             }else if(key=="url-list"){
                 need(!seeds);seeds=true;
                 auto seed=[&](){auto url=bytes();if(pkg.seed.empty()&&usableSeed(url))pkg.seed=url;};
@@ -78,9 +130,14 @@ public:
             }else skip(0);
         }
         take('e');need(input.empty()&&info&&pkg.size&&pkg.pieceSize);
-        need(pkg.pieces.size()%20==0&&pkg.pieces.size()/20==1+(pkg.size-1)/pkg.pieceSize);
-        need(pkg.name.size()>4&&pkg.name.substr(pkg.name.size()-4)==".pkg"&&pkg.name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_. ()")==pkg.name.npos);
+        if(!pkg.multi)pkg.total=pkg.size;
+        need(pkg.pieces.size()%20==0&&pkg.pieces.size()/20==1+(pkg.total-1)/pkg.pieceSize);
+        if(pkg.multi){pkg.seed.clear();return pkg;}
+        need(pkg.name.size()>4&&pkg.name.find_first_of("/\\")==std::string::npos&&pkg.name.find('\0')==std::string::npos);
+        auto ext=pkg.name.substr(pkg.name.size()-4);
+        need(ext==".pkg"||ext==".PKG");
         if(!pkg.seed.empty()&&pkg.seed.back()=='/'){
+            need(pkg.name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_. ()")==pkg.name.npos);
             for(char c:pkg.name)pkg.seed+=c==' '?"%20":std::string(1,c);
         }
         return pkg;
@@ -92,17 +149,28 @@ inline void verifyTorrentPieces(const std::filesystem::path& path,const TorrentP
     std::vector<char> buf(64*1024);
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
     uint64_t remaining=pkg.size;
-    for(size_t i=0;i<pkg.pieces.size();i+=20){
-        auto left=std::min(remaining,pkg.pieceSize);remaining-=left;
+    // Boundary pieces can include bytes from neighbouring files. Retain only
+    // these fragments under internal names for re-verification on restart.
+    auto edge=[&](const char* side,size_t n){
+        if(!n)return;
+        auto file=path.parent_path()/(path.stem().string()+side);
+        auto data=platform::storage::read(file,n);
+        if(data.size()!=n||EVP_DigestUpdate(ctx.get(),data.data(),n)!=1)
+            throw std::runtime_error("Ошибка граничной части");
+    };
+    for(size_t index=pkg.first();index<=pkg.last();++index){
+        auto left=std::min(remaining,pkg.pieceBytes(index)-(index==pkg.first()?pkg.prefix():0));remaining-=left;
         if(!ctx||EVP_DigestInit_ex(ctx.get(),EVP_sha1(),nullptr)!=1)throw std::runtime_error("Ошибка SHA-1");
+        if(index==pkg.first())edge(".prefix",pkg.prefix());
         while(left){
             auto n=std::min<uint64_t>(left,buf.size());
             if(!in.read(buf.data(),n)||EVP_DigestUpdate(ctx.get(),buf.data(),n)!=1)throw std::runtime_error("Ошибка чтения PKG");
             left-=n;
         }
+        if(index==pkg.last())edge(".suffix",pkg.suffix());
         unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
         if(EVP_DigestFinal_ex(ctx.get(),digest,&n)!=1||n!=20||
-           std::string_view(reinterpret_cast<char*>(digest),20)!=std::string_view(pkg.pieces).substr(i,20))
+           std::string_view(reinterpret_cast<char*>(digest),20)!=std::string_view(pkg.pieces).substr(index*20,20))
             throw std::runtime_error("PKG не совпадает с торрентом");
     }
 }

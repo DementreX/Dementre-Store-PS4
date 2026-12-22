@@ -3,9 +3,11 @@
 #include <string>
 #include <vector>
 inline constexpr char projectCatalog[]="Dementre PS4";
+inline constexpr size_t projectLimit=6*1024*1024;
 struct GameMetadata {
     std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;std::vector<TorrentChoice> choices;
 };
+std::vector<GameMetadata> parseProject(const std::string& data);
 std::vector<GameMetadata> parse_site(const std::string& location, bool remote);
 std::vector<GameMetadata> parse_metadata(const std::string& bytes,const std::string& location);
 

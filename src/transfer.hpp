@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <string>
 namespace dementre {
-enum class Transport {None,Orbis,Curl};
+enum class Transport {None,Orbis,Curl,Peer};
 struct Transfer {
     std::atomic<Transport> transport{Transport::None};
     std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};

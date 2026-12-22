@@ -40,9 +40,9 @@ int main(){try{
     check(choose.input(Input::Confirm)==Command{"torrent-pkg","digest2","https://b.example/two"},"selected torrent");
     choose.input(Input::Left);
     check(choose.input(Input::Secondary)==Command{"torrent-file","digest1","https://a.example/one"},"selected descriptor only");
-    choose.card->choices[1].descriptorOnly=true;
+    choose.card->choices[1].digest.clear();
     choose.input(Input::Right);
-    check(choose.input(Input::Confirm)==Command{"torrent-file","digest2","https://b.example/two"},"descriptor-only variant");
+    check(choose.input(Input::Confirm)==Command{"torrent-pkg","","https://b.example/two"},"resolve on selection");
     choose.input(Input::Left);
     check(choose.input(Input::Confirm)==Command{"torrent-pkg","digest1","https://a.example/one"},"return to PKG variant");
  }

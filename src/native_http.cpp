@@ -36,6 +36,13 @@ bool isFeed(View url){
        url.substr(url.size()-suffix.size())!=suffix)return false;
     return project(url.substr(api.size(),url.size()-api.size()-suffix.size()));
 }
+bool isCatalogReference(View url){
+    constexpr View origin="https://love-games1.net/load/0-0-0-";
+    if(!prefix(url,origin))return false;
+    url.remove_prefix(origin.size());
+    return url.size()>3&&url.size()<=12&&url.substr(url.size()-3)=="-20"&&
+           url.substr(0,url.size()-3).find_first_not_of("0123456789")==View::npos;
+}
 bool isCatalogTorrent(View url){
     constexpr View origin="https://love-games1.net/_ld/";
     constexpr View suffix=".torrent";
@@ -174,7 +181,7 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
 #ifdef DEMENTRE_ORBIS
     const bool file=isReleaseFile(url),feed=isFeed(url);
     const bool fixed=fixedOrigin&&endpoints::allowed(url)&&etag.empty()&&!offset;
-    if((!fixed&&!file&&!feed&&!isCatalogTorrent(url))||(offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
+    if((!fixed&&!file&&!feed&&!isCatalogTorrent(url)&&!isCatalogReference(url))||(offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
     const bool rest=prefix(url,api);
     if(rest){
         auto left=resumeApi.load()-monotonicSeconds();

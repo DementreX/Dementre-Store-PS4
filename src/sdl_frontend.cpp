@@ -62,12 +62,11 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     }
     if(m.card->pages()>1)
         text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
-    bool available=!m.card->id.empty()||!m.card->digest.empty();
+    bool available=!m.card->id.empty()||m.card->hasTorrent();
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
     const char* label=!available?"Нет разрешённого пакета. Доступно только описание":
-        m.card->descriptorOnly()?"Скачать .torrent":
         m.cardJob()?"Перейти к загрузке":
-        !m.card->digest.empty()?"Скачать PKG из раздачи":"Скачать";
+        m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
     text(r,390,492,label,2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);
@@ -118,7 +117,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         return w;
     }
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
-    if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=args.size()==4?args.at(2):"bt-"+args.at(1);
+    if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
     log->event("command-result",w.result.ok?0:-1);
     w.data=snapshot(root);
@@ -239,7 +238,7 @@ int main(int argc,char** argv){try{
         }
         if(w.result.ok&&w.result.message=="Completed"&&!active.empty()&&transfer.pause)w.result.message="Загрузка остановлена";
         if(transfer.transport!=Transport::None)
-            log.event(transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
+            log.event(transfer.transport==Transport::Peer?"fetch-peer":transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
         if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);
             for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
@@ -258,8 +257,8 @@ int main(int argc,char** argv){try{
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     auto total=transfer.total.load(),peers=transfer.peers.load();
-    auto backend=transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
-    m.status=backend+active+" "+std::to_string(int(100.0*b/total))+"%  "+
+    auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
+    m.status=backend+(transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
        std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
     if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
     if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";

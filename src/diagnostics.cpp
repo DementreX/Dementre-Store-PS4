@@ -67,14 +67,14 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={"all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
-            "export-pkg","source-sync","crawl-source","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
+            "export-pkg","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-auto-stage","command-result","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","permissions","space","space-open","space-stat","space-data","sqlite","catalog","search","parser","entropy","network","dns",
             "tls_ca","ca_bundle","update_key","https","github","torrent","installer","installed_apps","sleep",
             "http_init","http_template","http_connect","http_send","http_status","http_read","http_close",
             "ca_read","ca_digest","ca_parse","ca_store","ca_free",
-            "fetch-sce","fetch-curl","diag-enter","diag-services","diag-network","diag-rotate","diag-save","worker-sce","worker-fallback","mode-start","mode-applied","mode-verified","mode-unconfirmed",
+            "fetch-sce","fetch-peer","fetch-curl","diag-enter","diag-services","diag-network","diag-rotate","diag-save","worker-sce","worker-fallback","mode-start","mode-applied","mode-verified","mode-unconfirmed",
             "mode-parent","mode-root","mode-read","mode-open","mode-stat","mode-record","mode-change",
             "mode-verify","mode-budget","mode-memory","mode-errors","mode-skipped","mode-code",
             "display-width","display-height","render-width","render-height"};

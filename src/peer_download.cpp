@@ -1,0 +1,356 @@
+#include "peer_download.hpp"
+#include <openssl/rand.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <map>
+#include <set>
+#include <thread>
+#ifdef DEMENTRE_ORBIS
+#include <orbis/Net.h>
+#else
+#include <netdb.h>
+#endif
+
+namespace dementre {
+namespace {
+namespace io=platform::storage;
+using S=std::string;
+using View=std::string_view;
+using Clock=std::chrono::steady_clock;
+using namespace std::chrono_literals;
+struct BadPeer{};
+struct Stopped{};
+void expect(bool ok){if(!ok)throw BadPeer{};}
+void check(const Transfer& p){if(p.pause||p.cancel)throw Stopped{};}
+S nonce(size_t n){
+    S result(n,0);
+    if(RAND_bytes(reinterpret_cast<unsigned char*>(result.data()),n)!=1)
+        throw std::runtime_error("Не удалось получить случайные данные для P2P");
+    return result;
+}
+struct Socket {
+    int fd;
+    explicit Socket(int type):fd(::socket(AF_INET,type,0)){
+        if(fd<0)throw std::runtime_error("Ошибка сокета P2P");
+        int flags=fcntl(fd,F_GETFL,0);
+        if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0){
+            ::close(fd);throw std::runtime_error("Нет неблокирующего режима P2P");
+        }
+    }
+    Socket(const Socket&)=delete;
+    ~Socket(){::close(fd);}
+};
+using Address=sockaddr_in;
+Address address(uint32_t ip,uint16_t port){
+    Address a{};
+#ifdef DEMENTRE_ORBIS
+    a.sin_len=sizeof(a);
+#endif
+    a.sin_family=AF_INET;a.sin_addr.s_addr=ip;a.sin_port=port;
+    return a;
+}
+bool same(Address a,Address b){
+    return a.sin_addr.s_addr==b.sin_addr.s_addr&&a.sin_port==b.sin_port;
+}
+bool publicNode(Address a){
+    auto ip=ntohl(a.sin_addr.s_addr);
+    unsigned first=ip>>24,second=(ip>>16)&255;
+    return ntohs(a.sin_port)>=1024&&first>0&&first<224&&first!=127&&first!=10&&
+        !(first==169&&second==254)&&!(first==172&&second>=16&&second<=31)&&
+        !(first==192&&(second==168||second==0))&&!(first==100&&second>=64&&second<128)&&
+        !(first==198&&(second==18||second==19));
+}
+uint32_t resolve(const char* host){
+#ifdef DEMENTRE_ORBIS
+    int pool=sceNetPoolCreate("DementreP2P",128*1024,0);
+    if(pool<0)return 0;
+    int resolver=sceNetResolverCreate("DementreP2P",pool,0);
+    OrbisNetInAddr addr{};
+    bool ok=resolver>=0&&sceNetResolverStartNtoa(resolver,host,&addr,0,1,0)>=0;
+    if(resolver>=0)sceNetResolverDestroy(resolver);
+    sceNetPoolDestroy(pool);
+    return ok?addr.s_addr:0;
+#else
+    addrinfo hints{},*result=nullptr;
+    hints.ai_family=AF_INET;hints.ai_socktype=SOCK_DGRAM;
+    if(getaddrinfo(host,nullptr,&hints,&result)!=0)return 0;
+    auto ip=reinterpret_cast<Address*>(result->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(result);return ip;
+#endif
+}
+Address compact(View v){
+    expect(v.size()==6);
+    uint32_t ip;uint16_t port;
+    std::memcpy(&ip,v.data(),4);std::memcpy(&port,v.data()+4,2);
+    return address(ip,port);
+}
+
+// BEP 5. Only accept responses to our own outstanding transaction and address.
+struct Reply {
+    View data,tx,type,nodes;
+    std::vector<Address> peers;
+    char front()const{expect(!data.empty());return data.front();}
+    void take(char c){expect(front()==c);data.remove_prefix(1);}
+    View string(){
+        size_t n=0;
+        expect(front()>='0'&&front()<='9');
+        while(front()!=':'){
+            unsigned x=unsigned(front()-'0');expect(x<10&&n<=4096);
+            n=n*10+x;data.remove_prefix(1);
+        }
+        take(':');expect(n<=data.size());
+        auto v=data.substr(0,n);data.remove_prefix(n);return v;
+    }
+    void value(unsigned depth=0,bool result=false){
+        expect(depth<=8);
+        if(front()=='d'){
+            take('d');
+            while(front()!='e'){
+                auto k=string();
+                if(!depth&&k=="t")tx=string();
+                else if(!depth&&k=="y")type=string();
+                else if(result&&k=="nodes")nodes=string();
+                else if(result&&k=="values"){
+                    take('l');
+                    while(front()!='e'){
+                        auto item=string();
+                        if(item.size()==6&&peers.size()<64)peers.push_back(compact(item));
+                    }
+                    take('e');
+                }else value(depth+1,!depth&&k=="r");
+            }
+            take('e');
+        }else if(front()=='l'){
+            take('l');while(front()!='e')value(depth+1);take('e');
+        }else if(front()=='i'){
+            auto n=data.find('e');expect(n!=View::npos);data.remove_prefix(n+1);
+        }else string();
+    }
+};
+std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t localPort){
+    Socket udp(SOCK_DGRAM);
+    std::multimap<S,Address> todo;
+    std::map<S,std::pair<Address,Clock::time_point>> pending;
+    std::set<std::pair<uint32_t,uint16_t>> seen;
+    std::vector<Address> peers;
+    auto allowed=[&](Address node){
+#ifndef DEMENTRE_ORBIS
+        if(localPort)return ntohl(node.sin_addr.s_addr)==INADDR_LOOPBACK&&node.sin_port==htons(localPort);
+#endif
+        return publicNode(node);
+    };
+    auto add=[&](Address node,S id){
+        if(!allowed(node)||seen.size()>=512||!seen.emplace(node.sin_addr.s_addr,node.sin_port).second)return;
+        for(size_t i=0;i<id.size();++i)id[i]^=hash[i];
+        todo.emplace(id,node);
+    };
+#ifndef DEMENTRE_ORBIS
+    if(localPort)add(address(htonl(INADDR_LOOPBACK),htons(localPort)),{});
+    else
+#endif
+    for(auto host:{"router.bittorrent.com","router.utorrent.com","dht.transmissionbt.com"}){
+        check(progress);add(address(resolve(host),htons(6881)),{});
+    }
+    if(todo.empty())throw std::runtime_error("DHT: ошибка DNS");
+    const auto query="d1:ad2:id20:"+nonce(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
+    const auto end=Clock::now()+18s;
+    unsigned sent=0;
+    while(Clock::now()<end&&peers.size()<16){
+        check(progress);
+        auto now=Clock::now();
+        for(auto it=pending.begin();it!=pending.end();){
+            if(it->second.second<now)it=pending.erase(it);else ++it;
+        }
+        while(!todo.empty()&&pending.size()<6&&sent<80){
+            auto node=todo.begin()->second;todo.erase(todo.begin());
+            auto tx=nonce(4),data=query+tx+"1:y1:qe";
+            ++sent;
+            if(sendto(udp.fd,data.data(),data.size(),0,reinterpret_cast<sockaddr*>(&node),sizeof(node))==int(data.size()))
+                pending.emplace(tx,std::make_pair(node,now+1800ms));
+        }
+        if(pending.empty())break;
+        pollfd event{udp.fd,POLLIN,0};
+        if(poll(&event,1,100)<=0)continue;
+        Address from{};socklen_t n=sizeof(from);
+        std::array<char,4096> buf{};
+        auto len=recvfrom(udp.fd,buf.data(),buf.size(),0,reinterpret_cast<sockaddr*>(&from),&n);
+        if(len<=0||size_t(len)>=buf.size())continue;
+        try{
+            Reply r{};r.data=View(buf.data(),size_t(len));r.value();
+            auto it=pending.find(S(r.tx));
+            if(!r.data.empty()||it==pending.end()||!same(it->second.first,from))continue;
+            pending.erase(it);
+            if(r.type!="r")continue;
+            for(auto p:r.peers)if(allowed(p)&&std::none_of(peers.begin(),peers.end(),[&](Address a){return same(a,p);}))
+                peers.push_back(p);
+            while(r.nodes.size()>=26){
+                add(compact(r.nodes.substr(20,6)),S(r.nodes.substr(0,20)));
+                r.nodes.remove_prefix(26);
+            }
+        }catch(const BadPeer&){}
+    }
+    return peers;
+}
+
+uint32_t integer(View bytes){
+    expect(bytes.size()>=4);uint32_t n;std::memcpy(&n,bytes.data(),4);return ntohl(n);
+}
+S number(uint32_t n){n=htonl(n);return S(reinterpret_cast<const char*>(&n),4);}
+
+class Peer {
+    Socket tcp{SOCK_STREAM};
+    const Transfer& progress;
+    Clock::time_point deadline;
+    void ready(short events){
+        while(Clock::now()<deadline){
+            check(progress);
+            pollfd p{tcp.fd,events,0};
+            auto rc=poll(&p,1,100);
+            if(rc>0){expect((p.revents&events)!=0);return;}
+            expect(rc==0||errno==EINTR);
+        }
+        throw BadPeer{};
+    }
+    void sendAll(View bytes){
+        while(!bytes.empty()){
+            ready(POLLOUT);
+            auto count=send(tcp.fd,bytes.data(),bytes.size(),MSG_NOSIGNAL);
+            expect(count>0);bytes.remove_prefix(size_t(count));
+        }
+    }
+    S read(size_t n){
+        S bytes(n,0);
+        for(size_t pos=0;pos<n;){
+            ready(POLLIN);
+            auto got=recv(tcp.fd,bytes.data()+pos,n-pos,0);
+            expect(got>0);pos+=size_t(got);
+        }
+        return bytes;
+    }
+    S message(){
+        auto n=integer(read(4));
+        expect(n<=65536);
+        return read(n);
+    }
+    bool choked=true;
+public:
+    Peer(Address addr,const S& hash,const S& id,const Transfer& p):progress(p){
+        deadline=Clock::now()+6s;
+        if(connect(tcp.fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0){
+            expect(errno==EINPROGRESS);
+            ready(POLLOUT);
+            int err=0;socklen_t len=sizeof(err);
+            expect(getsockopt(tcp.fd,SOL_SOCKET,SO_ERROR,&err,&len)==0&&err==0);
+        }
+        const S header="\x13" "BitTorrent protocol";
+        sendAll(header+S(8,0)+hash+id);
+        auto answer=read(68);
+        expect(answer.substr(0,20)==header&&answer.substr(28,20)==hash&&answer.substr(48)!=id);
+        sendAll(number(1)+"\x02");
+    }
+    S piece(size_t index,const TorrentPackage& pkg){
+        constexpr size_t block=16384;
+        size_t length=pkg.pieceBytes(index);
+        S bytes(length,0);
+        std::set<size_t> waiting;
+        size_t requested=0,received=0;
+        deadline=Clock::now()+12s;
+        while(received<length){
+            while(!choked&&requested<length&&waiting.size()<16){
+                auto n=std::min(block,length-requested);
+                sendAll(number(13)+"\x06"+number(index)+number(requested)+number(n));
+                waiting.insert(requested);
+                requested+=n;
+            }
+            auto msg=message();
+            if(msg.empty())continue;
+            if(msg[0]==0){expect(waiting.empty());choked=true;continue;}
+            if(msg[0]==1){choked=false;continue;}
+            if(msg[0]==5){
+                expect(1+index/8<msg.size()&&(uint8_t(msg[1+index/8])&(0x80>>(index%8))));
+                continue;
+            }
+            if(msg[0]!=7)continue;
+            expect(msg.size()>9&&integer(View(msg).substr(1))==index);
+            size_t pos=integer(View(msg).substr(5));
+            expect(waiting.erase(pos)==1&&msg.size()-9==std::min(block,length-pos));
+            std::memcpy(bytes.data()+pos,msg.data()+9,msg.size()-9);
+            received+=msg.size()-9;
+            deadline=Clock::now()+12s;
+        }
+        unsigned char digest[20];unsigned n=0;
+        expect(EVP_Digest(bytes.data(),bytes.size(),digest,&n,EVP_sha1(),nullptr)==1&&n==20&&
+               std::memcmp(digest,pkg.pieces.data()+20*index,20)==0);
+        return bytes;
+    }
+};
+DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& path,
+                       uint64_t offset,Transfer& p,uint16_t localPort){
+    if(pkg.privateTorrent)throw std::runtime_error("Для закрытой раздачи нужен трекер");
+    if(pkg.pieceSize>16*1024*1024)throw std::runtime_error("Часть торрента больше 16 МиБ");
+    p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
+    if(offset==pkg.size)return DownloadResult::Complete;
+    if(offset>pkg.size)throw std::runtime_error("Неверный размер частичной загрузки");
+    if(platform::systemInfo().networkError)throw std::runtime_error("Сеть недоступна");
+    try{
+        check(p);
+        auto candidates=discover(pkg.infoHash,p,localPort);
+        if(candidates.empty())throw TransferInterrupted("DHT не нашёл пиров. Повторите позже");
+        auto peerId="-DS0700-"+nonce(12);
+        uint64_t done=offset;
+        auto start=Clock::now();
+        auto fileOffset=io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;
+        io::Writer output(path,fileOffset);
+        for(auto remote:candidates){
+            check(p);
+            try{
+                Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;
+                while(done<pkg.size){
+                    const size_t index=(pkg.start+done)/pkg.pieceSize;
+                    auto piece=peer.piece(index,pkg);
+                    auto skip=pkg.start+done-index*pkg.pieceSize;
+                    auto n=std::min<uint64_t>(piece.size()-skip,pkg.size-done);
+                    auto side=[&](const char* ext){return path.parent_path()/(path.stem().string()+ext);};
+                    if(!done&&pkg.prefix())io::replace(side(".prefix"),piece.data(),pkg.prefix());
+                    if(index==pkg.last()&&pkg.suffix())io::replace(side(".suffix"),piece.data()+skip+n,pkg.suffix());
+                    if(!output.write(piece.data()+skip,n)){
+                        if(output.sync())throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
+                        throw std::runtime_error("Ошибка записи части PKG");
+                    }
+                    done+=n;p.bytes=done;
+                    auto elapsed=[&]{return uint64_t(1+std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());};
+                    while(p.limit&&(done-offset)*1000/p.limit>elapsed()){
+                        check(p);std::this_thread::sleep_for(40ms);
+                    }
+                    p.speed=(done-offset)*1000/elapsed();
+                }
+                p.peers=0;
+                if(!output.sync()||!output.close())throw std::runtime_error("Ошибка сохранения PKG");
+                return DownloadResult::Complete;
+            }catch(const BadPeer&){p.peers=0;}
+        }
+        if(!output.sync())throw std::runtime_error("Ошибка сохранения PKG");
+        throw TransferInterrupted("Пиры недоступны или нет нужной части. Повторите загрузку");
+    }catch(const Stopped&){
+        p.peers=0;
+        return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
+    }
+}
+}
+DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
+    return receive(pkg,path,offset,p,0);
+}
+#ifndef DEMENTRE_ORBIS
+DownloadResult downloadLoopback(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p,uint16_t port){
+    if(!port)throw std::runtime_error("Missing test peer");
+    return receive(pkg,path,offset,p,port);
+}
+#endif
+}

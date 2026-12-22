@@ -3,10 +3,12 @@
 #include "store.hpp"
 #include "site_parser.hpp"
 #include "ui_model.hpp"
+#include "json_text.hpp"
 #include <chrono>
 #include <stdexcept>
 using namespace dementre;
-void check(bool v){if(!v)throw std::runtime_error("catalog regression");}
+void checked(bool v,int line){if(!v)throw std::runtime_error("catalog regression at line "+std::to_string(line));}
+#define check(...) checked((__VA_ARGS__),__LINE__)
 int main(int argc,char** argv){
     namespace fs=std::filesystem;
     auto path=fs::temp_directory_path()/("store-catalog-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -28,6 +30,18 @@ int main(int argc,char** argv){
         return "<rss><channel><item><title>Demo PS4</title><category>PS4</category><description>Описание</description><link>https://publisher.example/file.torrent</link><enclosure type='application/x-bittorrent' url='https://publisher.example/file.torrent'/></item></channel></rss>";
     });
     check(rssRequests==1&&tracker.size()==1&&tracker.front().category=="GAME"&&tracker.front().torrent.empty());
+    for(auto invalid:{"\"\x80\"","\"\xf4\x90\x80\x80\"","\"\xc0\xa0\""}){
+        bool failed=false;
+        try{asciiJson(invalid);}catch(...){failed=true;}
+        check(failed);
+    }
+    check(parseProject("{\"schema\":1,\"count\":1}\n{\"title\":\"В \\\"0 Degrees\\\" вас ждёт…\"}")[0].title=="В \"0 Degrees\" вас ждёт…");
+    for(const std::string bad:{"{\"schema\":1,\"count\":1}\n",
+            "{\"schema\":1,\"count\":1}\n{\"title\":\"X\",\"choices\":[{\"url\":\"https://evil.example/\"}]}\n"}){
+        bool failed=false;
+        try{parseProject(bad);}catch(...){failed=true;}
+        check(failed);
+    }
     auto data=snapshot(path);
     const std::string url="https://love-games1.net/_ld/194/19458_-PS4-The_Exit_8.torrent";
     const std::string sha="556b0165c0b27df55f7cba7ec23defc091726a53660aa02b3ae6087437dd53f8";
@@ -44,11 +58,11 @@ int main(int argc,char** argv){
     auto exit8=std::find_if(games.begin(),games.end(),[](const Row& x){return x.title=="The Exit 8";});
     check(exit8!=games.end()&&exit8->choices.size()==1&&exit8->subtitle.find("CUSA49405")!=std::string::npos);
     model.selected=exit8-games.begin();
-    check(!model.input(Input::Confirm)&&model.card&&model.card->descriptorOnly());
+    check(!model.input(Input::Confirm)&&model.card&&model.card->hasTorrent());
     check(model.actions().find(".torrent")!=std::string::npos);
-    check(model.input(Input::Confirm)==Command{"torrent-file",sha,url});
+    check(model.input(Input::Confirm)==Command{"torrent-pkg",sha,url});
     check(model.input(Input::Secondary)==Command{"torrent-file",sha,url});
-    check(!command(path,{"torrent-pkg",sha,url}).ok);
+    check(!command(path,{"torrent-pkg",sha,url+"?other"}).ok);
     check(!command(path,{"torrent-file",sha,url+".other"}).ok);
     check(snapshot(path).jobs.empty()&&!fs::exists(path/"torrents"));
     check(data.prefs.syncMinutes==60&&data.sources.size()==1&&data.sources[0].enabled&&data.sources[0].syncDue);
@@ -63,7 +77,14 @@ int main(int argc,char** argv){
         return "{\"response\":{\"numFound\":51,\"start\":"+std::to_string((pages-1)*50)+",\"docs\":["+docs+"]}}";
     });
     check(pages==2&&archive.size()==51&&archive[0].torrent.empty()&&archive[0].category=="UNKNOWN");
-    check(data.games.size()==3&&data.discovered.size()>=100);
+    check(data.games.size()==3&&data.discovered.size()>2500);
+    size_t links=0,alternatives=0;
+    for(const auto& item:data.discovered){
+        if(!item.choices.empty())check(!item.description.empty()&&!item.cover.empty());
+        if(item.choices.size()>1)++alternatives;
+        links+=item.choices.size();
+    }
+    check(links>=2800&&alternatives>0);
     auto stray=std::find_if(data.discovered.begin(),data.discovered.end(),[](const auto& game){return game.title_id=="CUSA24899";});
     check(stray!=data.discovered.end()&&!stray->description.empty()&&!stray->cover.empty());
     auto card=parse_metadata(R"(<script type="application/ld+json">{"@type":"VideoGame","name":"Example","description":"Details","image":[{"@type":"ImageObject","contentUrl":"/cover.png"}]}</script>)","https://example.org/game");
@@ -72,7 +93,9 @@ int main(int argc,char** argv){
     const auto& hits=data.search->matches("24899 stray");
     check(!hits.empty());
     const auto& both=data.search->matches("cusa248 str");
-    check(std::count(both.begin(),both.end(),true)==1);
+    check(both.at(data.games.size()+size_t(stray-data.discovered.begin())));
+    const auto& exact=data.search->matches("cusa24899 stray");
+    check(std::count(exact.begin(),exact.end(),true)==1);
     data.search->matches("\"* ) OR -");
     auto release=parse_metadata(R"([{"tag_name":"v2.11.3-beta.1","name":"Tool","published_at":"2026-01-01","prerelease":true}])","https://api.github.com/repos/example/demo/releases");
     check(release[0].version=="2.11.3-beta.1"&&release[0].package_type=="github-prerelease");

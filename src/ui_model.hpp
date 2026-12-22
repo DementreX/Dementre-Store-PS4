@@ -21,7 +21,7 @@ struct Card : Row {
  std::vector<std::string> heading,body;
  size_t page=0,choice=0;
  explicit Card(const Row& row);
- bool descriptorOnly()const{return choice<choices.size()&&choices[choice].descriptorOnly;}
+ bool hasTorrent()const{return choice<choices.size()||!digest.empty();}
  size_t pages()const{return body.empty()?1:1+(body.size()-1)/linesPerPage;}
 };
 struct UiModel {
