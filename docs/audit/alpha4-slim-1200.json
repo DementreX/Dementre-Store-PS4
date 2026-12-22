@@ -1,0 +1,111 @@
+{
+  "commit": "93d4bd5ef0c3e557e78722356533beae3db69b79",
+  "hardware": "REVIEW REQUIRED",
+  "last_checkpoint": "tls_ca",
+  "last_step": "ca_parse",
+  "manual_checks_required": [
+    "physical_provenance",
+    "installation",
+    "repeat_launch",
+    "crash_free",
+    "download_resume",
+    "installed_version",
+    "signed_update",
+    "usb_export",
+    "long_run",
+    "ram_cpu",
+    "display_modes",
+    "controller_reconnect"
+  ],
+  "matrix": {
+    "Fat/12.00": "NOT TESTED",
+    "Fat/12.02": "NOT TESTED",
+    "Pro/12.00": "NOT TESTED",
+    "Pro/12.02": "NOT TESTED",
+    "Slim/12.00": "REVIEW REQUIRED",
+    "Slim/12.02": "NOT TESTED"
+  },
+  "missing": [
+    "installed_apps",
+    "installer",
+    "sleep",
+    "tls_ca",
+    "torrent"
+  ],
+  "observed": {
+    "catalog": {
+      "code": 0,
+      "duration_ms": 6,
+      "status": "PASS"
+    },
+    "dns": {
+      "code": 0,
+      "duration_ms": 14,
+      "status": "PASS"
+    },
+    "entropy": {
+      "code": 0,
+      "duration_ms": 3,
+      "status": "PASS"
+    },
+    "firmware": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "github": {
+      "code": 403,
+      "duration_ms": 145,
+      "status": "FAIL"
+    },
+    "graphics": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "network": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "pad": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "parser": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "search": {
+      "code": 0,
+      "duration_ms": 1,
+      "status": "PASS"
+    },
+    "space": {
+      "code": 1,
+      "duration_ms": 0,
+      "status": "BLOCKED"
+    },
+    "sqlite": {
+      "code": 0,
+      "duration_ms": 0,
+      "status": "PASS"
+    },
+    "storage": {
+      "code": 0,
+      "duration_ms": 13,
+      "status": "PASS"
+    },
+    "update_key": {
+      "code": 0,
+      "duration_ms": 2,
+      "status": "PASS"
+    }
+  },
+  "package_sha256": "2b5d5f679ab34c6f3bc340f60fee53095ab60b677a5c322c2c083865fa03d0a6",
+  "phase": "running",
+  "stable_release": "BLOCKED",
+  "version": "0.7.0-alpha.4"
+}
