@@ -10,6 +10,15 @@ int main(int argc,char** argv){
     namespace fs=std::filesystem;
     auto path=fs::temp_directory_path()/("store-catalog-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(argc==2&&bootstrap(path,argv[1]).ok);
+    const std::string digest(64,'a');
+    unsigned calls=0;
+    auto crawled=crawlCatalog("https://publisher.example/rss",[&](const std::string& address){
+        ++calls;
+        if(address=="https://publisher.example/rss")return std::string("<rss><channel><item><link>/demo</link></item><item><link>/demo#again</link></item><item><link>https://elsewhere.example/x</link></item></channel></rss>");
+        check(address=="https://publisher.example/demo");
+        return "<html><title>Homebrew</title><meta name='description' content='Demo game'><a type='application/x-bittorrent' data-redistribution='allowed' data-sha256='"+digest+"' href='/demo.torrent'>Torrent</a></html>";
+    });
+    check(calls==2&&crawled.size()==1&&crawled[0].description=="Demo game"&&crawled[0].digest==digest&&crawled[0].torrent=="https://publisher.example/demo.torrent");
     auto data=snapshot(path);
     check(data.games.size()==3&&data.discovered.size()>=100);
     auto stray=std::find_if(data.discovered.begin(),data.discovered.end(),[](const auto& game){return game.title_id=="CUSA24899";});

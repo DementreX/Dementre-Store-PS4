@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <libxml/xpath.h>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -168,12 +169,13 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  }
  check(!out.empty(),"no metadata found");return out;
 }
-static SourceResponse fetchDocument(const S& location,const S& etag,bool poster){
+enum class Document { Metadata, Poster, Torrent };
+static SourceResponse fetchDocument(const S& location,const S& etag,Document kind){
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
     if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
 #ifdef DEMENTRE_ORBIS
-    if(!poster&&dementre::platform::http::isFeed(location)){
+    if(kind==Document::Metadata&&dementre::platform::http::isFeed(location)){
         if(auto r=dementre::platform::http::open(location,etag)){
             if(r->status==304&&!etag.empty())return {{},etag,true};
             check(r->status!=403&&r->status!=429,"Лимит запросов или отказ в доступе");
@@ -212,7 +214,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,bool poster)
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
     check(status==200,"Сервер не вернул данные");
     char* type=nullptr;curl_easy_getinfo(c.get(),CURLINFO_CONTENT_TYPE,&type);
-    check(type&&(poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
+    check(type&&(kind==Document::Torrent?(S(type)=="application/x-bittorrent"||S(type)=="application/octet-stream"):kind==Document::Poster?(S(type)=="image/png"||S(type)=="image/jpeg"||S(type)=="application/octet-stream"):(S(type).rfind("text/",0)==0||S(type).rfind("application/json",0)==0||
         S(type).rfind("application/xml",0)==0||S(type).rfind("application/rss+xml",0)==0||
         S(type).rfind("application/atom+xml",0)==0||S(type).rfind("application/xhtml+xml",0)==0)),"Unsupported content type");
     if(!doc.etag.empty()&&!dementre::platform::http::validTag(doc.etag))doc.etag.clear();
@@ -222,5 +224,73 @@ std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
  return parse_metadata(remote?fetch_metadata(location,"").bytes:local(location),location);
 }
 
-SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,false);}
-std::string fetchPoster(const S& url){return fetchDocument(url,"",true).bytes;}
+SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,Document::Metadata);}
+std::string fetchPoster(const S& url){return fetchDocument(url,"",Document::Poster).bytes;}
+
+std::string fetchTorrent(const S& location){
+    return fetchDocument(location,"",Document::Torrent).bytes;
+}
+namespace {
+using Doc=std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)>;
+std::vector<xmlNode*> selectNodes(xmlDoc* doc,const char* expression){
+    std::unique_ptr<xmlXPathContext,decltype(&xmlXPathFreeContext)> ctx(xmlXPathNewContext(doc),xmlXPathFreeContext);
+    check(bool(ctx),"XPath initialization failed");
+    std::unique_ptr<xmlXPathObject,decltype(&xmlXPathFreeObject)> obj(xmlXPathEvalExpression(BAD_CAST expression,ctx.get()),xmlXPathFreeObject);
+    check(bool(obj),"XPath evaluation failed");
+    std::vector<xmlNode*> nodes;
+    if(auto set=obj->nodesetval)for(int i=0;i<set->nodeNr;++i)nodes.push_back(set->nodeTab[i]);
+    return nodes;
+}
+S origin(const S& address){
+    if(address.rfind("https://",0)!=0||address.find_first_of("\\ \r\n\t")!=S::npos)return {};
+    auto host=address.substr(8,address.find_first_of("/?#",8)-8);
+    if(host.empty()||host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=S::npos)return {};
+    return "https://"+host;
+}
+}
+std::vector<GameMetadata> crawlCatalog(const S& index,const PageReader& read){
+    const auto host=origin(index);
+    check(!host.empty(),"Требуется адрес HTTPS каталога издателя");
+    auto listing=read(index);
+    check(listing.size()<=limit&&listing.find("<!ENTITY")==S::npos,"Invalid index");
+    auto start=listing.find_first_not_of(" \t\n\r");
+    check(start!=S::npos,"Empty index");
+    bool feed=listing.compare(start,5,"<?xml")==0||listing.compare(start,4,"<rss")==0||listing.compare(start,5,"<feed")==0;
+    if(feed)check(listing.find("<!DOCTYPE")==S::npos,"DTD forbidden");
+    Doc doc(feed?xmlReadMemory(listing.data(),listing.size(),nullptr,nullptr,XML_PARSE_NONET):
+        htmlReadMemory(listing.data(),listing.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING),xmlFreeDoc);
+    check(bool(doc),"Ошибка страницы каталога");
+    auto links=selectNodes(doc.get(),feed?"//*[local-name()='item']/*[local-name()='link'] | //*[local-name()='entry']/*[local-name()='link' and (not(@rel) or @rel='alternate')]":"//a[@data-game-card or @itemprop='url']");
+    std::unordered_set<S> visited{index},keys;
+    std::vector<GameMetadata> games;
+    size_t bytes=listing.size();
+    for(auto* link:links){
+        auto href=prop(link,"href");
+        if(href.empty()&&feed)href=clip(content(link));
+        if(href.empty())continue;
+        auto page=url(href,index);
+        page=page.substr(0,page.find('#'));
+        if(origin(page)!=host||!visited.insert(page).second)continue;
+        if(visited.size()>13)break;
+        auto raw=read(page);
+        bytes+=raw.size();check(bytes<=12*1024*1024,"Превышен размер обхода");
+        auto cards=parse_metadata(raw,page);
+        // File declarations apply only to a single publisher card. A license
+        // for its description alone does not grant file distribution rights.
+        if(cards.size()==1){
+            Doc detail(htmlReadMemory(raw.data(),raw.size(),nullptr,"UTF-8",HTML_PARSE_NONET|HTML_PARSE_NOERROR|HTML_PARSE_NOWARNING),xmlFreeDoc);
+            if(detail)for(auto* a:selectNodes(detail.get(),"//a[@type='application/x-bittorrent' and @data-redistribution='allowed']")){
+                auto file=url(prop(a,"href"),page),sum=prop(a,"data-sha256");
+                if(origin(file)==host&&sum.size()==64&&sum.find_first_not_of("0123456789abcdef")==S::npos){
+                    cards[0].torrent=file;cards[0].digest=sum;break;
+                }
+            }
+        }
+        for(auto& card:cards)if(keys.insert(card.key).second){
+            check(games.size()<500,"Слишком много карточек");
+            games.push_back(std::move(card));
+        }
+    }
+    check(!games.empty(),"В списке нет ссылок на карточки");
+    return games;
+}

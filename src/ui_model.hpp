@@ -9,7 +9,7 @@ constexpr std::array<const char*,10> sections={"Главная","Игры PS4","
 enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch};
 using Command=std::vector<std::string>;
 struct Row {
- std::string title,subtitle,details,id,cover;
+ std::string title,subtitle,details,id,cover,digest;
  uint64_t size=0;
  Row(std::string t,std::string s="",std::string d="",std::string key="")
     :title(std::move(t)),subtitle(std::move(s)),details(std::move(d)),id(std::move(key)){}
@@ -29,7 +29,7 @@ struct UiModel {
  std::optional<Card> card;
  std::optional<size_t> cardJob()const;
  std::string exportId,repository,removeSource;
- bool editingRepo=false,confirmRestore=false;
+ bool editingCrawl=false,editingRepo=false,confirmRestore=false;
  Snapshot data;
  std::vector<ReportRow> report;
  std::filesystem::path root;

@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("restore-db",success=False)
     assert db.read_bytes()==image
     with sqlite3.connect(db) as d:
-        d.execute("pragma user_version=3")
+        assert d.execute("pragma user_version").fetchone()==(4,)
         d.execute("insert into items(id,title,version,fw,license,kind,uri,sha,size) values(?,?,?,?,?,?,?,?,?)",("../outside","t","1","5.05","test","https","https://example.org","x",1))
         d.execute("insert into queue(id,state) values('../outside','downloading')")
     outside=root/"outside.part"

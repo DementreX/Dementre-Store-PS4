@@ -26,6 +26,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <mutex>
+#include <thread>
+#include <chrono>
 #include "platform.hpp"
 namespace io=dementre::platform::storage;
 namespace fs=std::filesystem;
@@ -261,6 +263,8 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
         for(auto* val:{&location,&x.key,&x.title,&x.description,&x.cover,&x.title_id,&x.version,&x.min_fw,
                       &x.category,&x.vr,&x.developer,&x.region,&x.license,&x.original,&x.content_id,&x.package_type})s.set(++i,*val);
         s.step();
+        St file(d,"UPDATE discovered SET torrent=?,digest=? WHERE source=? AND item_key=?");
+        file.set(1,x.torrent);file.set(2,x.digest);file.set(3,location);file.set(4,x.key);file.step();
     }
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
@@ -293,8 +297,8 @@ static bool migrate(DB& d) {
  check_database(d);
  int rev=0;
  {St q(d,"PRAGMA user_version");require(q.step(),"SQLite: версия схемы");rev=q.num(0);}
- require(rev<=3,"SQLite: база создана более новой версией");
- if(rev==3)return false;
+ require(rev<=4,"SQLite: база создана более новой версией");
+ if(rev==4)return false;
  d.exec("BEGIN IMMEDIATE");
  try{
     if(rev<2){
@@ -311,9 +315,11 @@ static bool migrate(DB& d) {
            "CREATE INDEX IF NOT EXISTS idx_category ON discovered(category,vr);"
            "PRAGMA user_version=2;");
     }
-    d.exec("ALTER TABLE sources ADD COLUMN etag TEXT NOT NULL DEFAULT '';"
+    if(rev<3)d.exec("ALTER TABLE sources ADD COLUMN etag TEXT NOT NULL DEFAULT '';"
            "ALTER TABLE sources ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;"
-           "PRAGMA user_version=3; COMMIT;");
+           "PRAGMA user_version=3;");
+    d.exec("ALTER TABLE discovered ADD COLUMN torrent TEXT NOT NULL DEFAULT '';"
+           "ALTER TABLE discovered ADD COLUMN digest TEXT NOT NULL DEFAULT '';PRAGMA user_version=4; COMMIT;");
  }catch(...){d.exec("ROLLBACK");throw;}
  d.save();
  return true;
@@ -331,7 +337,7 @@ static void restore_db(const fs::path& root) {
     DB candidate(backup,&bytes);
     check_database(candidate);
     St ver(candidate,"PRAGMA user_version");
-    require(ver.step()&&ver.num(0)==3,"Версия резервной копии не поддерживается");
+    require(ver.step()&&(ver.num(0)==3||ver.num(0)==4),"Версия резервной копии не поддерживается");
     St layout(candidate,"SELECT i.catalog_origin,q.state,s.etag,d.category,a.value,h.ok FROM items i,queue q,sources s,discovered d,app_settings a,sync_history h LIMIT 0");
     layout.step();
     St fk(candidate,"PRAGMA foreign_key_check");
@@ -359,8 +365,8 @@ static void restore_db(const fs::path& root) {
 static void source_add(DB& d,const S& name,const S& kind,const S& location){
  require(match(name,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid source name");
  require(location.size()<=4096,"source location too long");
- require(kind=="file"||kind=="https","source kind must be file or https");
- if(kind=="https")require(location.rfind("https://",0)==0,"HTTPS required");
+ require(kind=="file"||kind=="https"||kind=="crawl","source kind must be file, https or crawl");
+ if(kind!="file")require(location.rfind("https://",0)==0,"HTTPS required");
  else require(fs::path(location).is_absolute(),"absolute file path required");
  St s(d,"INSERT INTO sources(name,location,kind) VALUES(?,?,?)");s.set(1,name);s.set(2,location);s.set(3,kind);s.step();
 }
@@ -415,15 +421,25 @@ static int source_sync(DB& d,const S& name){
  for(const auto& x:all){
  S error;
  try{
-    if(x.kind=="https"){
+    if(x.kind=="https"||x.kind=="crawl"){
         St cooldown(d,"UPDATE sources SET retry_at=unixepoch()+30 WHERE name=? AND retry_at<=unixepoch()");
         cooldown.set(1,x.name);cooldown.step();
         require(sqlite3_changes(d.p)==1,"Повторите позже");
+        if(x.kind=="crawl"){
+            bool first=true;
+            auto entries=crawlCatalog(x.location,[&](const S& address){
+                if(!first)std::this_thread::sleep_for(std::chrono::seconds(1));
+                first=false;
+                return fetch_metadata(address,"").bytes;
+            });
+            save_metadata(d,x.location,entries);
+        }else{
         auto doc=fetch_metadata(x.location,x.etag);
         if(!doc.unchanged){
             save_metadata(d,x.location,parse_metadata(doc.bytes,x.location));
             St cache(d,"UPDATE sources SET etag=? WHERE name=?");
             cache.set(1,doc.etag);cache.set(2,x.name);cache.step();
+        }
         }
     }else discover(d,x.location,false);
  }catch(const std::exception& e){error=e.what();++failures;}
@@ -540,6 +556,35 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="recover"&&n==1)recover(d,root);
  else if(cmd=="storage"&&n==1)storage(root);
  else if(cmd=="source-add"&&n==4)source_add(d,a[1],a[2],a[3]);
+ else if(cmd=="crawl-source"&&n==2){
+    St existing(d,"SELECT name FROM sources WHERE location=? AND kind='crawl'");
+    existing.set(1,a[1]);require(!existing.step(),"Источник уже добавлен");
+    S name="OpenTyrian-feed";
+    if(a[1]!="https://github.com/NichlasEk/OpenTyrian_PS4/releases.atom"){
+        for(unsigned i=1;;++i){
+            name="feed-"+std::to_string(i);
+            St q(d,"SELECT 1 FROM sources WHERE name=?");q.set(1,name);
+            if(!q.step())break;
+        }
+    }
+    source_add(d,name,"crawl",a[1]);
+ }
+ else if(cmd=="torrent-file"&&n==2){
+    require(match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
+    St q(d,"SELECT d.torrent FROM discovered d JOIN sources s ON d.source=s.location WHERE d.digest=? AND s.kind='crawl' AND s.enabled=1 AND d.torrent<>'' LIMIT 1");
+    q.set(1,a[1]);require(q.step(),"Раздача недоступна");
+    auto dir=root/"torrents";io::directory(dir);
+    auto path=dir/(a[1]+".torrent");
+    if(!io::exists(path)||sha256(path)!=a[1]){
+        auto bytes=fetchTorrent(q.str(0));
+        require(bytes.size()>8&&bytes.front()=='d'&&bytes.back()=='e'&&bytes.find("4:infod")!=S::npos,"Ответ не похож на файл BitTorrent");
+        unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
+        require(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha256(),nullptr)==1&&n==32,"Ошибка SHA-256");
+        std::ostringstream hex;for(unsigned i=0;i<n;++i)hex<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(hash[i]);
+        require(hex.str()==a[1],"SHA-256 файла .torrent не совпадает");
+        io::replace(path,bytes);
+    }
+ }
  else if(cmd=="github-source"&&n==2){
     auto location=githubLocation(a[1]);
     source_add(d,location.first,"https",location.second);
@@ -591,7 +636,7 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  if(args.size()==2&&args[0]=="update-export")return export_update(root,args[1]);
  if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")){auto r=github_update(root,args[1],args[0]!="update-check",args[0]=="update-stage");if(r.ok)std::cout<<r.message<<'\n';return r;}
  if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
+ DB d(root/"store.db");migrate(d);int rc;try{rc=dispatch(d,root,args,progress);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p))d.save();if(rc==0&&args[0]=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
  catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {
@@ -641,10 +686,10 @@ Snapshot snapshot(const fs::path& root){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":""});
  }}
- {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type "
+ {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest "
     "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
     "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step())v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
-    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14)});}
+    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15)});}
  {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size FROM queue JOIN items USING(id) ORDER BY queue.rowid");
   while(s.step()){
     Job job{s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)};

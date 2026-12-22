@@ -55,9 +55,9 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     paragraph(r,m.card->body,316,m.card->page*Card::linesPerPage,Card::linesPerPage,hasPoster?578:372);
     if(m.card->pages()>1)
         text(r,372,447,"Страница "+std::to_string(m.card->page+1)+" / "+std::to_string(m.card->pages()),2,805,128,222,211);
-    bool available=!m.card->id.empty();
+    bool available=!m.card->id.empty()||!m.card->digest.empty();
     rect(r,370,472,810,58,available?17:47,available?108:66,available?134:87);
-    text(r,390,492,available?(m.cardJob()?"Перейти к загрузке":"Скачать"):
+    text(r,390,492,!m.card->digest.empty()?"Скачать .torrent":available?(m.cardJob()?"Перейти к загрузке":"Скачать"):
         "Нет разрешённого пакета. Доступно только описание",2,760);
  }else{
     if(!rows.empty())text(r,1080,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,150,152,188,225);

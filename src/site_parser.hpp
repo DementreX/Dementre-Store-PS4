@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 struct GameMetadata {
-    std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type;
+    std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;
 };
 std::vector<GameMetadata> parse_site(const std::string& location, bool remote);
 std::vector<GameMetadata> parse_metadata(const std::string& bytes,const std::string& location);
@@ -14,3 +14,8 @@ struct SourceResponse {
 SourceResponse fetch_metadata(const std::string& location,const std::string& etag);
 
 std::string fetchPoster(const std::string& url);
+
+#include <functional>
+using PageReader=std::function<std::string(const std::string&)>;
+std::vector<GameMetadata> crawlCatalog(const std::string& index,const PageReader& read);
+std::string fetchTorrent(const std::string& url);

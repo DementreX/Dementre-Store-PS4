@@ -164,7 +164,7 @@ std::vector<Row> UiModel::rows() const {
         if(!match(row,x.title+" "+x.original+" "+x.content_id+" "+info+" "+desc))continue;
         if(!x.title_id.empty()&&!seen.insert(x.title_id+"|"+x.region+"|"+x.version+"|"+x.package_type).second)continue;
         out.emplace_back(x.title,"Описание  "+info,x.description.empty()?"Источник не передал описание. "+desc:x.description+"  "+category(x.category,x.vr)+"  "+x.source);
-        out.back().cover=x.cover;
+        out.back().cover=x.cover;out.back().digest=x.digest;
     }
     if(tab==Tab::Search){
         if(sort)std::stable_sort(out.begin()+1,out.end(),[&](const Row& a,const Row& b){
@@ -208,6 +208,8 @@ std::vector<Row> UiModel::rows() const {
     out.emplace_back("Индекс PS4 на GitHub","Встроенный источник описаний","Обновить без изменения списка пакетов");
     for(auto& x:data.sources)out.emplace_back(x.name,x.enabled?"Включён":"Отключён",x.error.empty()?x.last_sync:x.error,x.name);
     out.emplace_back("Добавить проект GitHub","Введите владелец/проект","Только данные релизов. Загрузка файлов не включается");
+    out.emplace_back("Добавить обход каталога","Введите домен и путь к RSS, Atom или HTML","Для источника, разрешающего автоматический сбор");
+    out.emplace_back("Лента OpenTyrian","Добавить источник разработчика","После добавления нажмите крест на источнике");
     break;
  case Tab::Settings:
     out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases"},
@@ -259,7 +261,8 @@ S UiModel::letter(size_t i)const{
     if(i==49)return "Готово";
     if(i>=38)return std::to_string(i-38);
     if(!latin&&i<33)return ru.substr(i*2,2);
-    if(latin&&i<26)return en.substr(i,1);
+    if(latin&&i<26)return editingCrawl?std::string(1,"abcdefghijklmnopqrstuvwxyz"[i]):en.substr(i,1);
+    if(editingCrawl&&i>=26&&i<=32)return std::string(1,"?=&%+~:"[i-26]);
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
 }
 std::optional<Command> UiModel::scheduled(uint32_t now){
@@ -337,7 +340,11 @@ std::optional<Command> UiModel::input(Input k){
     if(k==Input::Back||k==Input::Options||(k==Input::Confirm&&key==49)){keyboard=false;
         if(editingRepo){
             editingRepo=false;
-            if(k!=Input::Back&&!value.empty())return Command{"github-source",value};
+            bool crawl=editingCrawl;editingCrawl=false;
+            if(k!=Input::Back&&!value.empty()){
+                if(crawl)return Command{"crawl-source","https://"+value};
+                return Command{"github-source",value};
+            }
             return {};
         }
         selected=rows().size()>1?1:0;}
@@ -349,6 +356,7 @@ std::optional<Command> UiModel::input(Input k){
     if((k==Input::Up||k==Input::PageUp)&&card->page)--card->page;
     if((k==Input::Down||k==Input::PageDown)&&card->page+1<card->pages())++card->page;
     if(k==Input::Confirm&&!busy){
+        if(!card->digest.empty())return Command{"torrent-file",card->digest};
         if(card->id.empty()){status="Нет разрешённого пакета для этой записи";return {};}
         if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
         if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
@@ -403,8 +411,12 @@ std::optional<Command> UiModel::input(Input k){
  }
  if(tab==Tab::Sources){
     if(!selected){if(k==Input::Confirm)return Command{"catalog-sync"};return {};}
+    if(selected==data.sources.size()+3){
+        if(k==Input::Confirm)return Command{"crawl-source","https://github.com/NichlasEk/OpenTyrian_PS4/releases.atom"};
+        return {};
+    }
     if(selected>data.sources.size()){
-        if(k==Input::Confirm){keyboard=editingRepo=latin=true;key=0;repository.clear();}
+        if(k==Input::Confirm){keyboard=editingRepo=latin=true;editingCrawl=selected==data.sources.size()+2;key=0;repository.clear();}
         return {};
     }
     auto& x=data.sources[selected-1];
@@ -444,7 +456,7 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
-    S action=card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
+    S action=!card->digest.empty()?"Крест - скачать .torrent":card->id.empty()?"Только описание":cardJob()?"Крест - к загрузке":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }

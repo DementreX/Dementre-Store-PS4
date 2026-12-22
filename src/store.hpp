@@ -6,7 +6,7 @@
 #include <vector>
 namespace dementre {
 struct Game {std::string id,title,version,firmware,kind; long long size=0;std::string license,category,developer;};
-struct Discovery {std::string title,title_id,version,firmware,source,description,cover,category,vr,developer,region,license,original,content_id,package_type;};
+struct Discovery {std::string title,title_id,version,firmware,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest;};
 struct Job {
     std::string id,title,state,error,kind;
     uint64_t size=0,saved=0;
