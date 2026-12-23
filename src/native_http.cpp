@@ -125,10 +125,12 @@ Headers parseHeaders(View raw){
     }
     return result;
 }
-std::string Response::body(size_t limit){
+std::string Response::body(size_t limit,const std::atomic<bool>* cancel){
     std::string result,buffer(16384,'\0');
     for(;;){
+        if(cancel&&*cancel)throw std::runtime_error("Запрос отменён");
         size_t n=read(buffer.data(),buffer.size());
+        if(cancel&&*cancel)throw std::runtime_error("Запрос отменён");
         if(!n)return result;
         if(n>buffer.size()||n>limit-result.size())throw std::runtime_error("Превышен размер ответа");
         result.append(buffer.data(),n);
@@ -256,13 +258,13 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
 }
 }
 namespace dementre::platform {
-std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step){
+std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step,const std::atomic<bool>* cancel){
     if(!endpoints::allowed(url))throw std::runtime_error("Недопустимый источник");
     auto response=http::open(url,{},0,step,true);
     if(!response)throw std::runtime_error("Требуется Orbis");
     if(response->status!=200)throw NativeError("GitHub HTTP",response->status);
     if(step)step("http_read");
-    auto result=response->body(limit);
+    auto result=response->body(limit,cancel);
     if(step)step("http_close");
     response.reset();
     return result;

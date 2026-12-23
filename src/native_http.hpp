@@ -28,7 +28,7 @@ struct Response {
     Headers headers;
     virtual ~Response()=default;
     virtual size_t read(char* buffer,size_t capacity)=0;
-    std::string body(size_t limit);
+    std::string body(size_t limit,const std::atomic<bool>* cancel=nullptr);
 };
 // An empty result means no GET was sent and the alternative may still be selected.
 std::unique_ptr<Response> open(const std::string& url,const std::string& etag={},uint64_t offset=0,

@@ -24,7 +24,7 @@ std::string fetchPoster(const std::string& url);
 #include <functional>
 using PageReader=std::function<std::string(const std::string&)>;
 std::vector<GameMetadata> crawlCatalog(const std::string& index,const PageReader& read);
-std::string fetchTorrent(const std::string& url,const dementre::platform::Checkpoint& step={});
+std::string fetchTorrent(const std::string& url,const dementre::platform::Checkpoint& step={},const std::atomic<bool>* cancel=nullptr);
 
 const std::string& archiveGameIndex();
 std::vector<GameMetadata> crawlArchiveGames(const PageReader& read);

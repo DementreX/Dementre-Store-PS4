@@ -20,6 +20,27 @@ int main(){try{
  struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{root};
  UiModel m(root,"12.02");m.replace(snapshot(root));check(m.tab==Tab::Home,"home");
  {
+    UiModel checkUpdates(root,"12.00");
+    const Command stage={"update-stage","12.00"};
+    check(!checkUpdates.reuseUpdateCheck(stage,0),"first request");
+    checkUpdates.finish({true,"no update",{},true},1000);
+    check(checkUpdates.reuseUpdateCheck(stage,5000)&&!checkUpdates.busy,"reuse negative result");
+    check(!checkUpdates.reuseUpdateCheck(stage,61000),"expired result");
+    checkUpdates.finish({true,"no update",{},true},62000);
+    check(!checkUpdates.reuseUpdateCheck({"update-check","12.00"},62001),"explicit check");
+    checkUpdates.finish({false,"error"},62002);
+    check(!checkUpdates.reuseUpdateCheck(stage,62003),"no reuse after error");
+    checkUpdates.finish({true,"no update",{},true},62004);
+    checkUpdates.data.channel="alpha";
+    check(!checkUpdates.reuseUpdateCheck(stage,62005),"new channel");
+    checkUpdates.finish({true,"signed release"},63000);
+    check(!checkUpdates.reuseUpdateCheck(stage,63001),"allow available download");
+    progress.cancel=true;
+    check(!command(root,stage,&progress).ok&&progress.request==RequestPhase::Update,"cancel before discovery");
+    progress.reset();
+    check(!progress.cancel&&!canCancel(progress.request)&&!canCancel(RequestPhase::Commit),"reset request");
+ }
+ {
     std::string longWord;
     for(int i=0;i<70;++i)longWord+="Я";
     Card wide(Row("Игра","",longWord+"\nТест"));

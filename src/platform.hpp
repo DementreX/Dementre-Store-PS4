@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -31,7 +32,8 @@ struct NativeError : std::runtime_error {
     NativeError(const std::string& stage, int value)
         : std::runtime_error(value?stage+" "+std::to_string(value):stage),code(value){}
 };
-std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={});
+std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={},
+                           const std::atomic<bool>* cancel=nullptr);
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);

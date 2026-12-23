@@ -24,7 +24,7 @@ struct Inventory {
     int64_t unixTime=0;
 };
 struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
-struct Result {bool ok=false; std::string message,queued{};};
+struct Result {bool ok=false; std::string message,queued{};bool noUpdate=false;};
 // Produced by the worker from the same committed database as the command.
 // Empty means the visible model, including its FTS index, is still current.
 struct ViewChanges {

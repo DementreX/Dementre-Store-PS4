@@ -42,13 +42,16 @@ struct UiModel {
  std::optional<Command> scheduled(uint32_t now);
  void replace(Snapshot next);
  bool apply(ViewChanges changes);
- void finish(Result r);
+ bool reuseUpdateCheck(const Command& args,uint32_t now);
+ void finish(Result r,uint32_t now=0);
  std::string actions() const;
  std::string letter(size_t i)const;
  void open(Tab next);
 private:
  std::array<size_t,10> focus{};
  bool packagesOnly=false;
+ std::string checkedChannel;
+ uint32_t checkedAt=0;
  unsigned interval=0;
  uint32_t due=0;
  size_t syncCursor=0;

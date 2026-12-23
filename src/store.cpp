@@ -650,7 +650,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     source_add(d,name,"crawl",a[1]);
  }
  else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
-    if(progress)progress->trace("torrent-lookup");
+    if(progress)progress->phase(RequestPhase::Torrent,"torrent-lookup");
     const bool reference=n==3&&platform::http::isCatalogReference(a[2])&&a[1].empty();
     require(reference||match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
     S digest=a[1];
@@ -670,15 +670,17 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(digest+".torrent");
     if(reference||!io::exists(path)||sha256(path)!=digest){
-        if(progress)progress->trace("torrent-read");
+        if(progress)progress->phase(RequestPhase::Descriptor,"torrent-read");
         S bytes;
         try{
-            bytes=fetchTorrent(q.str(0),[progress](const char* stage){if(progress)progress->trace(stage);});
+            bytes=fetchTorrent(q.str(0),[progress](const char* stage){
+                if(progress){progress->checkCancel();progress->trace(stage);}
+            },progress?&progress->cancel:nullptr);
         }catch(const dementre::platform::NativeError& e){
             if(progress)progress->trace("http-code",e.code);
             throw;
         }
-        if(progress)progress->trace("torrent-bytes",int(bytes.size()));
+        if(progress){progress->checkCancel();progress->trace("torrent-bytes",int(bytes.size()));}
         require(bytes.size()>8&&bytes.front()=='d'&&bytes.back()=='e'&&bytes.find("4:infod")!=S::npos,"Ответ не похож на файл BitTorrent");
         unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
         require(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha256(),nullptr)==1&&n==32,"Ошибка SHA-256");
@@ -688,13 +690,17 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
             path=dir/(digest+".torrent");
         }
         require(hex.str()==digest,"SHA-256 файла .torrent не совпадает");
+        if(progress&&cmd=="torrent-file")progress->phase(RequestPhase::Commit,"torrent-save");
         io::replace(path,bytes);
     }
     if(cmd=="torrent-pkg"){
         auto bytes=io::read(path,2*1024*1024);
-        if(progress)progress->trace("torrent-parse");
+        if(progress)progress->phase(RequestPhase::Parsing,"torrent-parse");
         auto pkg=dementre::DescriptorReader(bytes).parse();
-        if(progress)progress->trace("pkg-mib",int(pkg.size>>20));
+        if(progress){
+            progress->trace("pkg-mib",int(pkg.size>>20));
+            progress->phase(RequestPhase::Commit,"torrent-save");
+        }
         if(q.num(3)){
             require(!pkg.privateTorrent,"Файл сохранён. Закрытая раздача не поддерживается");
             require(pkg.pieceSize<=16*1024*1024,"Файл сохранён. Часть торрента больше 16 МиБ");

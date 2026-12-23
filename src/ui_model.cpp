@@ -288,7 +288,20 @@ bool UiModel::apply(ViewChanges changes){
            ((changes.prefs||changes.channel||changes.autoCheck||changes.autoDownload)&&
             (tab==Tab::Settings||logs));
 }
-void UiModel::finish(Result r){
+bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
+    const auto& cmd=args.at(0);
+    // Only reuse a negative result for a quick follow-up press. Explicit checks
+    // always use GitHub. Never cache a package authorization or a failure.
+    if(cmd=="update-stage"&&!checkedChannel.empty()&&checkedChannel==data.channel&&now-checkedAt<60000u){
+        status="Канал "+data.channel+". Новых подписанных обновлений нет. PKG не скачан";
+        return true;
+    }
+    if(cmd=="update-check"||cmd=="update-stage"||cmd=="update-auto-stage"||cmd=="update-channel")
+        checkedChannel.clear();
+    return false;
+}
+void UiModel::finish(Result r,uint32_t now){
+    if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedAt=now;}
     busy=false;
     if(r.message=="Completed")r.message="Готово";
     status=(r.ok?"":"Ошибка  ")+r.message;

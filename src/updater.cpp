@@ -125,17 +125,39 @@ Curl connect(const S& url,long timeout,bool follow){
 void perform(CURL* c){auto rc=curl_easy_perform(c);long status=0;curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);if(status==404)throw std::runtime_error("GitHub release unavailable: repository is private or has no release");need(rc==CURLE_OK,curl_easy_strerror(rc));need(status==200,"Expected HTTP 200");}
 struct Buffer{S bytes;size_t limit;};
 size_t append(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Buffer*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.limit-x.bytes.size())return 0;try{x.bytes.append(p,n);return n;}catch(...){return 0;}}
-S get(const S& url,size_t limit,bool follow,bool native=true){
+S get(const S& url,size_t limit,bool follow,Transfer* progress,bool native=true){
+ if(progress)progress->checkCancel();
 #ifdef DEMENTRE_ORBIS
- if(native&&!follow)return platform::nativeMetadata(url,limit);
- if(native)if(auto r=platform::http::open(url)){
+ auto step=[progress](const char* name){
+    if(progress){progress->checkCancel();progress->trace(name);}
+ };
+ auto* cancel=progress?&progress->cancel:nullptr;
+ if(native&&!follow)return platform::nativeMetadata(url,limit,step,cancel);
+ if(native)if(auto r=platform::http::open(url,{},0,step)){
     if(r->status!=200)throw platform::NativeError("GitHub HTTP",r->status);
-    return r->body(limit);
+    step("http_read");
+    auto bytes=r->body(limit,cancel);
+    step("http_close");
+    return bytes;
  }
 #endif
  (void)native;
  initialize_network();
- Buffer b{{},limit};auto c=connect(url,12,follow);curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);perform(c.get());return b.bytes;}
+ Buffer b{{},limit};auto c=connect(url,12,follow);
+ curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);
+ curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);
+ if(progress){
+    progress->trace("curl-request");
+    curl_easy_setopt(c.get(),CURLOPT_NOPROGRESS,0L);
+    curl_easy_setopt(c.get(),CURLOPT_XFERINFOFUNCTION,+[](void* arg,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{
+        return static_cast<Transfer*>(arg)->cancel.load()?1:0;
+    });
+    curl_easy_setopt(c.get(),CURLOPT_XFERINFODATA,progress);
+ }
+ perform(c.get());
+ if(progress)progress->checkCancel();
+ return std::move(b.bytes);
+}
 void validate_file(const fs::path& p,const Manifest& m){
  need(platform::storage::size(p)==m.size,"Update file size mismatch");
  std::ifstream f(p,std::ios::binary);need(bool(f),"Cannot open update package");char magic[4]{};f.read(magic,4);need(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"Not a PS4 PKG header");
@@ -149,9 +171,15 @@ void validate_file(const fs::path& p,const Manifest& m){
 }
 bool missing(const fs::path& p){return !platform::storage::exists(p);}
 void safe_directory(const fs::path& p){platform::storage::directory(p);}
-void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest,const S& sig){
+void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest,const S& sig,Transfer& transfer){
  auto dir=root/"updates";safe_directory(dir);auto final=dir/m.tag;
- if(!missing(final)){safe_directory(final);validate_file(final/filename,m);need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");return;}
+ if(!missing(final)){
+    transfer.phase(RequestPhase::Hash,"update-hash");
+    safe_directory(final);validate_file(final/filename,m);
+    need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");
+    transfer.checkCancel();
+    return;
+ }
  auto tmp=dir/(m.tag+".partial");
  safe_directory(tmp);
  for(auto name:{filename,"dementre-update.json","dementre-update.sig"}){
@@ -160,9 +188,11 @@ void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest
  }
  if(auto space=platform::storage::space(tmp))need(*space>=m.size,"Insufficient space for update");
  auto p=tmp/filename;
- Transfer transfer;
+ transfer.checkCancel();
  need(dementre::download(url,p,m.size,0,transfer)==DownloadResult::Complete,"Incomplete update download");
+ transfer.phase(RequestPhase::Hash,"update-hash");
  validate_file(p,m);
+ transfer.phase(RequestPhase::Commit,"update-save");
  platform::storage::replace(tmp/"dementre-update.json",manifest);
  platform::storage::replace(tmp/"dementre-update.sig",sig);
  need(missing(final),"Update destination already exists");
@@ -258,14 +288,17 @@ Result export_update(const fs::path& root,const S& firmware){
 }
 Result github_update(const fs::path& root,const S& firmware,bool download,bool reuseChecked,Transfer* progress){
  try{
+  if(progress)progress->phase(RequestPhase::Update,"update-start");
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
   fw(firmware);
   auto selected=update_channel(root);
   auto highest=root/"updates.highest";
   auto checked=root/"updates.checked";
   auto stageChecked=[&](const Manifest& m,const S& manifest,const S& sig){
-      if(progress)progress->trace("stage-update");
-      stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig);
+      Transfer local;
+      auto& transfer=progress?*progress:local;
+      transfer.phase(RequestPhase::Package,"stage-update");
+      stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig,transfer);
       return Result{true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
   };
   if(download&&reuseChecked&&!missing(highest)&&!missing(checked)){
@@ -277,28 +310,38 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
           auto sig=bytes.substr(0,64);
           auto manifest=bytes.substr(64);
           if(str(parse(manifest).get(),"version")==tag.substr(1)){
+              if(progress)progress->phase(RequestPhase::Signature,"verify-update");
               auto m=verify(update_key(root),tag,firmware,manifest,sig);
               return stageChecked(m,manifest,sig);
           }
       }
   }
   S tag;
-  if(progress)progress->trace("release-list");
-  try{tag=candidate(get(api,1024*1024,false),selected,installed());}
+  if(progress)progress->phase(RequestPhase::Releases,"release-list");
+  auto discover=[&](bool native){
+      auto bytes=get(api,1024*1024,false,progress,native);
+      if(progress){progress->checkCancel();progress->trace("release-bytes",int(bytes.size()));}
+      return candidate(bytes,selected,installed());
+  };
+  try{tag=discover(true);}
   catch(const InvalidReleaseList&){
 #ifdef DEMENTRE_ORBIS
       // Only retry discovery after a completed but unparsable system response.
-      tag=candidate(get(api,1024*1024,false,false),selected,installed());
+      tag=discover(false);
 #else
       throw;
 #endif
   }
-  if(tag.empty())return {true,"Новых подписанных обновлений нет"};
+  if(progress){progress->checkCancel();progress->trace("update-found",tag.empty()?0:1);}
+  if(tag.empty())return {true,"Канал "+selected+". Новых подписанных обновлений нет"+(download?". PKG не скачан":""),{},true};
   if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
-  if(progress)progress->trace("manifest");
-  auto base=S(releases)+tag+"/";auto manifest=get(base+"dementre-update.json",65536,true);auto sig=get(base+"dementre-update.sig",64,true);
-  if(progress)progress->trace("verify-update");
+  if(progress)progress->phase(RequestPhase::Manifest,"manifest");
+  auto base=S(releases)+tag+"/";
+  auto manifest=get(base+"dementre-update.json",65536,true,progress);
+  auto sig=get(base+"dementre-update.sig",64,true,progress);
+  if(progress)progress->phase(RequestPhase::Signature,"verify-update");
   auto m=verify(update_key(root),tag,firmware,manifest,sig);
+  if(progress)progress->phase(RequestPhase::Commit,"update-save");
   platform::storage::replace(highest,tag);
   platform::storage::replace(checked,sig+manifest);
   auto metadata=parse(manifest);json_object* changes=nullptr;
@@ -306,6 +349,9 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   if(json_object_object_get_ex(metadata.get(),"changes",&changes))notes=" "+str(metadata.get(),"changes");
   if(!download)return {true,"Доступно обновление "+m.tag+notes};
   return stageChecked(m,manifest,sig);
+ }catch(const platform::NativeError& e){
+    if(progress)progress->trace("http-code",e.code);
+    return {false,e.what()};
  }catch(const std::exception& e){return {false,e.what()};}
 }
 }

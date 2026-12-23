@@ -8,7 +8,20 @@
 namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
+enum class RequestPhase {Idle,Update,Releases,Manifest,Signature,Package,Hash,Torrent,Descriptor,Parsing,Commit};
+inline bool canCancel(RequestPhase phase){
+    return phase!=RequestPhase::Idle&&phase!=RequestPhase::Commit;
+}
 struct Transfer {
+    std::atomic<RequestPhase> request{RequestPhase::Idle};
+    void phase(RequestPhase value,const char* name){
+        request=value;
+        trace(name);
+        checkCancel();
+    }
+    void checkCancel()const{
+        if(cancel)throw std::runtime_error("Запрос отменён");
+    }
     Log* log=nullptr;
     void trace(const char* stage,int value=0)const noexcept {if(log)log->event(stage,value);}
     std::atomic<SyncPhase> sync{SyncPhase::Idle};
@@ -18,7 +31,7 @@ struct Transfer {
     std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};
     std::atomic<bool> pause{false},cancel{false};
     uint64_t limit=0,uploadLimit=0;
-    void reset(){requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
+    void reset(){request=RequestPhase::Idle;limit=uploadLimit=0;requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
 };
 enum class DownloadResult {Complete,Paused,Cancelled};
 // Only thrown after the partial file has been flushed for a subsequent Range request.

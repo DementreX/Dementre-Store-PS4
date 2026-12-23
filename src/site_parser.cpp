@@ -288,6 +288,7 @@ static S torrentRedirect(S dest){
     return dest;
 }
 static SourceResponse fetchDocument(const S& location,const S& etag,Document kind,const dementre::platform::Checkpoint& step={},const std::atomic<bool>* cancel=nullptr){
+    if(cancel&&*cancel)throw std::runtime_error("Запрос отменён");
     const bool reference=kind==Document::Torrent&&dementre::platform::http::isCatalogReference(location);
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
@@ -298,12 +299,12 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
             if(reference&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
                 auto dest=torrentRedirect(r->headers.location);
                 r.reset();
-                return fetchDocument(dest,"",kind,step);
+                return fetchDocument(dest,"",kind,step,cancel);
             }
             if(r->status!=200)throw dementre::platform::NativeError("Торрент HTTP",r->status);
             check(torrentType(r->headers.contentType),"Сервер не вернул .torrent");
             if(step)step("http_read");
-            auto bytes=r->body(limit);
+            auto bytes=r->body(limit,cancel);
             if(step)step("http_close");
             return {std::move(bytes),{},false};
         }
@@ -315,7 +316,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
             if(r->status!=200)throw dementre::platform::NativeError("GitHub HTTP",r->status);
             const auto& type=r->headers.contentType;
             check(type.substr(0,type.find(';'))=="application/json","Ожидался JSON GitHub");
-            return {r->body(limit),r->headers.etag,false};
+            return {r->body(limit,cancel),r->headers.etag,false};
         }
     }
 #endif
@@ -356,7 +357,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     if(reference&&(status==301||status==302||status==303||status==307||status==308)){
         char* dest=nullptr;
         curl_easy_getinfo(c.get(),CURLINFO_REDIRECT_URL,&dest);
-        return fetchDocument(torrentRedirect(dest?dest:""),"",kind,step);
+        return fetchDocument(torrentRedirect(dest?dest:""),"",kind,step,cancel);
     }
     if(status==304&&!etag.empty()){doc.unchanged=true;return doc;}
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
@@ -384,9 +385,9 @@ std::string fetchPoster(const S& url){
     return fetchDocument(url,"",Document::Poster).bytes;
 }
 
-std::string fetchTorrent(const S& location,const dementre::platform::Checkpoint& step){
+std::string fetchTorrent(const S& location,const dementre::platform::Checkpoint& step,const std::atomic<bool>* cancel){
     std::lock_guard<std::mutex> guard(mediaNetwork());
-    return fetchDocument(location,"",Document::Torrent,step).bytes;
+    return fetchDocument(location,"",Document::Torrent,step,cancel).bytes;
 }
 namespace {
 using Doc=std::unique_ptr<xmlDoc,decltype(&xmlFreeDoc)>;

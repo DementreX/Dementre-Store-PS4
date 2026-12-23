@@ -81,6 +81,8 @@ int main(){
                    "Retry-After: 99999999999999999999","Retry-After: 4\nRetry-After: 9"})
         check(http::rateDelay(403,http::parseHeaders(line),1000)==0);
     Stream s;
+    std::atomic<bool> cancelled{true};
+    s.bytes="skip";reject([&]{s.body(6,&cancelled);});check(s.bytes=="skip");
     s.bytes="012345";check(s.body(6)=="012345");
     s.bytes="012345";reject([&]{s.body(5);});
     auto root=fs::temp_directory_path()/("http-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

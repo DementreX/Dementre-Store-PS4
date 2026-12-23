@@ -25,6 +25,21 @@
 using namespace dementre;
 namespace {
 using namespace dementre::display;
+const char* requestTitle(RequestPhase phase){
+ switch(phase){
+ case RequestPhase::Update:return "Проверка канала обновлений";
+ case RequestPhase::Releases:return "Получение списка релизов GitHub";
+ case RequestPhase::Manifest:return "Загрузка манифеста и подписи";
+ case RequestPhase::Signature:return "Проверка подписи обновления";
+ case RequestPhase::Package:return "Загрузка обновления";
+ case RequestPhase::Hash:return "Проверка PKG и SHA-256";
+ case RequestPhase::Torrent:return "Поиск раздачи в локальной базе";
+ case RequestPhase::Descriptor:return "Получение файла .torrent";
+ case RequestPhase::Parsing:return "Проверка содержимого .torrent";
+ case RequestPhase::Commit:return "Сохранение";
+ default:return "Выполняется запрос";
+ }
+}
 void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_t first,size_t count,int x=372){
  for(size_t i=0;i<count&&first+i<lines.size();++i)
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
@@ -116,10 +131,19 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  rect(r,0,591,1280,129,14,26,44);
  rect(r,45,589,1182,2,43,66,95);
  const auto total=transfer.total.load();
- const bool loading=m.busy&&total;
+ const auto request=transfer.request.load();
+ const bool loading=m.busy&&total&&(request==RequestPhase::Idle||request==RequestPhase::Package);
  if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
+ else if(m.busy&&request!=RequestPhase::Idle){
+    const int tick=(SDL_GetTicks()/2)%2000;
+    rect(r,45,583,1182,10,43,66,95);
+    rect(r,45+(tick<1000?tick:2000-tick),583,182,10,77,222,204);
+ }
  const bool canStop=m.busy&&transfer.sync==SyncPhase::Source&&!m.keyboard;
- text(r,50,609,canStop?"Треугольник - остановить синхронизацию   Круг - назад":loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
+ const bool cancelRequest=m.busy&&canCancel(request)&&!m.keyboard;
+ text(r,50,609,cancelRequest?"Треугольник - отменить запрос   L1/R1 - сменить раздел":
+      canStop?"Треугольник - остановить синхронизацию   Круг - назад":
+      loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
  if(m.busy&&phase!=SyncPhase::Idle){
     std::string label="Синхронизация  ";
@@ -172,6 +196,8 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer,&w.changes);
     if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
+    if(!w.result.ok&&transfer->cancel&&transfer->request!=RequestPhase::Idle)
+        w.result={true,"Запрос отменён"};
     if(!w.result.ok)log->error(w.result.message);
     log->event("command-result",w.result.ok?0:-1);
     if(transfer->sync!=SyncPhase::Idle){
@@ -300,12 +326,16 @@ int main(int argc,char** argv){try{
         started=lastSample=SDL_GetTicks();
         log.event("op",++operation);
         log.event(args.front());
+        if(m.reuseUpdateCheck(args,started)){log.event("update-recent");log.event("finish");return;}
         if(args.front()=="settings"&&args.size()==2)log.event(args[1]);
         if(args.front()=="diagnostics"&&args.size()==2)log.requested(args[1]);
         if(args.front()=="export"){
             log.exportTo("/mnt/usb0");log.event("usb-export");m.status="Экспорт завершён";return;
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
+        if(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")
+            transfer.request=RequestPhase::Update;
+        if(args[0]=="torrent-pkg"||args[0]=="torrent-file")transfer.request=RequestPhase::Torrent;
         if(args[0]=="catalog-sync")transfer.sync=SyncPhase::Index;
         if(args[0]=="source-sync")transfer.sync=SyncPhase::Source;
         m.busy=true;m.status="Выполняется запрос";
@@ -351,14 +381,14 @@ int main(int argc,char** argv){try{
             log.event(transfer.transport==Transport::Peer?"fetch-peer":transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
         log.event("elapsed-ms",int(SDL_GetTicks()-started));
         if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
-        log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
+        log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result),SDL_GetTicks());
         if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);dirty=true;
             for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
             start({"fetch",w.queued});
         }
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
-  if(close_requested&&m.busy&&transfer.sync==SyncPhase::Source)transfer.cancel=true;
+  if(close_requested&&m.busy&&(transfer.sync==SyncPhase::Source||canCancel(transfer.request)))transfer.cancel=true;
   if(close_requested&&!m.busy)break;
   if(!close_requested&&!smoke&&SDL_TICKS_PASSED(now,autoAfter)){
     if(!checkedUpdates&&!m.busy){
@@ -373,7 +403,17 @@ int main(int argc,char** argv){try{
   if(m.busy){
     if(const char* name=probe.exchange(nullptr))m.status=std::string("Проверка  ")+name;
   }
-  if(m.busy&&transfer.total){
+  const auto request=transfer.request.load();
+  if(m.busy&&request!=RequestPhase::Idle){
+    const Uint32 elapsed=SDL_GetTicks()-started;
+    m.status=std::string(transfer.cancel?"Ожидание отмены":requestTitle(request))+"  "+std::to_string(elapsed/1000)+" с";
+    if(SDL_TICKS_PASSED(now,lastSample+10000)){
+        lastSample=now;
+        log.event("ui-wait",int(elapsed/1000));
+        if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
+    }
+  }
+  if(m.busy&&transfer.total&&(request==RequestPhase::Idle||(request==RequestPhase::Package&&!transfer.cancel))){
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     if(now-lastSample>=10000){
@@ -381,7 +421,8 @@ int main(int argc,char** argv){try{
     }
     auto total=transfer.total.load(),peers=transfer.peers.load();
     auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
-    m.status=backend+(transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
+    m.status=backend+(request==RequestPhase::Package?std::string("Обновление"):
+       transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
        std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
     if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
     if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
@@ -408,7 +449,7 @@ int main(int argc,char** argv){try{
             if(i==4){log.event("pause");transfer.pause=true;continue;}
             if(i==5){log.event("cancel");transfer.cancel=true;continue;}
         }
-        if(i==6&&m.busy&&transfer.sync==SyncPhase::Source&&!m.keyboard){
+        if(i==6&&m.busy&&(transfer.sync==SyncPhase::Source||canCancel(transfer.request))&&!m.keyboard){
             transfer.cancel=true;log.event("cancel");break;
         }
         const auto section=m.tab;
