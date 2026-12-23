@@ -287,7 +287,7 @@ static S torrentRedirect(S dest){
     check(dementre::platform::http::isCatalogTorrent(dest),"Неизвестный адрес файла раздачи");
     return dest;
 }
-static SourceResponse fetchDocument(const S& location,const S& etag,Document kind,const dementre::platform::Checkpoint& step={}){
+static SourceResponse fetchDocument(const S& location,const S& etag,Document kind,const dementre::platform::Checkpoint& step={},const std::atomic<bool>* cancel=nullptr){
     const bool reference=kind==Document::Torrent&&dementre::platform::http::isCatalogReference(location);
     check(location.rfind("https://",0)==0&&location.find_first_of("\r\n")==S::npos,"HTTPS page required");
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
@@ -341,6 +341,15 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     curl_easy_setopt(c.get(),CURLOPT_HEADERFUNCTION,header);
     curl_easy_setopt(c.get(),CURLOPT_HEADERDATA,&doc.etag);
     if(step)step("curl-request");
+    if(cancel){
+        curl_easy_setopt(c.get(),CURLOPT_TIMEOUT,15L);
+        curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,6L);
+        curl_easy_setopt(c.get(),CURLOPT_NOPROGRESS,0L);
+        curl_easy_setopt(c.get(),CURLOPT_XFERINFOFUNCTION,+[](void* flag,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{
+            return static_cast<const std::atomic<bool>*>(flag)->load()?1:0;
+        });
+        curl_easy_setopt(c.get(),CURLOPT_XFERINFODATA,cancel);
+    }
     auto rc=curl_easy_perform(c.get());
     if(rc!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(rc));
     long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
@@ -363,7 +372,7 @@ std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
  return parse_metadata(remote?fetch_metadata(location,"").bytes:local(location),location);
 }
 
-SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,Document::Metadata);}
+SourceResponse fetch_metadata(const S& url,const S& etag,const std::atomic<bool>* cancel){return fetchDocument(url,etag,Document::Metadata,{},cancel);}
 // Do not run network poster decoding and torrent requests in parallel on Orbis.
 // Do not register a global mutex destructor before Orbis enters main.
 static std::mutex& mediaNetwork(){

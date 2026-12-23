@@ -291,6 +291,7 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
  try{
     d.exec("CREATE TEMP TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY);DELETE FROM seen");
     for(const auto& x:entries){
+        require(!progress||!progress->cancel,"Синхронизация отменена");
         St mark(d,"INSERT INTO seen VALUES(?)");mark.set(1,x.key);mark.step();
         St s(d,"INSERT INTO discovered(source,item_key,title,description,cover,title_id,version,fw,category,vr,developer,region,license,original,content_id,package_type) "
                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,item_key) DO UPDATE SET "
@@ -467,7 +468,17 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
  int failures=0;
  if(progress)progress->sourceCount=all.size();
  for(const auto& x:all){
- if(progress){progress->sync=dementre::SyncPhase::Source;progress->trace("source-index",++progress->sourceIndex);}
+ if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");
+ const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(45);
+ auto request=[&](const S& address,const S& tag){
+    require(!progress||!progress->cancel,"Синхронизация отменена");
+    require(std::chrono::steady_clock::now()<deadline,"Истекло время опроса источника");
+    if(progress)progress->trace("source-request",++progress->requests);
+    auto doc=fetch_metadata(address,tag,progress?&progress->cancel:nullptr);
+    require(!progress||!progress->cancel,"Синхронизация отменена");
+    return doc;
+ };
+ if(progress){progress->requests=0;progress->sync=dementre::SyncPhase::Source;progress->trace("source-index",++progress->sourceIndex);}
  S error;
  try{
     if(x.kind=="https"||x.kind=="crawl"||x.kind=="archive"){
@@ -475,18 +486,18 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
         cooldown.set(1,x.name);cooldown.step();
         require(sqlite3_changes(d.p)==1,"Повторите позже");
         if(x.kind=="archive"){
-            auto entries=crawlArchiveGames([](const S& address){return fetch_metadata(address,"").bytes;});
+            auto entries=crawlArchiveGames([&](const S& address){return request(address,"").bytes;});
             save_metadata(d,x.location,entries,progress);
         }else if(x.kind=="crawl"){
             bool first=true;
             auto entries=crawlCatalog(x.location,[&](const S& address){
                 if(!first)std::this_thread::sleep_for(std::chrono::seconds(1));
                 first=false;
-                return fetch_metadata(address,"").bytes;
+                return request(address,"").bytes;
             });
             save_metadata(d,x.location,entries,progress);
         }else{
-        auto doc=fetch_metadata(x.location,x.etag);
+        auto doc=request(x.location,x.etag);
         if(!doc.unchanged){
             save_metadata(d,x.location,parse_metadata(doc.bytes,x.location),progress);
             St cache(d,"UPDATE sources SET etag=? WHERE name=?");
@@ -494,7 +505,7 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
         }
         }
     }else save_metadata(d,x.location,parse_site(x.location,false),progress);
- }catch(const std::exception& e){error=e.what();++failures;}
+ }catch(const std::exception& e){if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");error=e.what();++failures;}
  if(progress){progress->trace("source-result",error.empty()?0:-1);if(progress->log&&!error.empty())progress->log->error(error);}
  St history(d,"INSERT INTO sync_history(source,ok,at) VALUES(?,?,strftime('%s','now'))");
  history.set(1,x.name);history.set(2,int64_t(error.empty()));history.step();
@@ -752,7 +763,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         auto seed=q.str(0);
         // Same packaged index and homebrew signature since Alpha 13.
         if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
-           seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16")return {true,"Каталог готов"};
+           seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16"||seed=="0.7.0-alpha.17")return {true,"Каталог готов"};
     }}
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){

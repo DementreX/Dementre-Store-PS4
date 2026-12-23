@@ -301,13 +301,7 @@ std::optional<Command> UiModel::scheduled(uint32_t now){
         due=now+interval*60000u;
         syncCursor=0;
     }
-    if(!startupSyncChecked&&interval&&!busy&&!keyboard&&!card&&!filters&&!logs&&!confirmRestore&&!exit&&
-       removeSource.empty()&&exportId.empty()){
-        startupSyncChecked=true;
-        for(const auto& item:data.sources)
-            if(item.kind=="archive"&&item.enabled&&item.syncDue)return Command{"source-sync",item.name};
-    }
-    if(!interval||busy||keyboard||card||filters||logs||confirmRestore||exit||
+    if(!interval||busy||menu||keyboard||card||filters||logs||confirmRestore||exit||
        !removeSource.empty()||!exportId.empty()||static_cast<int32_t>(now-due)<0)return {};
     // One operation per turn. Leave the UI available between sources and
     // never start a second worker during an existing transfer.
@@ -339,7 +333,7 @@ void UiModel::changeFilter(){
     if(selected==5)sort=(sort+1)%4;
     if(selected==6){filter=sort=0;region.clear();source.clear();packagesOnly=compatible=false;}
 }
-std::optional<Command> UiModel::input(Input k){
+std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
  if(menu){
     auto& cursor=*menu;
     if(k==Input::Up||k==Input::Previous)cursor=(cursor+sections.size()-1)%sections.size();
@@ -441,10 +435,16 @@ std::optional<Command> UiModel::input(Input k){
  if(k==Input::Options){open(Tab::Settings);return {};}
  if(k==Input::Touch){open(Tab::Search);selected=0;keyboard=true;return {};}
  if(k==Input::Left||k==Input::Right){open(static_cast<Tab>((static_cast<int>(tab)+(k==Input::Left?9:1))%10));return {};}
- auto list=rows();
+ auto owned=visible?std::vector<Row>{}:rows();
+ const auto& list=visible?*visible:owned;
  if(k==Input::Up||k==Input::PageUp){auto jump=k==Input::Up?1u:7u;selected=selected>jump?selected-jump:0;return {};}
  if(k==Input::Down||k==Input::PageDown){if(!list.empty())selected=std::min(list.size()-1,selected+(k==Input::Down?1u:7u));return {};}
- if(busy||selected>=list.size())return {};
+ if(selected>=list.size())return {};
+ if(busy){
+    if(k==Input::Confirm&&(tab==Tab::Games||tab==Tab::VR||tab==Tab::Utilities||(tab==Tab::Search&&selected))
+       &&list[selected].title!="Записей нет")card.emplace(list[selected]);
+    return {};
+ }
  if(logs){
     if(k==Input::Confirm&&selected==1)return Command{"export"};
     if(k==Input::Confirm&&selected==2)open(Tab::Diagnostics);

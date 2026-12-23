@@ -108,6 +108,17 @@ int main(){try{
  check(command(root,{"settings","download_kib"}).ok,"download rate");
  check(!command(root,{"settings","seed"}).ok,"invalid setting");
  m.replace(snapshot(root));check(m.data.prefs.syncMinutes==15&&m.data.prefs.downloadKiB==512,"saved settings");
+ UiModel catalog(root,"12.00");
+ catalog.data.sources.push_back({"Archive","archive","","","",true,true});
+ catalog.data.prefs.syncMinutes=60;
+ check(!catalog.scheduled(30000),"no startup archive request");
+ catalog.open(Tab::Games);catalog.busy=true;
+ std::vector<Row> cached{{"Game A"},{"Game B"}};
+ catalog.input(Input::Down,&cached);catalog.input(Input::Confirm,&cached);
+ check(catalog.card&&catalog.card->title=="Game B","browse cached cards during sync");
+ Transfer stop;stop.cancel=true;
+ auto cancelled=command(root,{"source-sync","demo"},&stop);
+ check(!cancelled.ok&&cancelled.message=="Синхронизация отменена","source cancel");
  check(!m.scheduled(100),"no immediate auto-sync");
  m.busy=true;check(!m.scheduled(900101),"defer auto-sync");
  m.busy=false;check(m.scheduled(900101)==Command{"catalog-sync"},"scheduled index");

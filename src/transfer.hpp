@@ -12,12 +12,13 @@ struct Transfer {
     Log* log=nullptr;
     void trace(const char* stage,int value=0)const noexcept {if(log)log->event(stage,value);}
     std::atomic<SyncPhase> sync{SyncPhase::Idle};
+    std::atomic<unsigned> requests{0};
     std::atomic<unsigned> sourceIndex{0},sourceCount{0},records{0},recordCount{0};
     std::atomic<Transport> transport{Transport::None};
     std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};
     std::atomic<bool> pause{false},cancel{false};
     uint64_t limit=0,uploadLimit=0;
-    void reset(){sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
+    void reset(){requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
 };
 enum class DownloadResult {Complete,Paused,Cancelled};
 // Only thrown after the partial file has been flushed for a subsequent Range request.

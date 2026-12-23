@@ -118,7 +118,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  const auto total=transfer.total.load();
  const bool loading=m.busy&&total;
  if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
- text(r,50,609,loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
+ const bool canStop=m.busy&&transfer.sync==SyncPhase::Source&&!m.keyboard;
+ text(r,50,609,canStop?"Треугольник - остановить синхронизацию   Круг - назад":loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
  if(m.busy&&phase!=SyncPhase::Idle){
     std::string label="Синхронизация  ";
@@ -136,12 +137,14 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
         label+=phase==SyncPhase::Refresh?"Обновление списка":phase==SyncPhase::Parse?"Разбор каталога":
                phase==SyncPhase::Write?"Сохранение базы":"Получение данных";
     }
+    if(phase==SyncPhase::Source&&transfer.requests)label+="  Запрос "+std::to_string(transfer.requests.load());
+    if(transfer.cancel)label="Останавливаем синхронизацию...";
     text(r,50,641,label,2,1180,128,222,211);
  }else text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
  static std::optional<bool> connected;
  static Uint32 nextLink=0;
- if(SDL_TICKS_PASSED(SDL_GetTicks(),nextLink)){
+ if(!m.busy&&SDL_TICKS_PASSED(SDL_GetTicks(),nextLink)){
     connected=platform::currentNetwork().link;
     nextLink=SDL_GetTicks()+5000;
  }
@@ -173,7 +176,8 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     log->event("command-result",w.result.ok?0:-1);
     if(transfer->sync!=SyncPhase::Idle){
         transfer->sync=SyncPhase::Refresh;
-        if(w.result.ok)w.result.message="Синхронизация завершена";
+        if(w.result.message=="Синхронизация отменена")w.result.ok=true;
+        else if(w.result.ok)w.result.message="Синхронизация завершена";
         else if(w.result.message=="One or more tasks failed; see queue or sources")
             w.result.message="Не все источники обновлены";
     }
@@ -191,7 +195,7 @@ struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* 
 // Independent of SQLite, the session logger, string allocations and folder creation.
 template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
 #ifdef DEMENTRE_ORBIS
-    int fd=sceKernelOpen("/data/Dementre-boot17.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
+    int fd=sceKernelOpen("/data/Dementre-boot18.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
     if(fd<0)return;
     sceKernelWrite(fd,line,N-1);
     sceKernelFsync(fd);
@@ -345,6 +349,7 @@ int main(int argc,char** argv){try{
         }
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
+  if(close_requested&&m.busy&&transfer.sync==SyncPhase::Source)transfer.cancel=true;
   if(close_requested&&!m.busy)break;
   if(!close_requested&&!smoke&&SDL_TICKS_PASSED(now,autoAfter)){
     if(!checkedUpdates&&!m.busy){
@@ -394,10 +399,14 @@ int main(int argc,char** argv){try{
             if(i==4){log.event("pause");transfer.pause=true;continue;}
             if(i==5){log.event("cancel");transfer.cancel=true;continue;}
         }
-        dirty=true;
+        if(i==6&&m.busy&&transfer.sync==SyncPhase::Source&&!m.keyboard){
+            transfer.cancel=true;log.event("cancel");break;
+        }
         const auto section=m.tab;
         bool card=bool(m.card),keyboard=m.keyboard,filters=m.filters;
-        auto a=m.input(static_cast<Input>(i));
+        auto a=m.input(static_cast<Input>(i),dirty?nullptr:&visibleRows);
+        // Vertical movement changes only the cursor. Keep the existing rows.
+        if(i!=2&&i!=3&&i!=8&&i!=9)dirty=true;
         if(m.menu)log.detail("menu",int(*m.menu));
         if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
         if(!keyboard&&m.keyboard&&!m.editingRepo)log.event("search-open");

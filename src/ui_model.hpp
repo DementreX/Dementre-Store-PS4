@@ -38,7 +38,7 @@ struct UiModel {
  std::filesystem::path root;
  explicit UiModel(std::filesystem::path path,std::string fw):firmware(std::move(fw)),root(std::move(path)){}
  std::vector<Row> rows() const;
- std::optional<Command> input(Input input);
+ std::optional<Command> input(Input input,const std::vector<Row>* visible=nullptr);
  std::optional<Command> scheduled(uint32_t now);
  void replace(Snapshot next);
  void finish(Result r);
@@ -51,7 +51,7 @@ private:
  unsigned interval=0;
  uint32_t due=0;
  size_t syncCursor=0;
- bool startupSyncChecked=false;
+
  int filter=0,sort=0;
  bool compatible=false;
  std::string region,source;

@@ -1,6 +1,7 @@
 #pragma once
 #include "torrent_choice.hpp"
 #include "platform.hpp"
+#include <atomic>
 #include <string>
 #include <vector>
 inline constexpr char projectCatalog[]="Dementre PS4";
@@ -16,7 +17,7 @@ struct SourceResponse {
     std::string bytes,etag;
     bool unchanged=false;
 };
-SourceResponse fetch_metadata(const std::string& location,const std::string& etag);
+SourceResponse fetch_metadata(const std::string& location,const std::string& etag,const std::atomic<bool>* cancel=nullptr);
 
 std::string fetchPoster(const std::string& url);
 
