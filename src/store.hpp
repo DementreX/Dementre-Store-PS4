@@ -46,7 +46,10 @@ Snapshot snapshot(const std::filesystem::path& root,Transfer* transfer=nullptr);
 // Check the stored image without migrating it or allocating a second UI model.
 int64_t checkCatalog(const std::filesystem::path& root,const platform::Checkpoint& step={});
 void verifyTorrentProbe(const std::string& bytes);
+// Optional UI handoff after committing a new job. Supplying this callback
+// starts that job on the current worker and database, without a second open.
+using QueueReady=std::function<void(const std::string&,const std::vector<Job>&)>;
 Result command(const std::filesystem::path& root,const std::vector<std::string>& args,Transfer* transfer=nullptr,
-               ViewChanges* changes=nullptr);
+               ViewChanges* changes=nullptr,const QueueReady& onQueued={});
 int cli(int argc,char** argv);
 }

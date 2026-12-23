@@ -37,6 +37,8 @@ const char* requestTitle(RequestPhase phase){
  case RequestPhase::Descriptor:return "Получение файла .torrent";
  case RequestPhase::Parsing:return "Проверка содержимого .torrent";
  case RequestPhase::Commit:return "Сохранение";
+ case RequestPhase::QueueSave:return "Сохранение очереди";
+ case RequestPhase::Preparing:return "Подготовка загрузки PKG";
  default:return "Выполняется запрос";
  }
 }
@@ -178,9 +180,20 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   "+disk+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
 }
-struct Work{std::string queued;Result result;ViewChanges changes;std::vector<ReportRow> tests;};
+// One publication per command. The worker never touches the UI model and
+// never waits for the renderer. The next command starts only after get().
+struct QueueNotice {
+    std::string id;
+    std::vector<Job> jobs;
+    std::atomic<bool> ready{false};
+    void post(const std::string& key,const std::vector<Job>& rows){
+        id=key;jobs=rows;
+        ready.store(true,std::memory_order_release);
+    }
+};
+struct Work{Result result;ViewChanges changes;std::vector<ReportRow> tests;};
 Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer,
-             std::atomic<const char*>* probe,Log* log){
+             std::atomic<const char*>* probe,Log* log,QueueNotice& notice){
  Work w;
  try {
     if(args[0]=="diagnostics"){
@@ -195,9 +208,8 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
             "  Без проверки "+std::to_string(w.tests.size()-passed-failed)+". Отчёт сохранён"};
         return w;
     }
-    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer,&w.changes);
-    if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
-    if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
+    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer,&w.changes,
+        [&](const std::string& id,const std::vector<Job>& jobs){notice.post(id,jobs);});
     if(!w.result.ok&&transfer->cancel&&transfer->request!=RequestPhase::Idle)
         w.result={true,"Запрос отменён"};
     if(!w.result.ok)log->error(w.result.message);
@@ -321,6 +333,7 @@ int main(int argc,char** argv){try{
  int operation=0;
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
+ QueueNotice notice;
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  platform::Worker<platform::storage::SpaceInfo> diskProbe;
  std::string disk=m.data.spaceKnown?platform::storage::spaceLabel({m.data.available,0}):"Диск  проверка";
@@ -349,11 +362,11 @@ int main(int argc,char** argv){try{
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
         Device device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight};
-        work.start([root=m.root,args,device,&transfer,&probe,&log](bool sce,int code) mutable {
+        work.start([root=m.root,args,device,&transfer,&probe,&log,&notice](bool sce,int code) mutable {
             log.event(sce?"worker-sce":"worker-fallback",code);
             device.nativeWorker=sce;
             device.workerError=code;
-            return perform(root,args,device,&transfer,&probe,&log);
+            return perform(root,args,device,&transfer,&probe,&log,notice);
         });
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
  };
@@ -375,11 +388,23 @@ int main(int argc,char** argv){try{
   ++frames;
   if(!nativeActive&&!fallback&&SDL_TICKS_PASSED(now,next_scan))fallback=SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
   if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
-  if(work.ready()){
+  // Sample completion first. A fast error must not leave a late publication
+  // that could overwrite the final state on the following frame.
+  const bool finished=work.ready();
+  if(notice.ready.exchange(false,std::memory_order_acquire)){
+    active=std::move(notice.id);
+    m.data.jobs=std::move(notice.jobs);
+    m.open(Tab::Queue);
+    for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==active)m.selected=i;
+    m.status="Подготовка загрузки PKG";
+    dirty=true;
+    log.event("queue-shown",int(m.data.jobs.size()));
+  }
+  if(finished){
     try{
         auto w=work.get();
         if(transfer.total||w.changes.catalog||!w.tests.empty())nextDisk=now+1000;
-        dirty=m.apply(std::move(w.changes));
+        dirty=m.apply(std::move(w.changes))||dirty;
         log.setLevel(m.data.prefs.logLevel);
         if(!w.tests.empty()){
             dirty=true;
@@ -392,13 +417,12 @@ int main(int argc,char** argv){try{
         log.event("elapsed-ms",int(SDL_GetTicks()-started));
         if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result),SDL_GetTicks());
-        if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);dirty=true;
-            for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
-            start({"fetch",w.queued});
-        }
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
-  if(close_requested&&m.busy&&(transfer.sync==SyncPhase::Source||canCancel(transfer.request)))transfer.cancel=true;
+  if(close_requested&&m.busy){
+    if(!active.empty()||transfer.request==RequestPhase::QueueSave)transfer.pause=true;
+    else if(transfer.sync==SyncPhase::Source||canCancel(transfer.request))transfer.cancel=true;
+  }
   if(close_requested&&!m.busy)break;
   if(diskProbe.ready()){
     try{

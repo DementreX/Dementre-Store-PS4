@@ -407,17 +407,30 @@ void copyNew(const fs::path& source,const fs::path& dest,uint64_t expected) {
         out.close();::unlink(dest.c_str());throw;
     }
 }
+static void publish(const fs::path& tmp,const fs::path& p){
+#ifdef DEMENTRE_ORBIS
+    int rc=sceKernelRename(tmp.c_str(),p.c_str());
+    if(rc)error(p,rc);
+#else
+    fs::rename(tmp,p);
+#endif
+}
+void backup(const fs::path& source,const fs::path& dest,size_t limit){
+    // Keep the previous backup intact until a bounded, synced copy is ready.
+    const auto length=size(source);
+    if(length>limit)throw std::runtime_error("Слишком большая база для копирования");
+    const fs::path tmp=dest.string()+".writing";
+    copyNew(source,tmp,length);
+    try{publish(tmp,dest);}
+    catch(...){::unlink(tmp.c_str());throw;}
+}
 void replace(const fs::path& p,const char* data,size_t n) {
     // O_EXCL keeps stale files, user symlinks and concurrent writers out.
     fs::path tmp=p.string()+".writing";
     Writer f(tmp);
     try {
         if(!f.write(data,n)||!f.sync()||!f.close())error(p,EIO);
-#ifdef DEMENTRE_ORBIS
-        if(sceKernelRename(tmp.c_str(),p.c_str())!=0)error(p,EIO);
-#else
-        fs::rename(tmp,p);
-#endif
+        publish(tmp,p);
     } catch(...) {
         ::unlink(tmp.c_str());
         throw;

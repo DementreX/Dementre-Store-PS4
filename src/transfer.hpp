@@ -8,9 +8,9 @@
 namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
-enum class RequestPhase {Idle,Update,Releases,Manifest,Signature,Package,Hash,Torrent,Descriptor,Parsing,Commit};
+enum class RequestPhase {Idle,Update,Releases,Manifest,Signature,Package,Hash,Torrent,Descriptor,Parsing,Commit,QueueSave,Preparing};
 inline bool canCancel(RequestPhase phase){
-    return phase!=RequestPhase::Idle&&phase!=RequestPhase::Commit;
+    return phase!=RequestPhase::Idle&&phase!=RequestPhase::Commit&&phase!=RequestPhase::QueueSave;
 }
 struct Transfer {
     std::atomic<RequestPhase> request{RequestPhase::Idle};

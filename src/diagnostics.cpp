@@ -92,6 +92,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
+            "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
+            "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
@@ -122,6 +124,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Preserve the last boundary reached even if a platform call aborts the process.
         const bool durable=request||result<0||action=="shutdown"||action=="torrent-read"||
             action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
+            action=="fetch-reuse"||action=="fetch-saved"||
             action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
         if(enabled)written+=size_t(n);

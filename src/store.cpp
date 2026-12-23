@@ -52,7 +52,8 @@ struct DB {
  fs::path file;
  bool image=false;
  bool catalogWritten=false;
- explicit DB(const fs::path& path,const S* snapshot=nullptr,bool readOnly=false):file(path) {
+ explicit DB(const fs::path& path,const S* snapshot=nullptr,bool readOnly=false,
+             dementre::Transfer* progress=nullptr):file(path) {
 #ifdef DEMENTRE_ORBIS
     image=true;
 #else
@@ -62,6 +63,7 @@ struct DB {
         int rc=readOnly&&!image?sqlite3_open_v2(file.c_str(),&p,SQLITE_OPEN_READONLY,nullptr):
                                 sqlite3_open(image?":memory:":file.c_str(),&p);
         if(rc!=SQLITE_OK)throw SqliteError(rc,p?sqlite3_errmsg(p):"open database");
+        if(progress)progress->trace("db-handle");
         sqlite3_busy_timeout(p,5000);
         sqlite3_db_config(p,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
         exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON");
@@ -70,14 +72,17 @@ struct DB {
                 require(!io::exists(file.string()+ext),"SQLite: требуется восстановление журнала");
             std::unique_ptr<unsigned char,decltype(&sqlite3_free)> mem(nullptr,sqlite3_free);
             auto allocate=[&](size_t size){
+                if(progress)progress->trace("db-allocate",int(size>>10));
                 mem.reset(static_cast<unsigned char*>(sqlite3_malloc64(size)));
                 if(size&&!mem)throw std::bad_alloc();
+                if(progress)progress->trace("db-read");
                 return reinterpret_cast<char*>(mem.get());
             };
             const auto size=snapshot?snapshot->size():io::readInto(file,32*1024*1024,allocate);
             if(snapshot&&size)std::memcpy(allocate(size),snapshot->data(),size);
             require(size>=100&&std::memcmp(mem.get(),"SQLite format 3",16)==0,
                     "SQLite: повреждён заголовок, файл сохранён");
+            if(progress)progress->trace("db-attach");
             // With FREEONCLOSE, SQLite also owns the buffer on failure.
             rc=sqlite3_deserialize(p,"main",mem.release(),size,size,
                                    SQLITE_DESERIALIZE_FREEONCLOSE|(readOnly?SQLITE_DESERIALIZE_READONLY:SQLITE_DESERIALIZE_RESIZEABLE));
@@ -100,7 +105,7 @@ struct DB {
         data=copy.get();
     }
     require(data&&bytes>=100&&bytes<=32*1024*1024,"SQLite: недопустимый размер");
-    if(io::exists(file))io::replace(file.string()+".bak",io::read(file,32*1024*1024));
+    if(io::exists(file))io::backup(file,file.string()+".bak",32*1024*1024);
     io::replace(file,reinterpret_cast<const char*>(data),bytes);
  }
  void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
@@ -227,12 +232,19 @@ static void verify_download(const fs::path& path,const Item& x) {
 }
 
 static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
+ if(progress)progress->phase(dementre::RequestPhase::Preparing,"fetch-item");
  auto x=get(d,id);
  require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
  bool resume=false;
  {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
   resume=s.str(0)=="paused"&&(x.kind=="descriptor"||x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
   require(resume||s.str(0)=="queued"||s.str(0)=="failed","item not ready to fetch");}
+ if(progress&&progress->pause){
+    state(d,id,"paused");
+    progress->trace("fetch-paused");
+    return;
+ }
+ if(progress)progress->trace("fetch-path");
  auto dir=root/"packages";io::directory(dir);
  auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
  if(io::exists(dst)){
@@ -247,14 +259,21 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
  uint64_t offset=resume&&(x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
+ if(progress)progress->trace("fetch-space");
  auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
  if(progress)progress->trace("resume-mib",int(offset>>20));
+ if(progress)progress->checkCancel();
  state(d,id,"downloading");d.save();
  try{
+    if(progress){
+        progress->trace("fetch-saved");
+        progress->request=dementre::RequestPhase::Idle;
+    }
     if(x.kind=="local"){
         require(io::size(x.uri)==static_cast<uint64_t>(x.size),"local size mismatch");
         io::copyNew(x.uri,tmp,uint64_t(x.size));
     }else if(x.kind=="descriptor"){
+        if(progress)progress->trace("fetch-descriptor");
         auto pkg=load_descriptor(root,x);
         dementre::Transfer local;auto& transfer=progress?*progress:local;
         dementre::DownloadResult result;
@@ -727,7 +746,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         auto pkg=dementre::DescriptorReader(bytes).parse();
         if(progress){
             progress->trace("pkg-mib",int(pkg.size>>20));
-            progress->phase(RequestPhase::Commit,"torrent-save");
+            progress->phase(RequestPhase::QueueSave,"torrent-save");
         }
         if(fromIndex){
             require(!pkg.privateTorrent,"Файл сохранён. Закрытая раздача не поддерживается");
@@ -805,7 +824,8 @@ static void collectChanges(DB& d,const fs::path& root,const S& cmd,ViewChanges& 
     view.jobs=readJobs(d,root);
  }
 }
-Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress,ViewChanges* changes){
+Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress,ViewChanges* changes,
+               const QueueReady& onQueued){
  try{
  if(changes)*changes={};
  require(!args.empty(),"missing command");
@@ -842,20 +862,42 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  }
  if((args.size()==5||args.size()==6)&&cmd=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
  if(progress)progress->trace("db-open");
- DB d(root/"store.db");
+ DB d(root/"store.db",nullptr,false,progress);
  if(progress)progress->trace("db-check");
  migrate(d);
  if(progress)progress->trace("db-ready");
+ int savedChanges=sqlite3_total_changes(d.p);
  auto persist=[&]{
-    if(!sqlite3_get_autocommit(d.p)||!sqlite3_total_changes(d.p))return;
+    if(!sqlite3_get_autocommit(d.p)||sqlite3_total_changes(d.p)==savedChanges)return;
     if(progress)progress->trace("db-save");
     d.save();
+    savedChanges=sqlite3_total_changes(d.p);
     if(changes)collectChanges(d,root,cmd,*changes,progress);
  };
  int rc;S queued;
  try{rc=dispatch(d,root,args,progress,queued);}
  catch(...){persist();throw;}
  persist();
+ if(rc==0&&onQueued&&(cmd=="enqueue"||cmd=="torrent-pkg")){
+    if(cmd=="enqueue")queued=args.at(1);
+    require(!queued.empty()&&progress&&changes,"Не удалось подготовить задание");
+    if(!changes->jobs)changes->jobs=readJobs(d,root);
+    const auto& jobs=*changes->jobs;
+    auto it=std::find_if(jobs.begin(),jobs.end(),[&](const Job& job){return job.id==queued;});
+    require(it!=jobs.end(),"Задание отсутствует в очереди");
+    const bool startable=it->state=="queued"||it->state=="paused"||it->state=="failed";
+    progress->trace("queue-saved",int(jobs.size()));
+    onQueued(queued,jobs);
+    if(!startable)return {true,"Задание уже есть в очереди"};
+    // Keep the StoreLock and SQLite image. The queue is durable even if the
+    // transport fails. Manual resume and auto-start share the fetch path.
+    progress->trace("fetch-reuse");
+    S unused;
+    try{rc=dispatch(d,root,{"fetch",queued},progress,unused);}
+    catch(...){persist();throw;}
+    persist();
+    return {rc==0,rc==0?"Completed":"Ошибка загрузки"};
+ }
  if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};
  if(rc==0&&cmd=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};
  if(rc==0&&cmd=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};
