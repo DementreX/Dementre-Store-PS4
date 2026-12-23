@@ -1,8 +1,10 @@
 # Dementre Store PS4
 
-Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 20 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
+Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 21 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
 
-[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.20) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
+[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.21) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
+
+Alpha 21 устанавливается вручную поверх Preview DMTR00700. В [разделе обновлений](docs/AUTO-UPDATE.md) описано, какие пакеты доступны из приложения. База и очередь остаются в рабочей папке Preview.
 
 На Slim 12.00 все восемь запусков Alpha 4 показали 1920×1080, но отчёт прервался на шаге ca_parse. В Alpha 5 набор корней проверяется при сборке, а на устройстве сверяется его SHA-256. Системный HTTPS и GitHub API проверяются независимо. В журнал добавлены выбор теста до запуска потока и результаты сверки прав файлов.
 
@@ -24,7 +26,7 @@
 
 ## Карточки игр
 
-В Alpha 20 обложки из встроенного индекса хранятся в отдельных разделах SQLite внутри PKG. Для новых адресов остаётся сетевая загрузка. [Меню](docs/audit/ui/alpha16-menu.png) и [карточка](docs/audit/ui/alpha16-card.png) сняты на стенде SDL. [Расшифровка журнала](docs/DIAGNOSTICS.md).
+В Alpha 21 обложки из встроенного индекса хранятся в отдельных разделах SQLite внутри PKG. Для новых адресов остаётся сетевая загрузка. [Меню](docs/audit/ui/alpha16-menu.png) и [карточка](docs/audit/ui/alpha16-card.png) сняты на стенде SDL. [Расшифровка журнала](docs/DIAGNOSTICS.md).
 
 Снимки интерфейса SDL с тестового стенда при 1280×720. [Выбор раздачи](docs/audit/ui/alpha14-variants.png) и [длинное описание](docs/audit/ui/alpha14-stray.png).
 

@@ -1,11 +1,13 @@
 # Журналы и диагностика
 
-## Alpha 20
+## Alpha 21
 
-Первичные отметки запуска находятся в `/data/Dementre-boot20.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+Первичные отметки запуска находятся в `/data/Dementre-boot21.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
 
 | Событие | Значение |
 |---|---|
+| update-manual | Найден PKG ручного выпуска. Автозагрузка не запущена |
+| space-path-code, space-user-code | Код ошибки для папки Preview и /user соответственно. В отчёте сохраняются space_path_code и space_user_path_code |
 | catalog-open, catalog-check, catalog-links, catalog-count | Открытие в режиме чтения, quick_check, проверка внешних ключей и подсчёт записей |
 | http_redirect, http_manual | Начало проверки режима переходов и подтверждение ручного управления |
 | http_redirect_denied, http_timeout_denied | Не удалось подтвердить ручной режим или установить тайм-аут приёма |
