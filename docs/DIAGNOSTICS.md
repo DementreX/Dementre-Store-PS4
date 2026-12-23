@@ -1,11 +1,12 @@
 # Журналы и диагностика
 
-## Alpha 23
+## Alpha 24
 
-Первичные отметки запуска находятся в `/data/Dementre-boot23.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+Первичные отметки запуска находятся в `/data/Dementre-boot24.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
 
 | Событие | Значение |
 |---|---|
+| catalog_sizes | Проверка формирования строк каталога, единиц, вариантов и сортировки на отдельных данных без сети |
 | p2p_sockets, p2p-tcp, p2p-udp | Начало проверки и создание двух сокетов SceNet |
 | udp-open, udp-nbio, udp-mode, tcp-open, tcp-nbio, tcp-mode | Создание, запись и чтение SO_NBIO. Ноль означает успешное завершение вызова |
 | p2p-bind, p2p-empty, p2p-loop | Локальный адрес, проверка EAGAIN без данных и обмен пакетом с собой |

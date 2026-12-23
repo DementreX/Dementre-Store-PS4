@@ -119,7 +119,16 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
         rect(r,338,y,870,50,sel?90:19,sel?232:34,sel?204:56);
         const auto& row=rows[i];
         text(r,358,y+(row.subtitle.empty()?18:7),row.title,2,805,sel?7:229,sel?32:238,sel?47:249);
-        text(r,358,y+29,row.subtitle,2,805,sel?23:144,sel?69:176,sel?81:209);
+        int subtitleWidth=805;
+        if(!row.sizeText.empty()){
+            // Right-align in bitmap cells. Keep the title and focus arrow clear.
+            int width=0;
+            std::string_view rest=row.sizeText;
+            while(!rest.empty()){nextCodepoint(rest);width+=12;}
+            text(r,1163-width,y+29,row.sizeText,2,width,sel?10:128,sel?64:222,sel?76:211);
+            subtitleWidth-=width+24;
+        }
+        text(r,358,y+29,row.subtitle,2,subtitleWidth,sel?23:144,sel?69:176,sel?81:209);
         if(sel){
             for(int j=0;j<7;++j)rect(r,1177+2*j,y+11+2*j,4,28-4*j,10,64,76);
         }

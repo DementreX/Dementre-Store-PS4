@@ -28,6 +28,68 @@ const char* state(const S& s) {
     return "Ошибка";
 }
 S speed(unsigned limit){return limit?std::to_string(limit)+" КиБ/с":"Без ограничения";}
+// Values from a listing are for display and sorting only. Never use them
+// to allocate a file or to validate the length of a package.
+struct ListedSize {
+    uint64_t bytes=0;
+    S text;
+};
+ListedSize listingSize(std::string_view label){
+    // The local index stores e.g. "Love Games #123  1.76 GB". Parse only
+    // an explicit number and unit at the end, never the ID or version.
+    const auto end=label.find_last_not_of(" \t");
+    if(end==label.npos||end>=150)return {};
+    label=label.substr(0,end+1);
+    auto last=label.find_last_of("0123456789");
+    if(last==label.npos||label.size()-last>10)return {};
+    auto unit=label.substr(last+1);
+    while(!unit.empty()&&(unit.front()==' '||unit.front()=='\t'))unit.remove_prefix(1);
+    auto name=folded(unit);
+    bool gb=name==U"GB"||name==U"ГБ"||name==U"G";
+    if(!gb&&name!=U"MB"&&name!=U"МБ")return {};
+    auto start=label.find_last_of(" \t",last);
+    start=start==label.npos?0:start+1;
+    auto number=label.substr(start,last+1-start);
+    if(number.empty()||number.size()>10||number.front()<'0'||number.front()>'9')return {};
+    uint64_t value=0,scale=1;
+    bool fraction=false;
+    for(char c:number){
+        if(!fraction&&(c=='.'||c==',')){fraction=true;continue;}
+        if(c<'0'||c>'9')return {};
+        value=value*10+unsigned(c-'0');
+        if(fraction)scale*=10;
+    }
+    if(!value||scale>1000||value/scale>999999)return {};
+    S text(number);
+    std::replace(text.begin(),text.end(),'.',',');
+    return {value*(gb?1000000000ull:1000000ull)/scale,text+(gb?" ГБ":" МБ")};
+}
+S packageSize(uint64_t bytes){
+    if(!bytes)return "н/д";
+    if(bytes<(1ull<<20))return std::to_string((bytes+1023)>>10)+" КиБ";
+    if(bytes<(1ull<<30))return std::to_string((bytes+1048575)>>20)+" МиБ";
+    const uint64_t hundredths=((bytes>>30)*100)+(((bytes%1073741824)*100+(1ull<<29))>>30);
+    return std::to_string(hundredths/100)+","+(hundredths%100<10?"0":"")+std::to_string(hundredths%100)+" ГиБ";
+}
+void setListingSize(Row& row,const std::map<std::string_view,uint64_t>& queued){
+    if(row.size){row.sizeText=packageSize(row.size);return;}
+    bool different=false;
+    for(const auto& choice:row.choices){
+        auto current=listingSize(choice.label);
+        if(!current.bytes){
+            auto found=queued.find(choice.url);
+            if(found==queued.end())continue;
+            current={found->second,packageSize(found->second)};
+        }
+        if(row.size&&row.size!=current.bytes)different=true;
+        if(!row.size||row.size>current.bytes){
+            row.size=current.bytes;
+            row.sizeText=std::move(current.text);
+        }
+    }
+    if(!row.size)row.sizeText="н/д";
+    else if(different)row.sizeText="от "+row.sizeText;
+}
 S meta(const S& id,const S& v,const S& fw){
     S result=id;
     if(!v.empty())result+="  версия "+v;
@@ -83,6 +145,7 @@ static std::string packageCover(const std::string& id){
     return {};
 }
 Card::Card(const Row& row):Row(row),heading(wrap(title)){
+    if(!id.empty()&&!sizeText.empty())subtitle=sizeText+"  "+subtitle;
     const size_t columns=cover.empty()?66:50;
     auto content=details;
     if(heading.size()>2){
@@ -160,7 +223,9 @@ std::vector<Row> UiModel::rows() const {
 
         if(!x.description.empty())desc=x.description+"  "+desc;
         if(!match(row,x.title+" "+info+" "+desc))continue;
-        out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;out.back().cover=packageCover(x.id);out.back().digest=x.digest;
+        out.emplace_back(x.title,info,desc,x.id);
+        out.back().size=x.size>0?uint64_t(x.size):0;
+        out.back().cover=packageCover(x.id);out.back().digest=x.digest;
         if(!x.digest.empty()){
             if(x.kind=="https")out.back().primaryUrl=x.torrent;
             out.back().choices.push_back({x.torrent,x.digest,x.kind=="https"?"Прямая ссылка PKG по HTTPS":"Релиз разработчика"});
@@ -195,6 +260,10 @@ std::vector<Row> UiModel::rows() const {
         out.emplace_back(x.title,(x.choices.empty()?"Описание  ":"Торрент  ")+info,body);
         out.back().cover=x.cover;out.back().choices=x.choices;out.back().digest=x.choices.empty()?x.digest:x.choices.front().digest;
     }
+    // Compute after merging mirrors, before sorting. Skip the search prompt.
+    std::map<std::string_view,uint64_t> queued;
+    for(const auto& job:data.jobs)if(job.size&&!job.sourceUrl.empty())queued.emplace(job.sourceUrl,job.size);
+    for(size_t i=tab==Tab::Search?1:0;i<out.size();++i)setListingSize(out[i],queued);
     if(tab==Tab::Search){
         if(sort)std::stable_sort(out.begin()+1,out.end(),[&](const Row& a,const Row& b){
             if(sort==1)return folded(a.title)<folded(b.title);
@@ -261,6 +330,7 @@ std::vector<Row> UiModel::rows() const {
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
          {"Запуск загрузки из карточки","Тестовая очередь  2834 записи","Отдельная база, пауза и повторное чтение. Без сети","queue_launch"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
+         {"Размеры игр","Каталог и поиск","Проверка вариантов, единиц и сортировки без сети","catalog_sizes"},
          {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
          {"Файловая система","","","storage"},{"Права рабочих файлов","Результат применения 0777","","permissions"},
          {"Свободное место","Проверить хранилище PS4","При отказе системы откройте Настройки PS4 - Хранилище","space"},{"SQLite","","","sqlite"},

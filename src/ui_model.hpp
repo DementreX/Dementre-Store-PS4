@@ -10,7 +10,7 @@ constexpr std::array<const char*,10> sections={"Главная","Игры PS4","
 enum class Input {Left,Right,Up,Down,Confirm,Secondary,Refresh,Back,PageUp,PageDown,Options,Touch,Previous,Next};
 using Command=std::vector<std::string>;
 struct Row {
- std::string title,subtitle,details,id,cover,digest,primaryUrl;
+ std::string title,subtitle,details,id,cover,digest,primaryUrl,sizeText;
  std::vector<TorrentChoice> choices;
  uint64_t size=0;
  Row(std::string t,std::string s="",std::string d="",std::string key="")

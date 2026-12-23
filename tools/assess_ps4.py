@@ -78,6 +78,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("queue_launch")
     if not alpha or int(alpha[1]) >= 23:
         expected.add("p2p_sockets")
+    if not alpha or int(alpha[1]) >= 24:
+        expected.add("catalog_sizes")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

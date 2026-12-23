@@ -3,6 +3,7 @@
 #include "diagnostics.hpp"
 #include "store.hpp"
 #include "peer_download.hpp"
+#include "ui_model.hpp"
 #include "site_parser.hpp"
 #include "text.hpp"
 #include <chrono>
@@ -77,7 +78,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -103,7 +104,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "space-list","space-service","space-user-path","space-user-code",
             "space-packages","space-db","space-root","space-loaded-sys","space-loaded-util",
             "space-sysmodule","space-mount","space-app-util","space-app-sys","space-common-util","space-common-sys",
-            "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop",
+            "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "dht-send","dht-recv","tcp-connect","tcp-error","tcp-send","tcp-recv",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
@@ -345,6 +346,41 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         checkQueueLaunch(directory,step,log);
         r.status="PASS";
         r.detail="2834 записи. Задание, пауза и копия проверены без сети";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    run("catalog_sizes","Размеры игр","FALLBACK",[](auto& r){
+#ifdef DEMENTRE_ORBIS
+        // Isolated UI model. No database or download commands.
+        UiModel sample({},"12.00");
+        sample.tab=Tab::Games;
+        auto& cards=sample.data.discovered;
+        cards.resize(5);
+        for(auto& c:cards)c.category="GAME";
+        cards[0].choices={{"a","","#123  1.76 GB"}};
+        cards[1].choices={{"b","","#12  2,3 гб"},{"c","","#11  573мб"}};
+        cards[2].choices={{"d","","#456  2.3.4 GB"}};
+        cards[3].choices={{"e","","#789"}};
+        cards[4].category="VR_GAME";
+        cards[4].choices={{"f","","#1  163.9 MB"}};
+        Job job{};
+        job.size=3ull<<30;job.sourceUrl="e";sample.data.jobs.push_back(job);
+        auto rows=sample.rows();
+        bool ok=rows.size()==4&&rows[0].sizeText=="1,76 ГБ"&&rows[0].size==1760000000&&
+            rows[1].sizeText=="от 573 МБ"&&rows[1].choices.size()==2&&
+            rows[2].sizeText=="н/д"&&!rows[2].size&&rows[3].sizeText=="3,00 ГиБ";
+        sample.tab=Tab::VR;
+        rows=sample.rows();
+        ok=ok&&rows.size()==1&&rows[0].sizeText=="163,9 МБ";
+        sample.tab=Tab::Search;
+        sample.filters=true;sample.selected=5;
+        sample.input(Input::Confirm);sample.input(Input::Confirm);sample.input(Input::Back);
+        rows=sample.rows();
+        ok=ok&&rows.size()==6&&rows.front().sizeText.empty()&&rows[1].size==job.size&&
+           rows[2].size==1760000000&&rows[3].size==573000000&&rows[4].size==163900000&&!rows[5].size;
+        r.status=ok?"PASS":"FAIL";r.code=ok?0:-1;
+        r.detail=ok?"Размеры, варианты и сортировка проверены":"Ошибка размера в списке или порядке поиска";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
