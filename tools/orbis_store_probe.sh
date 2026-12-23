@@ -15,7 +15,7 @@ for lib in "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libj
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.16"
+version="$version-alpha.17"
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
@@ -31,6 +31,11 @@ for src in peer_download access search trust transfer diagnostics native_http pl
  clang++-18 "${flags[@]}" -c "src/$src.cpp" -o "$out/$src.o" 2>&1 | tee "$out/$src.log"
  objects+=("$out/$src.o")
 done
+llvm-nm-18 "$out/site_parser.o" > "$out/parser-symbols.log"
+if grep -q '_GLOBAL__sub_I_site_parser' "$out/parser-symbols.log"; then
+ echo "Unexpected pre-main initialization in site_parser.cpp" >&2
+ exit 1
+fi
 ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
  -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
  --start-group "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \

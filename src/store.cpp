@@ -748,7 +748,12 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
 Result bootstrap(const fs::path& root,const fs::path& resources) {
  try {
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
-    {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step()&&q.str(0)==DEMENTRE_VERSION)return {true,"Каталог готов"};}
+    {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step()){
+        auto seed=q.str(0);
+        // Same packaged index and homebrew signature since Alpha 13.
+        if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
+           seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16")return {true,"Каталог готов"};
+    }}
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
         d.exec("BEGIN IMMEDIATE");

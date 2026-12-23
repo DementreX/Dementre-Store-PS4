@@ -365,14 +365,18 @@ std::vector<GameMetadata> parse_site(const std::string& location,bool remote) {
 
 SourceResponse fetch_metadata(const S& url,const S& etag){return fetchDocument(url,etag,Document::Metadata);}
 // Do not run network poster decoding and torrent requests in parallel on Orbis.
-static std::mutex mediaNetwork;
+// Do not register a global mutex destructor before Orbis enters main.
+static std::mutex& mediaNetwork(){
+    static std::mutex gate;
+    return gate;
+}
 std::string fetchPoster(const S& url){
-    std::lock_guard<std::mutex> guard(mediaNetwork);
+    std::lock_guard<std::mutex> guard(mediaNetwork());
     return fetchDocument(url,"",Document::Poster).bytes;
 }
 
 std::string fetchTorrent(const S& location,const dementre::platform::Checkpoint& step){
-    std::lock_guard<std::mutex> guard(mediaNetwork);
+    std::lock_guard<std::mutex> guard(mediaNetwork());
     return fetchDocument(location,"",Document::Torrent,step).bytes;
 }
 namespace {

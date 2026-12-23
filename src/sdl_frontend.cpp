@@ -1,3 +1,7 @@
+#ifdef DEMENTRE_ORBIS
+#include <fcntl.h>
+#include <orbis/libkernel.h>
+#endif
 #include "display.hpp"
 #include "poster.hpp"
 #include "screen.hpp"
@@ -184,7 +188,20 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
 }
 struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
 }
+// Independent of SQLite, the session logger, string allocations and folder creation.
+template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
+#ifdef DEMENTRE_ORBIS
+    int fd=sceKernelOpen("/data/Dementre-boot17.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
+    if(fd<0)return;
+    sceKernelWrite(fd,line,N-1);
+    sceKernelFsync(fd);
+    sceKernelClose(fd);
+#else
+    (void)line;
+#endif
+}
 int main(int argc,char** argv){try{
+ bootMark("start " DEMENTRE_VERSION "\n");
 #ifdef DEMENTRE_ORBIS
  (void)argc;(void)argv;
  constexpr bool smoke=false;
@@ -195,38 +212,9 @@ int main(int argc,char** argv){try{
  std::filesystem::path root=argc>1?argv[1]:"./store";
 #endif
  platform::storage::directory(root);
- Log log(root);log.event("open");log.previousExit();
-#ifdef DEMENTRE_ORBIS
- log.event("mode-start");
- platform::storage::updatePreviewModes(root);
- auto modes=platform::storage::modeResult();
- log.event("mode-applied",modes.applied);
- log.event("mode-verified",modes.verified);
- log.event("mode-unconfirmed",modes.unconfirmed);
- log.event("mode-skipped",modes.skipped);
- log.event("mode-errors",modes.failed);
- if(modes.lastError){log.event("mode-code",modes.lastError);log.event(modes.lastStage,modes.lastError);}
-#endif
- UiModel m(root,platform::systemInfo().firmware);
- m.logActive=log.active();
-#ifdef DEMENTRE_ORBIS
- log.event("bootstrap");
- auto initial=bootstrap(root,"/app0");
- log.event("bootstrap",initial.ok?0:-1);
- if(!initial.ok)log.error(initial.message);
- m.status=initial.message;
- if(initial.ok){
-    auto recovered=command(root,{"recover"});
-    log.event("recover",recovered.ok?0:-1);
-    if(!recovered.ok)m.status=recovered.message;
- }
-#endif
- log.event("db");
- try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.error(e.what());log.event("failure",-1);}
- log.setLevel(m.data.prefs.logLevel);
- log.event("cards",int(m.data.discovered.size()));
- log.event("queue-size",int(m.data.jobs.size()));
- log.event("sources",int(m.data.sources.size()));
+ bootMark("session\n");
+ Log log(root);log.event("open");
+ bootMark("video-pad\n");
  log.event("video");
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
@@ -246,6 +234,48 @@ int main(int argc,char** argv){try{
  if(!s.r||!fitScreen(s.r,screen))throw std::runtime_error(SDL_GetError());
  log.event("display-width",screen.width);log.event("display-height",screen.height);
  log.event("render-width",screen.renderWidth);log.event("render-height",screen.renderHeight);
+ bootMark("splash\n");
+ SDL_SetRenderDrawColor(s.r,9,16,30,255);
+ SDL_RenderClear(s.r);
+ display::text(s.r,470,300,"DEMENTRE STORE",4,450);
+ display::text(s.r,470,380,"Открываем каталог...",2,450,90,232,204);
+ SDL_RenderPresent(s.r);
+ bootMark("modes\n");
+#ifdef DEMENTRE_ORBIS
+ log.event("mode-start");
+ platform::storage::updatePreviewModes(root);
+ auto modes=platform::storage::modeResult();
+ log.event("mode-applied",modes.applied);
+ log.event("mode-verified",modes.verified);
+ log.event("mode-unconfirmed",modes.unconfirmed);
+ log.event("mode-skipped",modes.skipped);
+ log.event("mode-errors",modes.failed);
+ if(modes.lastError){log.event("mode-code",modes.lastError);log.event(modes.lastStage,modes.lastError);}
+#endif
+ bootMark("system\n");
+ UiModel m(root,platform::systemInfo().firmware);
+ m.logActive=log.active();
+#ifdef DEMENTRE_ORBIS
+ bootMark("bootstrap\n");
+ log.event("bootstrap");
+ auto initial=bootstrap(root,"/app0");
+ log.event("bootstrap",initial.ok?0:-1);
+ if(!initial.ok)log.error(initial.message);
+ m.status=initial.message;
+ if(initial.ok){
+    bootMark("recover\n");
+    auto recovered=command(root,{"recover"});
+    log.event("recover",recovered.ok?0:-1);
+    if(!recovered.ok)m.status=recovered.message;
+ }
+#endif
+ bootMark("snapshot\n");
+ log.event("db");
+ try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.error(e.what());log.event("failure",-1);}
+ log.setLevel(m.data.prefs.logLevel);
+ log.event("cards",int(m.data.discovered.size()));
+ log.event("queue-size",int(m.data.jobs.size()));
+ log.event("sources",int(m.data.sources.size()));
  Poster poster;
  Transfer transfer;transfer.log=&log;std::string active;
  Uint32 started=0,lastSample=0;
@@ -278,11 +308,9 @@ int main(int argc,char** argv){try{
         });
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
  };
- // Probe the network only after explicit opt-in on the isolated preview.
- try{
-    if(!smoke&&!m.firmware.empty()&&platform::storage::exists(update_key(root))&&platform::storage::exists(root/"updates.enabled"))
-        start({platform::storage::exists(root/"updates.auto-download")?"update-auto-stage":"update-check",m.firmware});
- }catch(const std::exception& e){m.status=e.what();}
+ bool checkedUpdates=false;
+ const Uint32 autoAfter=SDL_GetTicks()+30000;
+ bootMark("rows\n");
  const std::array<SDL_Scancode,14> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2,SDL_SCANCODE_Q,SDL_SCANCODE_E};
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};
  auto visibleRows=m.rows();
@@ -318,7 +346,14 @@ int main(int argc,char** argv){try{
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
   if(close_requested&&!m.busy)break;
-  if(!close_requested&&!smoke){
+  if(!close_requested&&!smoke&&SDL_TICKS_PASSED(now,autoAfter)){
+    if(!checkedUpdates&&!m.busy){
+        checkedUpdates=true;
+        try{
+            if(!m.firmware.empty()&&platform::storage::exists(update_key(root))&&platform::storage::exists(root/"updates.enabled"))
+                start({platform::storage::exists(root/"updates.auto-download")?"update-auto-stage":"update-check",m.firmware});
+        }catch(const std::exception& e){m.status=e.what();}
+    }
     if(auto scheduled=m.scheduled(now)){log.event("auto");start(*scheduled);}
   }
   if(m.busy){
@@ -385,7 +420,13 @@ int main(int argc,char** argv){try{
       if(posterPending)log.detail("poster-start");
       else if(m.card&&!m.card->cover.empty())log.event("poster-end",poster.available(m.card->cover)?0:-1);
   }
+  if(frames==1)bootMark("draw\n");
   draw(s.r,m,visibleRows,transfer,poster);
+  if(frames==1){
+      bootMark("ready\n");
+      log.previousExit();
+      bootMark("running\n");
+  }
   if(smoke&&frames>=3)break;
   SDL_Delay(16);
  }
