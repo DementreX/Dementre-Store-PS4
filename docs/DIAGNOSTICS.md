@@ -1,11 +1,17 @@
 # Журналы и диагностика
 
-## Alpha 21
+## Alpha 22
 
-Первичные отметки запуска находятся в `/data/Dementre-boot21.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+Первичные отметки запуска находятся в `/data/Dementre-boot22.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
 
 | Событие | Значение |
 |---|---|
+| db-handle, db-allocate, db-read, db-attach | Создание подключения, размер буфера в КиБ, чтение и подключение образа SQLite |
+| queue-saved, queue-shown | Число заданий после записи и после вывода кадра очереди. Отрисовка идёт независимо от передачи |
+| fetch-reuse, fetch-item | Продолжение с открытой базой, чтение задания |
+| fetch-path, fetch-space, fetch-saved, fetch-descriptor | Подготовка пути, запрос свободного места, запись состояния, проверка описателя перед обменом |
+| queue-fixture, queue-launch, queue-handoff, fetch-paused | Изолированный тест очереди, создание данных, передача задания и пауза |
+| queue-reopen, queue-backup, queue-cleanup | Проверка сохранённой паузы, предыдущей версии очереди и очистка тестовой папки |
 | update-manual | Найден PKG ручного выпуска. Автозагрузка не запущена |
 | space-path-code, space-user-code | Код ошибки для папки Preview и /user соответственно. В отчёте сохраняются space_path_code и space_user_path_code |
 | catalog-open, catalog-check, catalog-links, catalog-count | Открытие в режиме чтения, quick_check, проверка внешних ключей и подсчёт записей |

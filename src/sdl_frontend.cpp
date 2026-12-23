@@ -242,7 +242,7 @@ struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* 
 // Independent of SQLite, the session logger, string allocations and folder creation.
 template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
 #ifdef DEMENTRE_ORBIS
-    int fd=sceKernelOpen("/data/Dementre-boot21.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
+    int fd=sceKernelOpen("/data/Dementre-boot22.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
     if(fd<0)return;
     sceKernelWrite(fd,line,N-1);
     sceKernelFsync(fd);
@@ -391,14 +391,14 @@ int main(int argc,char** argv){try{
   // Sample completion first. A fast error must not leave a late publication
   // that could overwrite the final state on the following frame.
   const bool finished=work.ready();
-  if(notice.ready.exchange(false,std::memory_order_acquire)){
+  const bool queueFrame=notice.ready.exchange(false,std::memory_order_acquire);
+  if(queueFrame){
     active=std::move(notice.id);
     m.data.jobs=std::move(notice.jobs);
     m.open(Tab::Queue);
     for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==active)m.selected=i;
     m.status="Подготовка загрузки PKG";
     dirty=true;
-    log.event("queue-shown",int(m.data.jobs.size()));
   }
   if(finished){
     try{
@@ -541,6 +541,7 @@ int main(int argc,char** argv){try{
   }
   if(frames==1)bootMark("draw\n");
   draw(s.r,m,visibleRows,transfer,poster,disk);
+  if(queueFrame&&m.tab==Tab::Queue)log.event("queue-shown",int(m.data.jobs.size()));
   if(frames==1){
       bootMark("ready\n");
       log.previousExit();
