@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef DEMENTRE_ORBIS
@@ -195,7 +196,7 @@ SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t av
     if(!unit||!total||freeBlocks>total||available<0||uint64_t(available)>freeBlocks)
         return {{},EINVAL};
     if(total>UINT64_MAX/unit)return {{},EOVERFLOW};
-    return {uint64_t(available)*unit,0};
+    return {uint64_t(available)*unit,0,"space-data",total*unit};
 }
 SpaceInfo querySpace(const fs::path& path) {
 #ifdef DEMENTRE_ORBIS
@@ -214,8 +215,70 @@ SpaceInfo querySpace(const fs::path& path) {
     std::error_code ec;
     auto s=fs::space(path,ec);
     if(ec||s.available==static_cast<uintmax_t>(-1))return {{},ec?ec.value():EIO,"space-stat"};
-    return {s.available,0};
+    return {s.available,0,"space-data",s.capacity};
 #endif
+}
+SpaceInfo userPartitionSpace(uint64_t available,uint64_t total){
+    // The partition API reports bytes. Reject untouched output, implausible
+    // units and inverted counters, but a full disk really can report zero.
+    if(total<(16ULL<<30)||total>(32ULL<<40)||available>total)
+        return {{},EINVAL,"space-values"};
+    return {available,0,"space-user",total};
+}
+#ifdef DEMENTRE_ORBIS
+namespace {
+// Optional read-only service. Keep the module reference for the process
+// lifetime. No mandatory ShellCore import in the executable.
+struct PartitionQuery {
+    using Query=int(*)(uint64_t*,uint64_t*);
+    Query call=nullptr;
+    int code=0;
+    const char* stage="space-module";
+    PartitionQuery(){
+        for(const char* path:{"/system/common/lib/libSceSystemService.sprx",
+                              "/system/common/lib/libSceShellCoreUtil.sprx"}){
+            int handle=int32_t(sceKernelLoadStartModule(path,0,nullptr,0,nullptr,nullptr));
+            if(handle<0){if(!code)code=handle;continue;}
+            void* address=nullptr;
+            code=sceKernelDlsym(handle,"sceShellCoreUtilGetFreeSizeOfUserPartition",&address);
+            stage="space-symbol";
+            if(!code&&address){call=reinterpret_cast<Query>(address);break;}
+            if(!code)code=ENOENT;
+        }
+    }
+};
+}
+#endif
+SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
+    auto info=querySpace(path);
+#ifdef DEMENTRE_ORBIS
+    // Never use a user-partition measurement as the quota of a destination,
+    // USB drive or sandbox. This fallback is for the status bar and report.
+    if(info.available||path!="/data/DementreStore/preview")return info;
+    if(step)step("space-module");
+    static const PartitionQuery api;
+    if(!api.call)return {{},api.code,api.stage,0,info.code};
+    if(step)step("space-call");
+    uint64_t available=UINT64_MAX,total=UINT64_MAX;
+    int rc=api.call(&available,&total);
+    if(rc)return {{},rc,"space-call",0,info.code};
+    auto value=userPartitionSpace(available,total);
+    value.pathCode=info.code;
+    return value;
+#else
+    (void)step;
+    return info;
+#endif
+}
+std::string spaceLabel(const SpaceInfo& info){
+    if(!info.available){
+        if(info.code==EPERM||info.pathCode==EPERM)return "Диск  нет доступа";
+        return info.code?"Диск  ошибка "+std::to_string(info.code):"Диск  проверка";
+    }
+    const uint64_t bytes=*info.available;
+    std::string label=std::string_view(info.stage)=="space-user"?"Свободно на PS4  ":"Свободно  ";
+    if(bytes<(1ULL<<30))return label+std::to_string(bytes>>20)+" МиБ";
+    return label+std::to_string(bytes>>30)+","+std::to_string(((bytes&((1ULL<<30)-1))*10)>>30)+" ГиБ";
 }
 Writer::Writer(const fs::path& path,std::optional<uint64_t> offset){
     File f(path,O_WRONLY|(offset?O_APPEND:O_CREAT|O_EXCL));

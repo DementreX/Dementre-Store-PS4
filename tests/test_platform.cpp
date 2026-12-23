@@ -54,6 +54,14 @@ int main(){
     io::directory(root);
     check(io::capacityError(ENOSPC)&&io::capacityError(EDQUOT)&&!io::capacityError(EPERM));
     check(io::querySpace(root).available.has_value());
+    check(io::displaySpace(root).available.has_value());
+    const auto full=io::userPartitionSpace(0,400ULL<<30);
+    check(full.available&&*full.available==0&&io::spaceLabel(full)=="Свободно на PS4  0 МиБ");
+    check(io::spaceLabel(io::userPartitionSpace(25ULL<<29,400ULL<<30))=="Свободно на PS4  12,5 ГиБ");
+    check(!io::userPartitionSpace(1,0).available&&!io::userPartitionSpace(UINT64_MAX,UINT64_MAX).available);
+    check(!io::userPartitionSpace(401ULL<<30,400ULL<<30).available);
+    check(!io::userPartitionSpace(0,400ULL<<20).available);
+    check(io::spaceLabel({{},EPERM})=="Диск  нет доступа");
     auto missing=io::querySpace(root/"missing");
     check(!missing.available&&missing.code!=0&&std::string(missing.stage)=="space-stat");
     check(io::blockSpace(4096,1024,24,11).available==45056);

@@ -42,9 +42,14 @@ struct SpaceInfo {
     std::optional<uint64_t> available;
     int code;
     const char* stage="space-data";
+    uint64_t total=0;
+    int pathCode=0;
 };
 SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t available);
 SpaceInfo querySpace(const fs::path& path);
+SpaceInfo userPartitionSpace(uint64_t available,uint64_t total);
+SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step={});
+std::string spaceLabel(const SpaceInfo& info);
 inline std::optional<uint64_t> space(const fs::path& path){return querySpace(path).available;}
 bool capacityError(int code) noexcept;
 // Create exclusively, or append only to an existing file at its expected length.

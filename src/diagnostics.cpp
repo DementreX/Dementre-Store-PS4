@@ -93,6 +93,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         static constexpr std::string_view events[]={
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save","dht-poll",
+            "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
@@ -284,12 +285,18 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #endif
     });
     run("space","Свободное место",os,[&](auto& r){
-        auto info=io::querySpace(root);
+        auto info=io::displaySpace(root,step);
         r.code=info.code;
         r.status=info.available?"PASS":"BLOCKED";
-        if(info.available){r.detail=std::to_string(*info.available/1048576)+" МиБ";return;}
-        if(log)log->event(info.stage,info.code);
         field(doc.get(),"space_stage",info.stage);
+        if(info.pathCode)json_object_object_add(doc.get(),"space_path_code",json_object_new_int(info.pathCode));
+        if(log)log->event(info.stage,info.code);
+        if(info.available){
+            json_object_object_add(doc.get(),"space_available_bytes",json_object_new_int64(*info.available));
+            json_object_object_add(doc.get(),"space_total_bytes",json_object_new_int64(info.total));
+            r.detail=io::spaceLabel(info);
+            return;
+        }
         if(std::string_view(info.stage)=="space-stat"&&info.code==EPERM)
             r.detail="Orbis запретила запрос fstatfs";
         else r.detail="ОС не вернула размер. Этап "+std::string(info.stage);

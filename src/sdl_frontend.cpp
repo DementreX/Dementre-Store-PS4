@@ -44,7 +44,8 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
  for(size_t i=0;i<count&&first+i<lines.size();++i)
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
-void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster){
+void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
+          const std::string& disk){
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
  rect(r,46,23,42,42,90,232,204);
@@ -174,7 +175,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     nextLink=SDL_GetTicks()+5000;
  }
  if(connected)link=*connected?"Есть связь":"Нет связи";
- text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"Н/Д")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
+ text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   "+disk+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
 }
 struct Work{std::string queued;Result result;ViewChanges changes;std::vector<ReportRow> tests;};
@@ -321,6 +322,9 @@ int main(int argc,char** argv){try{
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
+ platform::Worker<platform::storage::SpaceInfo> diskProbe;
+ std::string disk=m.data.spaceKnown?platform::storage::spaceLabel({m.data.available,0}):"Диск  проверка";
+ Uint32 nextDisk=SDL_GetTicks()+2000;
  auto start=[&](const Command& args){
     if(m.busy)return;
     try{
@@ -370,6 +374,7 @@ int main(int argc,char** argv){try{
   if(work.ready()){
     try{
         auto w=work.get();
+        if(transfer.total||w.changes.catalog||!w.tests.empty())nextDisk=now+1000;
         dirty=m.apply(std::move(w.changes));
         log.setLevel(m.data.prefs.logLevel);
         if(!w.tests.empty()){
@@ -391,6 +396,26 @@ int main(int argc,char** argv){try{
   }
   if(close_requested&&m.busy&&(transfer.sync==SyncPhase::Source||canCancel(transfer.request)))transfer.cancel=true;
   if(close_requested&&!m.busy)break;
+  if(diskProbe.ready()){
+    try{
+        auto info=diskProbe.get();
+        disk=platform::storage::spaceLabel(info);
+        log.event(info.stage,info.code);
+        if(info.pathCode)log.event("space-path-code",info.pathCode);
+        if(info.available){
+            log.event("free-mib",int(*info.available>>20));
+            log.event("space-total-mib",int(info.total>>20));
+        }
+    }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
+  }
+  if(!close_requested&&!smoke&&!m.busy&&!diskProbe.valid()&&SDL_TICKS_PASSED(now,nextDisk)){
+    nextDisk=now+60000;
+    try{
+        diskProbe.start([root,&log](bool,int){
+            return platform::storage::displaySpace(root,[&log](const char* step){log.event(step);});
+        });
+    }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
+  }
   if(!close_requested&&!smoke&&SDL_TICKS_PASSED(now,autoAfter)){
     if(!checkedUpdates&&!m.busy){
         checkedUpdates=true;
@@ -486,7 +511,7 @@ int main(int argc,char** argv){try{
       else if(m.card&&!m.card->cover.empty())log.event("poster-end",poster.available(m.card->cover)?0:-1);
   }
   if(frames==1)bootMark("draw\n");
-  draw(s.r,m,visibleRows,transfer,poster);
+  draw(s.r,m,visibleRows,transfer,poster,disk);
   if(frames==1){
       bootMark("ready\n");
       log.previousExit();
