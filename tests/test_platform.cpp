@@ -36,15 +36,29 @@ int main(){
         check(!allowed(invalid));
     check(platform::NativeError("HTTP",-123).code==-123);
     std::string list=R"([{"tag_name":"v1.2.0-beta.3","draft":false,"prerelease":true,"assets":[{"name":"Dementre-Store-PS4.pkg"},{"name":"dementre-update.json"},{"name":"dementre-update.sig"}]},{"tag_name":"v1.2.0","draft":false,"prerelease":false,"assets":[]}])";
-    check(candidate(list,"beta","1.2.0-alpha.4")=="v1.2.0-beta.3");
-    check(candidate(list,"stable","0.1.1").empty());
-    check(candidate(list,"alpha","0.1.1").empty());
-    check(candidate(list,"beta","1.2.0").empty());
+    check(selectReleases(list,"beta","1.2.0-alpha.4").update=="v1.2.0-beta.3");
+    check(selectReleases(list,"stable","0.1.1").update.empty());
+    check(selectReleases(list,"alpha","0.1.1").update.empty());
+    check(selectReleases(list,"beta","1.2.0").update.empty());
+    const std::string previewRow=R"({"tag_name":"v0.7.0-alpha.20","draft":false,"prerelease":true,"assets":[{"name":"Dementre-Store-PS4.pkg","state":"uploaded"},{"name":"SHA256SUMS"}]})";
+    auto manual=[&](std::string row){return selectReleases("["+row+"]","alpha","0.7.0-alpha.19");};
+    check(manual(previewRow).update.empty()&&manual(previewRow).manual=="v0.7.0-alpha.20");
+    check(selectReleases("["+previewRow+"]","alpha","0.7.0-alpha.20").manual.empty());
+    check(selectReleases("["+previewRow+"]","beta","0.1.1").manual.empty());
+    check(manual(std::string(previewRow).replace(previewRow.find("false"),5,"true")).manual.empty());
+    check(manual(std::string(previewRow).replace(previewRow.find("uploaded"),8,"starter")).manual.empty());
+    check(manual(std::string(previewRow).replace(previewRow.find(".pkg"),4,".txt")).manual.empty());
+    auto partial=std::string(previewRow).insert(previewRow.size()-2,R"(,{"name":"dementre-update.json"})");
+    check(manual(partial).manual.empty()&&manual(partial).update.empty());
+    auto complete=partial.insert(partial.size()-2,R"(,{"name":"dementre-update.sig"})");
+    auto next=std::string(previewRow).replace(previewRow.find(".20"),3,".21");
+    auto both=manual(next+",null,3,"+complete+","+previewRow);
+    check(both.update=="v0.7.0-alpha.20"&&both.manual=="v0.7.0-alpha.21");
     auto large=list;
     large.insert(2,"\"id\":4294967297,\"body\":\""+std::string(158166,'x')+"\",");
-    check(candidate(large,"beta","1.2.0-alpha.4")=="v1.2.0-beta.3");
+    check(selectReleases(large,"beta","1.2.0-alpha.4").update=="v1.2.0-beta.3");
     bool invalidList=false;
-    try{candidate(large.substr(0,1645),"beta","1.2.0-alpha.4");}
+    try{selectReleases(large.substr(0,1645),"beta","1.2.0-alpha.4");}
     catch(const std::runtime_error&){invalidList=true;}
     check(invalidList);
     platform::Edges e;

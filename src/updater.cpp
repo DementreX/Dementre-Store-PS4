@@ -209,7 +209,7 @@ std::string update_channel(const fs::path& root){
  return value;
 }
 class InvalidReleaseList : public std::runtime_error { using std::runtime_error::runtime_error; };
-std::string candidate(const S& bytes,const S& selected,const S& current){
+ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& current){
  // The release API includes long descriptions, uploader objects and large
  // numeric IDs. Project only the fields used for discovery in SQLite JSON1.
  need(!bytes.empty()&&bytes.size()<=1024*1024&&bytes.find('\0')==S::npos,"Некорректный размер списка релизов");
@@ -228,16 +228,21 @@ std::string candidate(const S& bytes,const S& selected,const S& current){
  auto valid=query("SELECT CASE WHEN json_valid(?1) THEN json_type(?1)='array' ELSE 0 END");
  if(sqlite3_step(valid.get())!=SQLITE_ROW||!sqlite3_column_int(valid.get(),0))throw InvalidReleaseList("GitHub вернул некорректный список релизов");
  auto rows=query(R"SQL(
- SELECT r.value ->> '$.tag_name', json_type(r.value,'$.prerelease')
+ SELECT r.value ->> '$.tag_name', json_type(r.value,'$.prerelease'),
+   (SELECT sum(DISTINCT CASE a.value ->> '$.name'
+       WHEN 'Dementre-Store-PS4.pkg' THEN 1 WHEN 'dementre-update.json' THEN 2
+       WHEN 'dementre-update.sig' THEN 4 WHEN 'SHA256SUMS' THEN 8 ELSE 0 END)
+    FROM json_each(r.value,'$.assets') a
+    WHERE CASE WHEN a.type='object' THEN
+      coalesce(a.value ->> '$.state','uploaded')='uploaded' END)
  FROM json_each(?1) r
  WHERE CASE WHEN r.type='object' THEN
    json_type(r.value,'$.tag_name')='text' AND json_type(r.value,'$.draft')='false'
    AND json_type(r.value,'$.assets')='array'
-   AND (SELECT count(DISTINCT a.value ->> '$.name') FROM json_each(r.value,'$.assets') a
-        WHERE CASE WHEN a.type='object' THEN a.value ->> '$.name' IN
-        ('Dementre-Store-PS4.pkg','dementre-update.json','dementre-update.sig') END)=3
  END)SQL");
- S best=current;
+ ReleaseSelection found;
+ constexpr int pkg=1,manifest=2,signature=4,checksums=8,complete=pkg|manifest|signature;
+ const auto installedVersion=version(current);
  while((rc=sqlite3_step(rows.get()))==SQLITE_ROW){
      auto pre=sqlite3_column_text(rows.get(),1);
      if(!pre||S(reinterpret_cast<const char*>(pre))!=(selected=="stable"?"false":"true"))continue;
@@ -245,11 +250,18 @@ std::string candidate(const S& bytes,const S& selected,const S& current){
      if(!text||sqlite3_column_bytes(rows.get(),0)>32)continue;
      S tag(reinterpret_cast<const char*>(text),sqlite3_column_bytes(rows.get(),0));
      try{
-         if(!tag.empty()&&tag.front()=='v'&&channel(tag)==selected&&version(tag)>version(best))best=tag;
+         if(tag.empty()||tag.front()!='v'||channel(tag)!=selected||version(tag)<=installedVersion)continue;
+         const int assets=sqlite3_column_int(rows.get(),2);
+         // Never route an incomplete or failed signature check to a manual install.
+         if((assets&complete)==complete){
+             if(found.update.empty()||version(tag)>version(found.update))found.update=tag;
+         }else if(assets==(pkg|checksums)){
+             if(found.manual.empty()||version(tag)>version(found.manual))found.manual=tag;
+         }
      }catch(const std::runtime_error&){continue;}
  }
  need(rc==SQLITE_DONE,"Ошибка чтения списка релизов GitHub");
- return best==current?S():best;
+ return found;
 }
 Result export_update(const fs::path& root,const S& firmware){
  try{
@@ -316,23 +328,29 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
           }
       }
   }
-  S tag;
+  ReleaseSelection found;
   if(progress)progress->phase(RequestPhase::Releases,"release-list");
   auto discover=[&](bool native){
       auto bytes=get(api,1024*1024,false,progress,native);
       if(progress){progress->checkCancel();progress->trace("release-bytes",int(bytes.size()));}
-      return candidate(bytes,selected,installed());
+      return selectReleases(bytes,selected,installed());
   };
-  try{tag=discover(true);}
+  try{found=discover(true);}
   catch(const InvalidReleaseList&){
 #ifdef DEMENTRE_ORBIS
       // Only retry discovery after a completed but unparsable system response.
-      tag=discover(false);
+      found=discover(false);
 #else
       throw;
 #endif
   }
+  const auto& tag=found.update;
   if(progress){progress->checkCancel();progress->trace("update-found",tag.empty()?0:1);}
+  if(tag.empty()&&!found.manual.empty()&&
+     (missing(highest)||version(found.manual)>=version(read(highest,64)))){
+      if(progress)progress->trace("update-manual");
+      return {true,"GitHub "+found.manual+". Только ручная установка PKG. Нет подписи обновления",{},true};
+  }
   if(tag.empty())return {true,"Канал "+selected+". Новых подписанных обновлений нет"+(download?". PKG не скачан":""),{},true};
   if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
   if(progress)progress->phase(RequestPhase::Manifest,"manifest");

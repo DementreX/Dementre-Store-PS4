@@ -55,7 +55,7 @@ struct UiModel {
 private:
  std::array<size_t,10> focus{};
  bool packagesOnly=false;
- std::string checkedChannel;
+ std::string checkedChannel,checkedMessage;
  uint32_t checkedAt=0;
  uint32_t limitedAt=0,waitSeconds=0,lastWait=0;
  std::string waitLabel,blockedStage;

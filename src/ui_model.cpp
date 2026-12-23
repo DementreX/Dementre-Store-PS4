@@ -241,8 +241,8 @@ std::vector<Row> UiModel::rows() const {
     out.emplace_back("Лента OpenTyrian","Добавить источник разработчика","После добавления нажмите крест на источнике");
     break;
  case Tab::Settings:
-    out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases"},
-    {"Скачать обновление","Проверить подпись, версию и SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
+    out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases  Канал "+data.channel},
+    {"Скачать обновление","Только с подписью Ed25519  Проверка SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
     {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
     {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"},
@@ -316,7 +316,8 @@ bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     // Only reuse a negative result for a quick follow-up press. Explicit checks
     // always use GitHub. Never cache a package authorization or a failure.
     if(cmd=="update-stage"&&!checkedChannel.empty()&&checkedChannel==data.channel&&now-checkedAt<60000u){
-        status="Канал "+data.channel+". Новых подписанных обновлений нет. PKG не скачан";
+        status=checkedMessage;
+        if(status.find("PKG не скачан")==std::string::npos)status+=". PKG не скачан";
         return true;
     }
     if(cmd=="update-check"||cmd=="update-stage"||cmd=="update-auto-stage"||cmd=="update-channel")
@@ -324,7 +325,7 @@ bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     return false;
 }
 void UiModel::finish(Result r,uint32_t now){
-    if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedAt=now;}
+    if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedMessage=r.message;checkedAt=now;}
     busy=false;
     if(r.apiWaitSeconds){
         limitedAt=now;waitSeconds=r.apiWaitSeconds;lastWait=0;

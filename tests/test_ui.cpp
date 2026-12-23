@@ -23,8 +23,10 @@ int main(){try{
     UiModel checkUpdates(root,"12.00");
     const Command stage={"update-stage","12.00"};
     check(!checkUpdates.reuseUpdateCheck(stage,0),"first request");
-    checkUpdates.finish({true,"no update",{},true},1000);
+    checkUpdates.finish({true,"GitHub v0.7.0-alpha.20. Только ручная установка PKG",{},true},1000);
     check(checkUpdates.reuseUpdateCheck(stage,5000)&&!checkUpdates.busy,"reuse negative result");
+    check(checkUpdates.status.find("v0.7.0-alpha.20")!=std::string::npos&&
+          checkUpdates.status.find("PKG не скачан")!=std::string::npos,"retain manual release status");
     check(!checkUpdates.reuseUpdateCheck(stage,61000),"expired result");
     checkUpdates.finish({true,"no update",{},true},62000);
     check(!checkUpdates.reuseUpdateCheck({"update-check","12.00"},62001),"explicit check");

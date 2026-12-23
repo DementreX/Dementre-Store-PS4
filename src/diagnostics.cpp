@@ -94,7 +94,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
-            "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
+            "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
             "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
             "space-list","space-service","space-user-path",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
