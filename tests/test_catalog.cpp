@@ -76,6 +76,21 @@ int main(int argc,char** argv){
     check(parse_metadata(invalid,projectCatalog)[0].choices.empty());
     UiModel model(path,"12.00");
     model.replace(data);
+    {
+        auto image=platform::storage::read(path/"store.db",32*1024*1024);
+        std::vector<std::string> steps;
+        auto count=checkCatalog(path,[&](const char* s){steps.emplace_back(s);});
+        check(count==int64_t(data.games.size()+data.discovered.size()));
+        check(steps==std::vector<std::string>{"catalog-open","catalog-check","catalog-links","catalog-count"});
+        const auto report=diagnose(path,"catalog",{}, {});
+        check(report.size()==1&&report.front().status=="PASS");
+        check(platform::storage::read(path/"store.db",32*1024*1024)==image);
+        auto damaged=path/"damaged";fs::create_directory(damaged);
+        platform::storage::replace(damaged/"store.db","bad image");
+        auto failure=diagnose(damaged,"catalog",{}, {});
+        check(failure.size()==1&&failure.front().status=="FAIL"&&failure.front().detail.find("catalog-open")!=std::string::npos);
+        check(platform::storage::read(damaged/"store.db",16)=="bad image");
+    }
     model.open(Tab::Games);
     auto games=model.rows();
     auto exit8=std::find_if(games.begin(),games.end(),[](const Row& x){return x.title=="The Exit 8";});

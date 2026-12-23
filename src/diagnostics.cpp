@@ -91,6 +91,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
+            "catalog-open","catalog-check","catalog-links","catalog-count",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
             "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
@@ -313,8 +314,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     });
     run("catalog","Целостность каталога","FALLBACK",[&](auto& r){
         if(!io::exists(root/"store.db")){r.status="BLOCKED";return;}
-        auto data=snapshot(root);
-        r.status="PASS";r.detail=std::to_string(data.games.size()+data.discovered.size())+" записей";
+        const auto count=checkCatalog(root,step);
+        r.status="PASS";r.detail=std::to_string(count)+" записей";
     });
     run("search","Поиск на русском","FALLBACK",[](auto& r){
         Snapshot sample;

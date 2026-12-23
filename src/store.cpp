@@ -52,14 +52,15 @@ struct DB {
  fs::path file;
  bool image=false;
  bool catalogWritten=false;
- explicit DB(const fs::path& path,const S* snapshot=nullptr):file(path) {
+ explicit DB(const fs::path& path,const S* snapshot=nullptr,bool readOnly=false):file(path) {
 #ifdef DEMENTRE_ORBIS
     image=true;
 #else
     image=snapshot||std::getenv("DEMENTRE_TEST_DB_IMAGE")!=nullptr;
 #endif
     try {
-        int rc=sqlite3_open(image?":memory:":file.c_str(),&p);
+        int rc=readOnly&&!image?sqlite3_open_v2(file.c_str(),&p,SQLITE_OPEN_READONLY,nullptr):
+                                sqlite3_open(image?":memory:":file.c_str(),&p);
         if(rc!=SQLITE_OK)throw SqliteError(rc,p?sqlite3_errmsg(p):"open database");
         sqlite3_busy_timeout(p,5000);
         sqlite3_db_config(p,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
@@ -79,9 +80,10 @@ struct DB {
                     "SQLite: повреждён заголовок, файл сохранён");
             // With FREEONCLOSE, SQLite also owns the buffer on failure.
             rc=sqlite3_deserialize(p,"main",mem.release(),size,size,
-                                   SQLITE_DESERIALIZE_FREEONCLOSE|SQLITE_DESERIALIZE_RESIZEABLE);
+                                   SQLITE_DESERIALIZE_FREEONCLOSE|(readOnly?SQLITE_DESERIALIZE_READONLY:SQLITE_DESERIALIZE_RESIZEABLE));
             if(rc!=SQLITE_OK)throw SqliteError(rc,sqlite3_errmsg(p));
         }
+        if(readOnly)exec("PRAGMA query_only=ON");
     } catch(...) {sqlite3_close(p);throw;}
  }
  DB(const DB&)=delete;
@@ -970,6 +972,22 @@ static Snapshot readCatalog(DB& d,const fs::path& root,Transfer* progress){
 Snapshot snapshot(const fs::path& root,Transfer* progress){
  io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
  return readCatalog(d,root,progress);
+}
+int64_t checkCatalog(const fs::path& root,const platform::Checkpoint& step){
+ if(step)step("catalog-open");
+ StoreLock lock(root);
+ DB db(root/"store.db",nullptr,true);
+ if(step)step("catalog-check");
+ check_database(db);
+ {St rev(db,"PRAGMA user_version");require(rev.step()&&rev.num(0)==5,"SQLite: версия схемы");}
+ if(step)step("catalog-links");
+ {St links(db,"PRAGMA foreign_key_check");require(!links.step(),"SQLite: нарушены связи каталога");}
+ if(step)step("catalog-count");
+ St count(db,"SELECT (SELECT count(*) FROM items WHERE catalog_origin<>'descriptor') + "
+             "(SELECT count(*) FROM discovered d WHERE NOT EXISTS "
+             "(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0))");
+ require(count.step(),"SQLite: нет результата");
+ return count.num(0);
 }
 int cli(int argc,char** argv){
  if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}

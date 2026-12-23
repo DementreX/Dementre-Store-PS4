@@ -38,6 +38,8 @@ struct ViewChanges {
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);
 Snapshot snapshot(const std::filesystem::path& root,Transfer* transfer=nullptr);
+// Check the stored image without migrating it or allocating a second UI model.
+int64_t checkCatalog(const std::filesystem::path& root,const platform::Checkpoint& step={});
 Result command(const std::filesystem::path& root,const std::vector<std::string>& args,Transfer* transfer=nullptr,
                ViewChanges* changes=nullptr);
 int cli(int argc,char** argv);
