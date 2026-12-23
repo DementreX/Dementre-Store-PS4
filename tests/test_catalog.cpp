@@ -1,4 +1,5 @@
 #include <fstream>
+#include <future>
 #include <algorithm>
 #include "store.hpp"
 #include "local_cover.hpp"
@@ -14,6 +15,27 @@ int main(int argc,char** argv){
     namespace fs=std::filesystem;
     auto path=fs::temp_directory_path()/("store-catalog-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(argc==2&&bootstrap(path,argv[1]).ok);
+    // Hold the shared cover/torrent gate at the last checkpoint before I/O.
+    // A competing request must be cancellable without waiting for the owner.
+    bool cancelled=false;
+    try{
+        fetchTorrent("https://publisher.example/first.torrent",[&](const char* stage){
+            check(std::string(stage)=="curl-request");
+            auto waiter=std::async(std::launch::async,[]{
+                std::atomic<bool> stop{false};
+                try{
+                    fetchTorrent("https://publisher.example/second.torrent",[&](const char* s){
+                        check(std::string(s)=="torrent-wait");
+                        stop=true;
+                    },&stop);
+                }catch(const std::runtime_error& e){return stop&&std::string(e.what())=="Запрос отменён";}
+                return false;
+            });
+            cancelled=waiter.get();
+            throw std::runtime_error("stop before network");
+        });
+    }catch(const std::runtime_error& e){check(std::string(e.what())=="stop before network");}
+    check(cancelled);
     const std::string digest(64,'a');
     auto love=parse_metadata(R"HTML(<meta name="title" content="[PS4] The Exit 8 (CUSA49405) [1.0]"><meta name="description" content="Описание"><link rel="image_src" href="/poster.jpg"><a href="/file.torrent">Скачать</a>)HTML","https://love-games1.net/load/igry_dlja_konsolej/igry_dlja_playstation_4/example");
     check(love.size()==1&&love[0].title=="The Exit 8"&&love[0].title_id=="CUSA49405"&&love[0].version=="1.00"&&love[0].description=="Описание"&&love[0].cover=="https://love-games1.net/poster.jpg"&&love[0].torrent.empty());

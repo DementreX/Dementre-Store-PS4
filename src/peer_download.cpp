@@ -32,16 +32,16 @@ void check(const Transfer& p){if(p.pause||p.cancel)throw Stopped{};}
 S nonce(size_t n){
     S result(n,0);
     if(RAND_bytes(reinterpret_cast<unsigned char*>(result.data()),n)!=1)
-        throw std::runtime_error("Не удалось получить случайные данные для P2P");
+        throw TransferInterrupted("Не удалось получить случайные данные для P2P");
     return result;
 }
 struct Socket {
     int fd;
     explicit Socket(int type):fd(::socket(AF_INET,type,0)){
-        if(fd<0)throw std::runtime_error("Ошибка сокета P2P");
+        if(fd<0)throw TransferInterrupted("Ошибка сокета P2P");
         int flags=fcntl(fd,F_GETFL,0);
         if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0){
-            ::close(fd);throw std::runtime_error("Нет неблокирующего режима P2P");
+            ::close(fd);throw TransferInterrupted("Нет неблокирующего режима P2P");
         }
     }
     Socket(const Socket&)=delete;
@@ -159,7 +159,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
     for(auto host:{"router.bittorrent.com","router.utorrent.com","dht.transmissionbt.com"}){
         check(progress);progress.trace("dht-dns");add(address(resolve(host),htons(6881)),{});
     }
-    if(todo.empty())throw std::runtime_error("DHT: ошибка DNS");
+    if(todo.empty())throw TransferInterrupted("DHT: ошибка DNS");
     progress.trace("dht-nonce");
     const auto query="d1:ad2:id20:"+nonce(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
     const auto end=Clock::now()+18s;
@@ -308,7 +308,15 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
     p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
     if(offset==pkg.size)return DownloadResult::Complete;
     if(offset>pkg.size)throw std::runtime_error("Неверный размер частичной загрузки");
-    if(platform::systemInfo().networkError)throw std::runtime_error("Сеть недоступна");
+    if(platform::systemInfo().networkError)throw TransferInterrupted("Сеть недоступна");
+    std::optional<io::Writer> writer;
+    auto flush=[&]{
+        if(!writer)return;
+        bool ok=writer->sync();
+        ok=writer->close()&&ok;
+        p.trace("peer-flush",ok?0:-1);
+        if(!ok)throw std::runtime_error("Ошибка сохранения PKG");
+    };
     try{
         check(p);
         p.trace("dht-start");
@@ -319,7 +327,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         uint64_t done=offset;
         auto start=Clock::now();
         auto fileOffset=io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;
-        io::Writer output(path,fileOffset);
+        auto& output=writer.emplace(path,fileOffset);
         for(auto remote:candidates){
             check(p);
             try{
@@ -333,8 +341,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                     if(!done&&pkg.prefix())io::replace(side(".prefix"),piece.data(),pkg.prefix());
                     if(index==pkg.last()&&pkg.suffix())io::replace(side(".suffix"),piece.data()+skip+n,pkg.suffix());
                     if(!output.write(piece.data()+skip,n)){
-                        if(output.sync())throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
-                        throw std::runtime_error("Ошибка записи части PKG");
+                        throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
                     }
                     done+=n;p.bytes=done;
                     auto elapsed=[&]{return uint64_t(1+std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());};
@@ -344,14 +351,18 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                     p.speed=(done-offset)*1000/elapsed();
                 }
                 p.peers=0;
-                if(!output.sync()||!output.close())throw std::runtime_error("Ошибка сохранения PKG");
+                flush();
                 return DownloadResult::Complete;
             }catch(const BadPeer&){p.trace("peer-drop",-1);p.peers=0;}
         }
-        if(!output.sync())throw std::runtime_error("Ошибка сохранения PKG");
         throw TransferInterrupted("Пиры недоступны или нет нужной части. Повторите загрузку");
+    }catch(const TransferInterrupted&){
+        p.peers=0;
+        flush();
+        throw;
     }catch(const Stopped&){
         p.peers=0;
+        if(!p.cancel)flush();
         return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
     }
 }

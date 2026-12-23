@@ -41,7 +41,9 @@ with tempfile.TemporaryDirectory() as tmp:
     desc.write_bytes(encode({b"info":info}))
     output=root/"result.part"
     args=[sys.argv[1],str(desc),str(output)]
-    for fail in (True,False):
+    for mode in ("pause","corrupt","resume"):
+        fail=mode=="corrupt"
+        pause=mode=="pause"
         with socket.socket() as server:
             server.settimeout(7)
             server.bind(("127.0.0.1",0))
@@ -49,7 +51,8 @@ with tempfile.TemporaryDirectory() as tmp:
             udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
             udp.settimeout(4)
             udp.bind(server.getsockname())
-            with subprocess.Popen(args+[str(server.getsockname()[1])],stderr=subprocess.PIPE) as client:
+            command=args+[str(server.getsockname()[1])]+(["pause"] if pause else [])
+            with subprocess.Popen(command,stderr=subprocess.PIPE) as client:
                 with udp:
                     request,origin=udp.recvfrom(1024)
                     assert request.startswith(b"d1:ad2:id20:") and request.endswith(b"1:y1:qe")
@@ -66,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     conn.sendall(msg[:48]+b"z"*20)
                     assert read(conn,5)==b"\0\0\0\1\2"
                     conn.sendall(b"\0\0\0\2\5\xe0\0\0\0\1\1")
-                    for i in range(0 if fail else 1,3):
+                    for i in range(0 if pause else 1,3):
                         replies=[]
                         for _ in range(0,len(torrent[i*piece:(i+1)*piece]),16384):
                             length,kind,index,offset,size=struct.unpack("!IBIII",read(conn,17))
@@ -77,11 +80,11 @@ with tempfile.TemporaryDirectory() as tmp:
                                 data=b"x"*len(data)
                             replies.append(struct.pack("!IBII",9+len(data),7,i,offset)+data)
                         conn.sendall(b"".join(reversed(replies)))
-                        if fail and i==1:
+                        if pause or (fail and i==1):
                             break
                 _,error=client.communicate(timeout=6)
                 assert client.returncode==(4 if fail else 0),error
-        assert output.read_bytes()==(game[:piece-len(prefix)] if fail else game)
+        assert output.read_bytes()==(game[:piece-len(prefix)] if fail or pause else game)
     output.rename(root/"result.pkg")
     args[2]=str(root/"result.pkg")
     subprocess.run(args+["0"],check=True)
@@ -90,4 +93,4 @@ with tempfile.TemporaryDirectory() as tmp:
     info[b"files"][1][b"path"]=[b"..",b"escape.pkg"]
     desc.write_bytes(encode({b"info":info}))
     assert subprocess.run(args+["0"]).returncode==5
-    print("BEP 3 multi-file, boundary pieces, corruption and resume OK")
+    print("BEP 3 multi-file, boundary pieces, pause, corruption and resume OK")

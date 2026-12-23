@@ -1,5 +1,7 @@
 #include "network_runtime.hpp"
 #include <mutex>
+#include <chrono>
+#include <thread>
 #include "endpoints.hpp"
 #include "json_text.hpp"
 #include "native_http.hpp"
@@ -386,7 +388,19 @@ std::string fetchPoster(const S& url){
 }
 
 std::string fetchTorrent(const S& location,const dementre::platform::Checkpoint& step,const std::atomic<bool>* cancel){
-    std::lock_guard<std::mutex> guard(mediaNetwork());
+    // A cover can still be in flight when the user presses Cross. Do not
+    // block cancellation behind the cover's DNS or TLS timeout.
+    std::unique_lock<std::mutex> guard(mediaNetwork(),std::defer_lock);
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(6);
+    bool waiting=false;
+    for(;;){
+        check(!cancel||!cancel->load(),"Запрос отменён");
+        if(guard.try_lock())break;
+        if(!waiting&&step)step("torrent-wait");
+        waiting=true;
+        check(std::chrono::steady_clock::now()<deadline,"Сеть занята загрузкой обложки. Повторите запрос");
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
     return fetchDocument(location,"",Document::Torrent,step,cancel).bytes;
 }
 namespace {
