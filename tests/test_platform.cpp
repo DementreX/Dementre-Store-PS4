@@ -61,6 +61,7 @@ int main(){
     const auto full=io::userPartitionSpace(0,400ULL<<30);
     check(full.available&&*full.available==0&&io::spaceLabel(full)=="Свободно на PS4  0 МиБ");
     check(io::spaceLabel(io::userPartitionSpace(25ULL<<29,400ULL<<30))=="Свободно на PS4  12,5 ГиБ");
+    check(io::spaceLabel({25ULL<<29,0,"space-user-path",400ULL<<30,EPERM})=="Свободно на PS4  12,5 ГиБ");
     check(!io::userPartitionSpace(1,0).available&&!io::userPartitionSpace(UINT64_MAX,UINT64_MAX).available);
     check(!io::userPartitionSpace(401ULL<<30,400ULL<<30).available);
     check(!io::userPartitionSpace(0,400ULL<<20).available);

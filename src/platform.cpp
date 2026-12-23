@@ -1,6 +1,8 @@
 #include "platform.hpp"
 #include "access.hpp"
 #include <cerrno>
+#include <array>
+#include <cstring>
 #include <cstdio>
 #include <fcntl.h>
 #include <stdexcept>
@@ -234,16 +236,50 @@ struct PartitionQuery {
     Query call=nullptr;
     int code=0;
     const char* stage="space-module";
-    PartitionQuery(){
+    bool resolve(int handle){
+        void* address=nullptr;
+        code=sceKernelDlsym(handle,"sceShellCoreUtilGetFreeSizeOfUserPartition",&address);
+        stage="space-symbol";
+        if(!code&&address)call=reinterpret_cast<Query>(address);
+        else if(!code)code=ENOENT;
+        return call!=nullptr;
+    }
+    // A module visible to the loader need not have an accessible file in
+    // the application's namespace. Only query the two named service modules.
+    bool loaded(){
+        std::array<OrbisKernelModule,512> handles{};
+        size_t count=0;
+        int rc=sceKernelGetModuleList(handles.data(),handles.size(),&count);
+        if(rc<0||count>handles.size()){
+            stage="space-list";code=rc<0?rc:EOVERFLOW;
+            return false;
+        }
+        for(size_t i=0;i<count;++i){
+            OrbisKernelModuleInfo info{};
+            info.size=sizeof(info);
+            if(sceKernelGetModuleInfo(handles[i],&info)<0)continue;
+            std::string_view name(info.name,strnlen(info.name,sizeof(info.name)));
+            auto slash=name.rfind('/');
+            if(slash!=name.npos)name.remove_prefix(slash+1);
+            if(name.size()>5&&name.substr(name.size()-5)==".sprx")name.remove_suffix(5);
+            if((name=="libSceSystemService"||name=="libSceShellCoreUtil")&&resolve(handles[i]))return true;
+        }
+        return false;
+    }
+    explicit PartitionQuery(const Checkpoint& step){
+        if(step)step("space-list");
+        if(loaded())return;
+        if(step)step("space-service");
+        int rc=int32_t(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE));
+        if(rc>=0){
+            if(loaded())return;
+        }else if(!code){stage="space-service";code=rc;}
+        if(step)step("space-module");
         for(const char* path:{"/system/common/lib/libSceSystemService.sprx",
                               "/system/common/lib/libSceShellCoreUtil.sprx"}){
             int handle=int32_t(sceKernelLoadStartModule(path,0,nullptr,0,nullptr,nullptr));
             if(handle<0){if(!code)code=handle;continue;}
-            void* address=nullptr;
-            code=sceKernelDlsym(handle,"sceShellCoreUtilGetFreeSizeOfUserPartition",&address);
-            stage="space-symbol";
-            if(!code&&address){call=reinterpret_cast<Query>(address);break;}
-            if(!code)code=ENOENT;
+            if(resolve(handle))return;
         }
     }
 };
@@ -255,8 +291,16 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
     // Never use a user-partition measurement as the quota of a destination,
     // USB drive or sandbox. This fallback is for the status bar and report.
     if(info.available||path!="/data/DementreStore/preview")return info;
-    if(step)step("space-module");
-    static const PartitionQuery api;
+    if(step)step("space-user-path");
+    const auto volume=querySpace("/user");
+    if(volume.available){
+        auto value=userPartitionSpace(*volume.available,volume.total);
+        if(value.available){
+            value.stage="space-user-path";value.pathCode=info.code;
+            return value;
+        }
+    }
+    static const PartitionQuery api(step);
     if(!api.call)return {{},api.code,api.stage,0,info.code};
     if(step)step("space-call");
     uint64_t available=UINT64_MAX,total=UINT64_MAX;
@@ -276,7 +320,8 @@ std::string spaceLabel(const SpaceInfo& info){
         return info.code?"Диск  ошибка "+std::to_string(info.code):"Диск  проверка";
     }
     const uint64_t bytes=*info.available;
-    std::string label=std::string_view(info.stage)=="space-user"?"Свободно на PS4  ":"Свободно  ";
+    std::string_view stage=info.stage;
+    std::string label=stage=="space-user"||stage=="space-user-path"?"Свободно на PS4  ":"Свободно  ";
     if(bytes<(1ULL<<30))return label+std::to_string(bytes>>20)+" МиБ";
     return label+std::to_string(bytes>>30)+","+std::to_string(((bytes&((1ULL<<30)-1))*10)>>30)+" ГиБ";
 }
