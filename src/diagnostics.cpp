@@ -235,6 +235,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
             row.detail="Лимит GitHub. Повтор через "+std::to_string(e.retrySeconds)+" с";
         }
         catch(const platform::NativeError& e){row.status="FAIL";row.detail=e.what();row.code=e.code;}
+        catch(const DocumentTransferError& e){
+            row.status="FAIL";row.detail=e.what();row.code=e.code;
+            if(log)log->event("curl-code",e.code);
+        }
         catch(const std::exception&){
             row.status="FAIL";row.detail="Ошибка выполнения";row.code=-1;
             if(auto* stage=json_object_object_get(doc.get(),"active_step"))
@@ -395,8 +399,25 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется пакет PS4";
 #endif
     });
+    run("torrent","Получение и разбор .torrent",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        step("torrent-read");
+        auto bytes=fetchTorrent(std::string(platform::endpoints::homebrewBase)+"JZEP01994.torrent",
+            [&](const char* stage){
+                if(std::string_view(stage)=="curl-request")r.backend="FALLBACK";
+                step(stage);
+            });
+        if(log)log->event("torrent-bytes",int(bytes.size()));
+        step("torrent-parse");
+        verifyTorrentProbe(bytes);
+        r.status="PASS";
+        r.detail="OpenJazz  802 байта  SHA-256 и 29 частей. Пиры не проверялись";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
     struct Pending{const char* id;const char* name;};
-    for(auto item:{Pending{"torrent","Торрент"},Pending{"installer","Установщик"},Pending{"installed_apps","Список приложений"},Pending{"sleep","Режим сна"}})
+    for(auto item:{Pending{"installer","Установщик"},Pending{"installed_apps","Список приложений"},Pending{"sleep","Режим сна"}})
         run(item.id,item.name,"UNAVAILABLE",[](auto& r){r.status="BLOCKED";r.detail="Требуется отдельная проверка на PS4";});
     auto* libs=json_object_new_array();
     json_object_object_add(doc.get(),"libraries",libs);

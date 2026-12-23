@@ -188,7 +188,8 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
 #ifdef DEMENTRE_ORBIS
     const bool file=isReleaseFile(url),feed=isFeed(url);
     const bool fixed=fixedOrigin&&endpoints::allowed(url)&&etag.empty()&&!offset;
-    if((!fixed&&!file&&!feed&&!isCatalogTorrent(url)&&!isCatalogReference(url))||(offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
+    if((!fixed&&!file&&!feed&&!isCatalogTorrent(url)&&!isCatalogReference(url)&&!endpoints::homebrewTorrent(url))||
+       (offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
     const bool rest=prefix(url,api);
     if(rest){
         auto left=resumeApi.load()-monotonicSeconds();

@@ -15,6 +15,14 @@ int main(int argc,char** argv){
     namespace fs=std::filesystem;
     auto path=fs::temp_directory_path()/("store-catalog-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(argc==2&&bootstrap(path,argv[1]).ok);
+    {
+        auto probe=platform::storage::read(fs::path(argv[1])/"torrents/JZEP01994.torrent",802);
+        verifyTorrentProbe(probe);
+        probe[90]^=1;
+        bool rejected=false;
+        try{verifyTorrentProbe(probe);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected);
+    }
     // Hold the shared cover/torrent gate at the last checkpoint before I/O.
     // A competing request must be cancellable without waiting for the owner.
     bool cancelled=false;

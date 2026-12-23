@@ -576,6 +576,13 @@ static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prot
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
+static constexpr char jazzDigest[]="cc6f73186cb3a05f158a94b86df22a21d1a043628b20be6ea224ac5014ff1c10";
+void verifyTorrentProbe(const S& bytes){
+    require(bytes.size()==802&&descriptorDigest(bytes)==jazzDigest,"SHA-256 тестового .torrent не совпадает");
+    const auto pkg=DescriptorReader(bytes).parse();
+    require(pkg.size==7405568&&pkg.pieceSize==262144&&pkg.pieces.size()==29*20&&
+            !pkg.multi&&!pkg.privateTorrent&&platform::http::isReleaseFile(pkg.seed),"Неверное содержимое .torrent");
+}
 namespace {
 struct Setting {
     const char* name;
@@ -881,13 +888,13 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
     struct Detail{const char* id;const char* description;const char* digest;};
     for(auto entry:std::initializer_list<Detail>{
-        {"JZEP01994","Порт движка OpenJazz для платформера Jazz Jackrabbit. Для игры нужны собственные игровые данные.","cc6f73186cb3a05f158a94b86df22a21d1a043628b20be6ea224ac5014ff1c10"},
+        {"JZEP01994","Порт движка OpenJazz для платформера Jazz Jackrabbit. Для игры нужны собственные игровые данные.",jazzDigest},
         {"OTYR00001","Космический шутер с вертикальной прокруткой. В пакет входят Tyrian 2.1 и Tyrian 2000.","805d2a3cbc579d7b603ac3aa552f7d57c92c9a1cf9aa75e6bb745e3835af718c"},
         {"PSYD00001","Тестовый порт PsyDoom для PlayStation Doom. Для запуска нужны собственные игровые данные.","5ff22467c419547e35fa9c5f410316bd7b51bebeb9d6fd45a552cb3f3d858fa4"},
     }){
         St detail(d,"INSERT OR REPLACE INTO game_details SELECT id,?,?,? FROM items WHERE id=? AND catalog_origin='builtin'");
         detail.set(1,entry.description);
-        detail.set(2,S("https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/47490fe43dce8280f0a6e6f1a4b7891b2ff5438c/catalog/torrents/")+entry.id+".torrent");
+        detail.set(2,S(platform::endpoints::homebrewBase)+entry.id+".torrent");
         detail.set(3,entry.digest);detail.set(4,entry.id);detail.step();
     }
     save_metadata(d,projectCatalog,cards);

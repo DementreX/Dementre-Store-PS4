@@ -25,6 +25,9 @@ int main(){
     {platform::Worker<int> last;last.start([&](bool,int){return ++finalized;});}
     check(finalized==1);
     using namespace platform::endpoints;
+    const auto jazz=std::string(homebrewBase)+"JZEP01994.torrent";
+    check(homebrewTorrent(jazz)&&!homebrewTorrent(jazz+"?a")&&!homebrewTorrent(jazz+"/../x"));
+    check(!homebrewTorrent(std::string(homebrewBase)+"unknown.torrent"));
     check(allowed(repository)&&allowed(releases)&&allowed(platform::endpoints::index)&&allowed(probe)&&!allowed(std::string(probe)+"?"));
     for(auto invalid:{std::string(repository)+"-other",std::string(repository)+"/../other",
                       std::string(platform::endpoints::index)+"?more",std::string(releases)+"&page=2",

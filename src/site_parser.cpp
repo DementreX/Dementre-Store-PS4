@@ -311,7 +311,8 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     check(etag.size()<=250&&etag.find_first_of("\r\n")==S::npos,"Invalid ETag");
     if(!etag.empty())check(dementre::platform::http::validTag(etag),"Invalid ETag");
 #ifdef DEMENTRE_ORBIS
-    if(reference||(kind==Document::Torrent&&dementre::platform::http::isCatalogTorrent(location))){
+    if(reference||(kind==Document::Torrent&&(dementre::platform::http::isCatalogTorrent(location)||
+                                             dementre::platform::endpoints::homebrewTorrent(location)))){
         if(auto r=dementre::platform::http::open(location,{},0,step)){
             if(reference&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
                 if(step)step("torrent-redirect");
