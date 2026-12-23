@@ -46,6 +46,8 @@ struct UiModel {
  void replace(Snapshot next);
  bool apply(ViewChanges changes);
  bool reuseUpdateCheck(const Command& args,uint32_t now);
+ void updateCooldown(uint32_t now);
+ uint32_t apiWait(uint32_t now) const;
  void finish(Result r,uint32_t now=0);
  std::string actions() const;
  std::string letter(size_t i)const;
@@ -55,6 +57,9 @@ private:
  bool packagesOnly=false;
  std::string checkedChannel;
  uint32_t checkedAt=0;
+ uint32_t limitedAt=0,waitSeconds=0,lastWait=0;
+ std::string waitLabel,blockedStage;
+ bool checkingCache=false;
  unsigned interval=0;
  uint32_t due=0;
  size_t syncCursor=0;

@@ -35,6 +35,24 @@ int main(){try{
     check(!checkUpdates.reuseUpdateCheck(stage,62005),"new channel");
     checkUpdates.finish({true,"signed release"},63000);
     check(!checkUpdates.reuseUpdateCheck(stage,63001),"allow available download");
+    const Command checkRelease={"update-check","12.00"};
+    check(!checkUpdates.reuseUpdateCheck(checkRelease,64000),"first rate limit");
+    checkUpdates.finish({false,"limited",{},false,60},64000);
+    for(unsigned i=0;i<16;++i)
+        check(checkUpdates.reuseUpdateCheck(checkRelease,65000+i*20),"skip repeated worker");
+    check(checkUpdates.status.find("59 с")!=std::string::npos,"visible wait");
+    check(!checkUpdates.reuseUpdateCheck(stage,67000),"let cached signed release through");
+    checkUpdates.finish({false,"limited",{},false,57},67000);
+    check(checkUpdates.reuseUpdateCheck(stage,67001),"skip repeated cache miss");
+    check(!checkUpdates.reuseUpdateCheck({"settings","log_level"},68000),"unrelated action");
+    checkUpdates.finish({true,"done"},68010);
+    checkUpdates.updateCooldown(69000);
+    check(checkUpdates.status=="done","cooldown preserves other results");
+    check(!checkUpdates.reuseUpdateCheck(checkRelease,124000),"quota expired");
+    checkUpdates.finish({false,"limited",{},false,2},UINT32_MAX-900);
+    check(checkUpdates.reuseUpdateCheck(checkRelease,500)&&checkUpdates.apiWait(500)==1,"timer wrap");
+    checkUpdates.updateCooldown(1100);
+    check(!checkUpdates.apiWait(1100)&&checkUpdates.status.find("снова")!=std::string::npos,"retry ready");
     progress.cancel=true;
     check(!command(root,stage,&progress).ok&&progress.request==RequestPhase::Update,"cancel before discovery");
     progress.reset();

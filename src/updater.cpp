@@ -349,6 +349,12 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   if(json_object_object_get_ex(metadata.get(),"changes",&changes))notes=" "+str(metadata.get(),"changes");
   if(!download)return {true,"Доступно обновление "+m.tag+notes};
   return stageChecked(m,manifest,sig);
+ }catch(const platform::http::RateLimited& e){
+    if(progress){
+        if(e.code)progress->trace("http-code",e.code);
+        progress->trace("api-wait",e.retrySeconds);
+    }
+    return {false,e.what(),{},false,uint32_t(e.retrySeconds)};
  }catch(const platform::NativeError& e){
     if(progress)progress->trace("http-code",e.code);
     return {false,e.what()};

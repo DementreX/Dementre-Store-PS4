@@ -62,7 +62,7 @@ void Log::error(std::string_view message) noexcept {
     // Match fixed categories only. Never copy exception text or command arguments.
     struct Rule{std::string_view key,event;};
     static constexpr Rule rules[]={
-        {"HTTP","error-http"},{"TLS","error-tls"},{"SSL","error-tls"},{"DNS","error-dns"},
+        {"Лимит GitHub","error-http"},{"HTTP","error-http"},{"TLS","error-tls"},{"SSL","error-tls"},{"DNS","error-dns"},
         {"JSON","error-json"},{"json","error-json"},{"SQLite","error-db"},{"sqlite","error-db"},
         {"signature","error-signature"},{"подпис","error-signature"},{"SHA","error-hash"},
         {"хеш","error-hash"},{"мест","error-space"},{"space","error-space"},{"пир","error-peer"},
@@ -91,7 +91,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
-            "catalog-open","catalog-check","catalog-links","catalog-count",
+            "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",

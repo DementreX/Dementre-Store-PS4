@@ -331,7 +331,10 @@ int main(int argc,char** argv){try{
         started=lastSample=SDL_GetTicks();
         log.event("op",++operation);
         log.event(args.front());
-        if(m.reuseUpdateCheck(args,started)){log.event("update-recent");log.event("finish");return;}
+        if(m.reuseUpdateCheck(args,started)){
+            auto wait=m.apiWait(started);
+            log.event(wait?"api-wait":"update-recent",int(wait));log.event("finish",wait?-1:0);return;
+        }
         if(args.front()=="settings"&&args.size()==2)log.event(args[1]);
         if(args.front()=="diagnostics"&&args.size()==2)log.requested(args[1]);
         if(args.front()=="export"){
@@ -365,6 +368,7 @@ int main(int argc,char** argv){try{
   if(s.pad&&!SDL_GameControllerGetAttached(s.pad)){SDL_GameControllerClose(s.pad);s.pad=nullptr;}
   platform::Buttons input{};
   auto now=SDL_GetTicks();
+  m.updateCooldown(now);
   auto prior=nativeActive;
   nativeActive=native.read(input,now);
   if(prior!=nativeActive||frames==0)log.event(nativeActive?"pad":"disconnect",native.error);

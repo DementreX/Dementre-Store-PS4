@@ -288,8 +288,30 @@ bool UiModel::apply(ViewChanges changes){
            ((changes.prefs||changes.channel||changes.autoCheck||changes.autoDownload)&&
             (tab==Tab::Settings||logs));
 }
+uint32_t UiModel::apiWait(uint32_t now)const{
+    const auto elapsed=uint32_t(now-limitedAt)/1000;
+    return elapsed>=waitSeconds?0:waitSeconds-elapsed;
+}
+void UiModel::updateCooldown(uint32_t now){
+    if(!waitSeconds)return;
+    const auto remaining=apiWait(now);
+    if(!remaining){waitSeconds=0;blockedStage.clear();}
+    if(busy||status!=waitLabel||lastWait==remaining)return;
+    lastWait=remaining;
+    waitLabel=remaining?"Лимит GitHub. Повтор через "+std::to_string(remaining)+" с":
+                        "Можно снова проверить обновления";
+    status=waitLabel;
+}
 bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     const auto& cmd=args.at(0);
+    checkingCache=cmd=="update-stage";
+    // Let a manual download try the locally verified manifest once. Even
+    // during a quota pause a cached release may still be staged over HTTPS.
+    if(apiWait(now)&&(cmd=="update-check"||cmd=="update-auto-stage"||
+                      (checkingCache&&blockedStage==data.channel))){
+        lastWait=0;status=waitLabel;updateCooldown(now);
+        return true;
+    }
     // Only reuse a negative result for a quick follow-up press. Explicit checks
     // always use GitHub. Never cache a package authorization or a failure.
     if(cmd=="update-stage"&&!checkedChannel.empty()&&checkedChannel==data.channel&&now-checkedAt<60000u){
@@ -303,6 +325,12 @@ bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
 void UiModel::finish(Result r,uint32_t now){
     if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedAt=now;}
     busy=false;
+    if(r.apiWaitSeconds){
+        limitedAt=now;waitSeconds=r.apiWaitSeconds;lastWait=0;
+        blockedStage=checkingCache?data.channel:"";
+        status=waitLabel;updateCooldown(now);
+        return;
+    }
     if(r.message=="Completed")r.message="Готово";
     status=(r.ok?"":"Ошибка  ")+r.message;
 }
