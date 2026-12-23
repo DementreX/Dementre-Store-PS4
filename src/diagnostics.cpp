@@ -67,7 +67,7 @@ void Log::error(std::string_view message) noexcept {
         {"JSON","error-json"},{"json","error-json"},{"SQLite","error-db"},{"sqlite","error-db"},
         {"signature","error-signature"},{"подпис","error-signature"},{"SHA","error-hash"},
         {"хеш","error-hash"},{"мест","error-space"},{"space","error-space"},{"пир","error-peer"},
-        {"DHT","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
+        {"DHT","error-peer"},{"UDP","error-peer"},{"TCP","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
         {"PKG","error-pkg"},{"файл","error-file"},{"file","error-file"},{"тайм","error-timeout"}};
     for(auto rule:rules)if(message.find(rule.key)!=message.npos){event(rule.event,-1);return;}
     event("error-other",-1);
@@ -101,6 +101,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
             "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
             "space-list","space-service","space-user-path","space-user-code",
+            "space-packages","space-db","space-root","space-loaded-sys","space-loaded-util",
+            "space-sysmodule","space-mount","space-app-util","space-app-sys","space-common-util","space-common-sys",
             "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "dht-send","dht-recv","tcp-connect","tcp-error","tcp-send","tcp-recv",
@@ -304,6 +306,15 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.code=info.code;
         r.status=info.available?"PASS":"BLOCKED";
         field(doc.get(),"space_stage",info.stage);
+        auto* attempts=json_object_new_array();
+        json_object_object_add(doc.get(),"space_attempts",attempts);
+        for(const auto& item:info.attempts){
+            auto* probe=json_object_new_object();
+            field(probe,"stage",item.stage);
+            json_object_object_add(probe,"code",json_object_new_int(item.code));
+            json_object_array_add(attempts,probe);
+            if(log)log->event(item.stage,item.code);
+        }
         if(info.pathCode)json_object_object_add(doc.get(),"space_path_code",json_object_new_int(info.pathCode));
         if(info.userPathCode)json_object_object_add(doc.get(),"space_user_path_code",json_object_new_int(info.userPathCode));
         if(log&&info.pathCode)log->event("space-path-code",info.pathCode);
@@ -316,7 +327,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
             return;
         }
         if((std::string_view(info.stage)=="space-stat"&&info.code==EPERM)||info.pathCode==EPERM)
-            r.detail="Orbis запретила запрос fstatfs";
+            r.detail="ОС ограничила запрос. Откройте Настройки PS4 - Хранилище";
         else r.detail="ОС не вернула размер. Этап "+std::string(info.stage);
     });
     run("sqlite","Проверка SQLite","FALLBACK",[](auto& r){

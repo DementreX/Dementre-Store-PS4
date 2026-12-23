@@ -200,11 +200,10 @@ SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t av
     if(total>UINT64_MAX/unit)return {{},EOVERFLOW};
     return {uint64_t(available)*unit,0,"space-data",total*unit};
 }
-SpaceInfo querySpace(const fs::path& path) {
 #ifdef DEMENTRE_ORBIS
+static SpaceInfo descriptorSpace(const fs::path& path,int flags){
     // In SDK 0.5.3 statvfs can return without filling the output fields.
-    // Query the destination directory itself via the typed SDK fstatfs.
-    int fd=sceKernelOpen(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW,0);
+    int fd=sceKernelOpen(path.c_str(),O_RDONLY|O_NOFOLLOW|flags,0);
     if(fd<0)return {{},fd,"space-open"};
     struct statfs info{};
     errno=0;
@@ -213,6 +212,11 @@ SpaceInfo querySpace(const fs::path& path) {
     sceKernelClose(fd);
     if(rc!=0)return {{},rc==-1&&errorCode?errorCode:rc,"space-stat"};
     return blockSpace(info.f_bsize,info.f_blocks,info.f_bfree,info.f_bavail);
+}
+#endif
+SpaceInfo querySpace(const fs::path& path) {
+#ifdef DEMENTRE_ORBIS
+    return descriptorSpace(path,O_DIRECTORY);
 #else
     std::error_code ec;
     auto s=fs::space(path,ec);
@@ -236,6 +240,7 @@ struct PartitionQuery {
     Query call=nullptr;
     int code=0;
     const char* stage="space-module";
+    std::vector<SpaceAttempt> attempts;
     bool resolve(int handle){
         void* address=nullptr;
         code=sceKernelDlsym(handle,"sceShellCoreUtilGetFreeSizeOfUserPartition",&address);
@@ -243,6 +248,17 @@ struct PartitionQuery {
         if(!code&&address)call=reinterpret_cast<Query>(address);
         else if(!code)code=ENOENT;
         return call!=nullptr;
+    }
+    bool load(const std::string& path,const char* label){
+        int handle=int32_t(sceKernelLoadStartModule(path.c_str(),0,nullptr,0,nullptr,nullptr));
+        if(handle<0){
+            attempts.push_back({label,handle});
+            if(!code)code=handle;
+            return false;
+        }
+        bool ok=resolve(handle);
+        attempts.push_back({label,code});
+        return ok;
     }
     // A module visible to the loader need not have an accessible file in
     // the application's namespace. Only query the two named service modules.
@@ -262,7 +278,11 @@ struct PartitionQuery {
             auto slash=name.rfind('/');
             if(slash!=name.npos)name.remove_prefix(slash+1);
             if(name.size()>5&&name.substr(name.size()-5)==".sprx")name.remove_suffix(5);
-            if((name=="libSceSystemService"||name=="libSceShellCoreUtil")&&resolve(handles[i]))return true;
+            if(name=="libSceSystemService"||name=="libSceShellCoreUtil"){
+                bool ok=resolve(handles[i]);
+                attempts.push_back({name=="libSceSystemService"?"space-loaded-sys":"space-loaded-util",code});
+                if(ok)return true;
+            }
         }
         return false;
     }
@@ -271,16 +291,25 @@ struct PartitionQuery {
         if(loaded())return;
         if(step)step("space-service");
         int rc=int32_t(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE));
+        attempts.push_back({"space-sysmodule",rc});
         if(rc>=0){
             if(loaded())return;
         }else if(!code){stage="space-service";code=rc;}
         if(step)step("space-module");
-        for(const char* path:{"/system/common/lib/libSceSystemService.sprx",
-                              "/system/common/lib/libSceShellCoreUtil.sprx"}){
-            int handle=int32_t(sceKernelLoadStartModule(path,0,nullptr,0,nullptr,nullptr));
-            if(handle<0){if(!code)code=handle;continue;}
-            if(resolve(handle))return;
+        // Only the application's own common library directory. The kernel
+        // supplies the mount component. Never persist it in logs or JSON.
+        const char* mount=sceKernelGetFsSandboxRandomWord();
+        const auto n=mount?strnlen(mount,33):0;
+        if(n&&n<=32&&std::string_view(mount,n).find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string_view::npos){
+            const auto base=std::string("/")+mount+"/common/lib/";
+            if(load(base+"libSceShellCoreUtil.sprx","space-app-util")||
+               load(base+"libSceSystemService.sprx","space-app-sys"))return;
+        }else{
+            attempts.push_back({"space-mount",EINVAL});
         }
+        if(load("/system/common/lib/libSceShellCoreUtil.sprx","space-common-util"))return;
+        load("/system/common/lib/libSceSystemService.sprx","space-common-sys");
     }
 };
 }
@@ -291,26 +320,38 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
     // Never use a user-partition measurement as the quota of a destination,
     // USB drive or sandbox. This fallback is for the status bar and report.
     if(info.available||path!="/data/DementreStore/preview")return info;
-    if(step)step("space-user-path");
-    const auto volume=querySpace("/user");
-    int userPathCode=volume.code;
-    if(volume.available){
-        auto value=userPartitionSpace(*volume.available,volume.total);
-        if(value.available){
-            value.stage="space-user-path";value.pathCode=info.code;
-            return value;
-        }
-        userPathCode=value.code;
-    }
+    SpaceInfo result{{},0};
+    result.pathCode=info.code;
+    auto volume=[&](const char* name,const fs::path& where,int flags){
+        if(step)step(name);
+        const auto raw=descriptorSpace(where,flags);
+        auto value=raw.available?userPartitionSpace(*raw.available,raw.total):raw;
+        result.attempts.push_back({name,value.code});
+        if(!value.available)return false;
+        result.stage=name;
+        result.available=value.available;
+        result.total=value.total;
+        return true;
+    };
+    if(volume("space-packages",path/"packages",O_DIRECTORY)||
+       volume("space-db",path/"store.db",O_NONBLOCK)||
+       volume("space-root","/data",O_DIRECTORY)||
+       volume("space-user-path","/user",O_DIRECTORY))return result;
+    result.userPathCode=result.attempts.back().code;
     static const PartitionQuery api(step);
-    if(!api.call)return {{},api.code,api.stage,0,info.code,userPathCode};
+    result.attempts.insert(result.attempts.end(),api.attempts.begin(),api.attempts.end());
+    if(!api.call){
+        result.code=api.code;
+        result.stage=api.stage;
+        return result;
+    }
     if(step)step("space-call");
     uint64_t available=UINT64_MAX,total=UINT64_MAX;
     int rc=api.call(&available,&total);
-    if(rc)return {{},rc,"space-call",0,info.code,userPathCode};
-    auto value=userPartitionSpace(available,total);
-    value.pathCode=info.code;
-    value.userPathCode=userPathCode;
+    auto value=rc?SpaceInfo{{},rc,"space-call"}:userPartitionSpace(available,total);
+    value.pathCode=result.pathCode;
+    value.userPathCode=result.userPathCode;
+    value.attempts=std::move(result.attempts);
     return value;
 #else
     (void)step;
@@ -320,7 +361,7 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
 std::string spaceLabel(const SpaceInfo& info){
     if(!info.available){
         // A denied statistics query says nothing about write access.
-        return info.code||info.pathCode||info.userPathCode?"Свободно  нет данных":"Свободно  проверка";
+        return info.code||info.pathCode||info.userPathCode?"Свободно  см. Хранилище PS4":"Свободно  проверка";
     }
     const uint64_t bytes=*info.available;
     std::string_view stage=info.stage;

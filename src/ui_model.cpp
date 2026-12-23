@@ -212,8 +212,12 @@ std::vector<Row> UiModel::rows() const {
         if(x.kind=="https")info+="  HTTPS";
         else if(x.kind=="magnet"||x.kind=="torrent"||x.kind=="descriptor")info+="  BitTorrent";
         if(x.size){
-            if(x.saved)info+="  "+std::to_string(int(100.0*x.saved/x.size))+"%  "+std::to_string(x.saved/1024)+" /";
-            info+=" "+std::to_string(x.size/1024)+" КиБ";
+            if(x.saved)info+="  "+std::to_string(int(100.0*x.saved/x.size))+"%";
+            const auto left=x.size-std::min(x.saved,x.size);
+            const bool pending=x.state=="paused"||x.state=="queued";
+            auto bytes=pending?left:x.size;
+            info+=pending?"  Осталось ":"  ";
+            info+=std::to_string((bytes>>20)+bool(bytes%1048576))+" МиБ";
         }
         S detail=x.state=="verified"&&x.kind=="descriptor"?"PKG сохранён в /data/DementreStore/preview/packages":x.state=="verified"?"PKG проверен. Системная установка не подтверждена":
                  x.state=="paused"?"Крест - продолжить загрузку":"Крест - загрузить";
@@ -259,7 +263,7 @@ std::vector<Row> UiModel::rows() const {
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
          {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
          {"Файловая система","","","storage"},{"Права рабочих файлов","Результат применения 0777","","permissions"},
-         {"Свободное место","","","space"},{"SQLite","","","sqlite"},
+         {"Свободное место","Проверить хранилище PS4","При отказе системы откройте Настройки PS4 - Хранилище","space"},{"SQLite","","","sqlite"},
          {"Целостность каталога","","","catalog"},{"Поиск на русском","","","search"},{"Парсер описаний","","","parser"},
          {"Системная энтропия","","","entropy"},{"Сеть","","","network"},{"DNS GitHub","","","dns"},
          {"Ключ обновления","","","update_key"},{"HTTPS через SceHttp и SceSsl","Сверка файла текущей сборки","","https"},

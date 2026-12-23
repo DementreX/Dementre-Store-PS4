@@ -428,20 +428,23 @@ int main(int argc,char** argv){try{
     try{
         auto info=diskProbe.get();
         disk=platform::storage::spaceLabel(info);
-        log.event(info.stage,info.code);
-        if(info.pathCode)log.event("space-path-code",info.pathCode);
-        if(info.userPathCode)log.event("space-user-code",info.userPathCode);
-        if(info.available){
-            log.event("free-mib",int(*info.available>>20));
-            log.event("space-total-mib",int(info.total>>20));
-        }
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }
-  if(!close_requested&&!smoke&&!m.busy&&!diskProbe.valid()&&SDL_TICKS_PASSED(now,nextDisk)){
+  if(!close_requested&&!smoke&&(!m.busy||transfer.total)&&!diskProbe.valid()&&SDL_TICKS_PASSED(now,nextDisk)){
     nextDisk=now+60000;
     try{
         diskProbe.start([root,&log](bool,int){
-            return platform::storage::displaySpace(root,[&log](const char* step){log.event(step);});
+            auto info=platform::storage::displaySpace(root);
+            // Detailed logging can require several fsyncs. Keep it off the renderer.
+            if(info.pathCode)log.event("space-path-code",info.pathCode);
+            if(info.userPathCode)log.event("space-user-code",info.userPathCode);
+            for(const auto& item:info.attempts)log.event(item.stage,item.code);
+            log.event(info.stage,info.code);
+            if(info.available){
+                log.event("free-mib",int(*info.available>>20));
+                log.event("space-total-mib",int(info.total>>20));
+            }
+            return info;
         });
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }

@@ -21,7 +21,8 @@ STEPS = {
     "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-backup", "queue-cleanup"},
     "p2p_sockets": {"p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
-    "space": {"space-user-path", "space-list", "space-service", "space-module", "space-call"},
+    "space": {"space-packages", "space-db", "space-root", "space-user-path", "space-list",
+              "space-service", "space-module", "space-call"},
 }
 
 
