@@ -1,11 +1,18 @@
 # Журналы и диагностика
 
-## Alpha 22
+## Alpha 23
 
-Первичные отметки запуска находятся в `/data/Dementre-boot22.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+Первичные отметки запуска находятся в `/data/Dementre-boot23.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
 
 | Событие | Значение |
 |---|---|
+| p2p_sockets, p2p-tcp, p2p-udp | Начало проверки и создание двух сокетов SceNet |
+| udp-open, udp-nbio, udp-mode, tcp-open, tcp-nbio, tcp-mode | Создание, запись и чтение SO_NBIO. Ноль означает успешное завершение вызова |
+| p2p-bind, p2p-empty, p2p-loop | Локальный адрес, проверка EAGAIN без данных и обмен пакетом с собой |
+| dht-send, dht-recv, tcp-connect, tcp-error, tcp-send, tcp-recv | Коды ошибок обмена с узлами и пирами без записи их адресов |
+| space-packages, space-db, space-root, space-user-path | Попытки измерения по каталогу пакетов, store.db, /data и /user. Итоговые коды в массиве space_attempts |
+| space-loaded-sys, space-loaded-util, space-sysmodule | Поиск экспорта в загруженных модулях и запрос системного модуля |
+| space-app-util, space-app-sys, space-common-util, space-common-sys | Загрузка библиотеки и поиск функции в common/lib приложения либо системы |
 | db-handle, db-allocate, db-read, db-attach | Создание подключения, размер буфера в КиБ, чтение и подключение образа SQLite |
 | queue-saved, queue-shown | Число заданий после записи и после вывода кадра очереди. Отрисовка идёт независимо от передачи |
 | fetch-reuse, fetch-item | Продолжение с открытой базой, чтение задания |
