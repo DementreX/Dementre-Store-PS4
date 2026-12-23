@@ -2,6 +2,7 @@
 #include "native_http.hpp"
 #include "diagnostics.hpp"
 #include "store.hpp"
+#include "peer_download.hpp"
 #include "site_parser.hpp"
 #include "text.hpp"
 #include <chrono>
@@ -76,7 +77,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -100,6 +101,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
             "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
             "space-list","space-service","space-user-path","space-user-code",
+            "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop",
+            "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
+            "dht-send","dht-recv","tcp-connect","tcp-error","tcp-send","tcp-recv",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
@@ -414,6 +418,15 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #else
         (void)step;
         r.status="BLOCKED";r.detail="Требуется пакет PS4";
+#endif
+    });
+    run("p2p_sockets","Сокеты P2P",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        checkPeerSockets(step,log);
+        r.status="PASS";
+        r.detail="UDP и TCP без блокировки. Локальный пакет UDP получен";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
     run("torrent","Получение и разбор .torrent",os,[&](auto& r){

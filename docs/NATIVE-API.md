@@ -61,7 +61,11 @@
 
 Фоновая проверка запрашивает экспорт через sceKernelLoadStartModule и sceKernelDlsym. У загрузчика нет обязательной зависимости от ShellCoreUtil. Принимаются только согласованные значения в байтах с общей ёмкостью от 16 ГиБ до 32 ТиБ. Доступность сервиса, единицы и точность показаний на 12.00 и 12.02 требуют сверки с системным меню. При отказе обоих способов выводится ошибка. Предварительная проверка каталога назначения по-прежнему учитывает только его собственную статистику.
 
-Для .torrent используются SceHttp и SceSsl при контролируемых переходах. Для DNS в P2P используется SceNetResolver. Дескрипторы сокетов libkernel обрабатываются через poll без смешивания с объектами SceNet. Загрузки и их ограничения описаны в [разделе BitTorrent](TORRENT.md).
+Для .torrent используются SceHttp и SceSsl при контролируемых переходах. Для DNS в P2P используется SceNetResolver. До Alpha 23 применялись сокеты libkernel с poll. Загрузки и их ограничения описаны в [разделе BitTorrent](TORRENT.md).
+
+## SceNet в Alpha 23
+
+Сокеты DHT и TCP используют типизированные объявления OpenOrbis Net.h. SO_NBIO (0x1200) и коды ошибок SceNet сверены с публичными описаниями [параметров](https://github.com/shadps4-emu/shadPS4/blob/620a7e1348746cca129265ced1e489e5c127bc5a/src/core/libraries/net/net_types.h) и [ошибок](https://github.com/shadps4-emu/shadPS4/blob/620a7e1348746cca129265ced1e489e5c127bc5a/src/core/libraries/net/net_error.h). После sceNetSetsockopt приложение читает значение через sceNetGetsockopt. Для асинхронного соединения сверяет SO_ERROR и адрес sceNetGetpeername. При отказе режим с блокировкой не используется. Статус на прошивках 12.00 и 12.02 — NOT TESTED.
 
 ## Изменения Alpha 20
 

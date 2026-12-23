@@ -19,6 +19,7 @@ STEPS = {
     "ca_bundle": {"ca_read", "ca_digest"},
     "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
     "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-backup", "queue-cleanup"},
+    "p2p_sockets": {"p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
     "space": {"space-user-path", "space-list", "space-service", "space-module", "space-call"},
 }
@@ -74,6 +75,8 @@ def assess(commit, version, digest, report=None, model=None):
     alpha = re.fullmatch(r"0\.7\.0-alpha\.(\d+)", version)
     if not alpha or int(alpha[1]) >= 22:
         expected.add("queue_launch")
+    if not alpha or int(alpha[1]) >= 23:
+        expected.add("p2p_sockets")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

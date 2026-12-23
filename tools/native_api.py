@@ -6,7 +6,7 @@ checks = {
     "kernel": "sceKernelOpen sceKernelLseek sceKernelRename sceKernelFsync sceKernelGetSystemSwVersion sceKernelFchmod sceKernelGetdents sceKernelFstat sceKernelRead sceKernelWrite scePthreadAttrInit scePthreadAttrSetstacksize scePthreadCreate scePthreadJoin",
     "LibcInternal": "malloc free",
     "Sysmodule": "sceSysmoduleLoadModule",
-    "Net": "sceNetInit sceNetPoolCreate",
+    "Net": "sceNetInit sceNetPoolCreate sceNetSocket sceNetSocketClose sceNetSetsockopt sceNetGetsockopt sceNetBind sceNetGetsockname sceNetGetpeername sceNetConnect sceNetSendto sceNetRecvfrom sceNetSend sceNetRecv",
     "NetCtl": "sceNetCtlInit sceNetCtlGetInfo",
     "Http": "sceHttpInit sceHttpCreateTemplate sceHttpSendRequest sceHttpGetAllResponseHeaders sceHttpGetAutoRedirect sceHttpAddRequestHeader sceHttpSetConnectTimeOut sceHttpSetResolveTimeOut sceHttpSetSendTimeOut sceHttpSetAutoRedirect sceHttpSetResponseHeaderMaxSize",
     "Ssl": "sceSslInit sceSslTerm",
