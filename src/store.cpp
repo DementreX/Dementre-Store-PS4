@@ -872,7 +872,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         // Same packaged index and homebrew signature since Alpha 13.
         if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
            seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16"||seed=="0.7.0-alpha.17"||
-           seed=="0.7.0-alpha.18")return {true,"Каталог готов"};
+           seed=="0.7.0-alpha.18"||seed=="0.7.0-alpha.19")return {true,"Каталог готов"};
     }}
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
