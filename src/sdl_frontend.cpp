@@ -98,6 +98,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     rect(r,370,511,824,50,available?90:47,available?232:66,available?204:87);
     const char* label=!available?"Нет ссылки для загрузки":
         m.cardJob()?"Перейти к загрузке":
+        m.card->directPkg()?"Скачать PKG по HTTPS":
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
     text(r,390,529,label,2,760,available?8:182,available?32:193,available?47:208);
  }else{

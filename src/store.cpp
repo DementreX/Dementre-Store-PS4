@@ -195,11 +195,21 @@ static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
  }catch(...){::unlink(tmp.c_str());throw;}
 }
 
+static bool validDigest(const S& digest){
+ return digest.size()==64&&digest.find_first_not_of("0123456789abcdef")==S::npos;
+}
+static S descriptorDigest(const S& bytes){
+ unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
+ require(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha256(),nullptr)==1&&n==32,"Ошибка SHA-256");
+ constexpr char hex[]="0123456789abcdef";
+ S result(64,'0');
+ for(unsigned i=0;i<32;++i){result[2*i]=hex[hash[i]>>4];result[2*i+1]=hex[hash[i]&15];}
+ return result;
+}
 static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item& x){
- require(match(x.sha,"[0-9a-f]{64}")&&x.id=="bt-"+x.sha,"Неверный ID раздачи");
- auto path=root/"torrents"/(x.sha+".torrent");
- require(sha256(path)==x.sha,"Файл .torrent изменился");
- auto bytes=io::read(path,2*1024*1024);
+ require(validDigest(x.sha)&&x.id=="bt-"+x.sha,"Неверный ID раздачи");
+ auto bytes=io::read(root/"torrents"/(x.sha+".torrent"),2*1024*1024);
+ require(descriptorDigest(bytes)==x.sha,"Файл .torrent изменился");
  auto result=dementre::DescriptorReader(bytes).parse();
  require(result.size==uint64_t(x.size),"Размер раздачи изменился");
  return result;
@@ -652,9 +662,12 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
     if(progress)progress->phase(RequestPhase::Torrent,"torrent-lookup");
     const bool reference=n==3&&platform::http::isCatalogReference(a[2])&&a[1].empty();
-    require(reference||match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
+    require(reference||validDigest(a[1]),"Неверный идентификатор торрента");
     S digest=a[1];
 
+    S location,title,builtin;
+    bool fromIndex=false;
+    {
     St q(d,"SELECT g.torrent,i.title,i.id,0 FROM game_details g JOIN items i ON i.id=g.id "
            "WHERE i.catalog_origin='builtin' AND g.digest=?1 AND (?2='' OR g.torrent=?2) "
            "UNION ALL SELECT t.url,d.title,'',d.source=?3 "
@@ -664,16 +677,22 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
            "SELECT 1 FROM sources s WHERE s.location=d.source AND s.kind='crawl' AND s.enabled=1) END LIMIT 1");
     q.set(1,a[1]);q.set(2,n==3?a[2]:"");q.set(3,projectCatalog);q.set(4,int64_t(n==3&&!a[2].empty()));
     require(q.step(),"Раздача недоступна");
-    if(reference)require(q.num(3),"Неизвестная ссылка на раздачу");
-    if(q.num(3))require(reference||platform::http::isCatalogTorrent(q.str(0)),"Недопустимый адрес .torrent");
+    location=q.str(0);title=q.str(1);builtin=q.str(2);fromIndex=q.num(3)!=0;
+    } // Release the statement before any network call or queue write.
+    if(reference)require(fromIndex,"Неизвестная ссылка на раздачу");
+    if(fromIndex)require(reference||platform::http::isCatalogTorrent(location),"Недопустимый адрес .torrent");
     if(progress)progress->trace("torrent-cache");
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(digest+".torrent");
-    if(reference||!io::exists(path)||sha256(path)!=digest){
+    S bytes;
+    if(!reference&&io::exists(path)){
+        bytes=io::read(path,2*1024*1024);
+        if(descriptorDigest(bytes)!=digest)bytes.clear();
+    }
+    if(bytes.empty()){
         if(progress)progress->phase(RequestPhase::Descriptor,"torrent-read");
-        S bytes;
         try{
-            bytes=fetchTorrent(q.str(0),[progress](const char* stage){
+            bytes=fetchTorrent(location,[progress](const char* stage){
                 if(progress){progress->checkCancel();progress->trace(stage);}
             },progress?&progress->cancel:nullptr);
         }catch(const dementre::platform::NativeError& e){
@@ -682,31 +701,28 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         }
         if(progress){progress->checkCancel();progress->trace("torrent-bytes",int(bytes.size()));}
         require(bytes.size()>8&&bytes.front()=='d'&&bytes.back()=='e'&&bytes.find("4:infod")!=S::npos,"Ответ не похож на файл BitTorrent");
-        unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
-        require(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha256(),nullptr)==1&&n==32,"Ошибка SHA-256");
-        std::ostringstream hex;for(unsigned i=0;i<n;++i)hex<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(hash[i]);
+        auto actual=descriptorDigest(bytes);
         if(reference){
-            digest=hex.str();
+            digest=actual;
             path=dir/(digest+".torrent");
         }
-        require(hex.str()==digest,"SHA-256 файла .torrent не совпадает");
+        require(actual==digest,"SHA-256 файла .torrent не совпадает");
         if(progress&&cmd=="torrent-file")progress->phase(RequestPhase::Commit,"torrent-save");
         io::replace(path,bytes);
     }
     if(cmd=="torrent-pkg"){
-        auto bytes=io::read(path,2*1024*1024);
         if(progress)progress->phase(RequestPhase::Parsing,"torrent-parse");
         auto pkg=dementre::DescriptorReader(bytes).parse();
         if(progress){
             progress->trace("pkg-mib",int(pkg.size>>20));
             progress->phase(RequestPhase::Commit,"torrent-save");
         }
-        if(q.num(3)){
+        if(fromIndex){
             require(!pkg.privateTorrent,"Файл сохранён. Закрытая раздача не поддерживается");
             require(pkg.pieceSize<=16*1024*1024,"Файл сохранён. Часть торрента больше 16 МиБ");
         }
-        if(!q.str(2).empty()){
-            require(n==4&&a[2]==q.str(2),"Выберите пакет в каталоге");
+        if(!builtin.empty()){
+            require(n==4&&a[2]==builtin,"Выберите пакет в каталоге");
             auto item=get(d,a[2]);
             require(pkg.seed==item.uri&&pkg.size==uint64_t(item.size),"Раздача не совпадает с подписанным пакетом");
             enqueue(d,a[2],a[3]);queued=a[2];
@@ -715,7 +731,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         require(n<=3,"Неверная карточка");
         S id="bt-"+digest;
         St item(d,"INSERT OR IGNORE INTO items(id,title,version,fw,license,kind,uri,sha,size,catalog_origin) VALUES(?,?,'','0.00','','descriptor',?,?,?,'descriptor')");
-        item.set(1,id);item.set(2,q.str(1));item.set(3,q.str(0));item.set(4,digest);item.set(5,int64_t(pkg.size));item.step();
+        item.set(1,id);item.set(2,title);item.set(3,location);item.set(4,digest);item.set(5,int64_t(pkg.size));item.step();
         auto saved=get(d,id);require(saved.kind=="descriptor"&&saved.sha==digest&&saved.size==int64_t(pkg.size),"Конфликт ID раздачи");
         St queue(d,"INSERT OR IGNORE INTO queue(id,state) VALUES(?,'queued')");
         queue.set(1,id);queue.step();queued=id;
@@ -749,7 +765,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
      if(q.step()&&q.str(0)=="paused"){
         io::directory(root/"packages");
         fs::remove(root/"packages"/(a[1]+".part"));
-        if(match(a[1],"bt-[0-9a-f]{64}")){
+        if(a[1].rfind("bt-",0)==0&&validDigest(a[1].substr(3))){
             fs::remove(root/"packages"/(a[1]+".prefix"));
             fs::remove(root/"packages"/(a[1]+".suffix"));
         }

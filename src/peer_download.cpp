@@ -179,7 +179,13 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
         }
         if(pending.empty())break;
         pollfd event{udp.fd,POLLIN,0};
-        if(poll(&event,1,100)<=0)continue;
+        const auto rc=poll(&event,1,100);
+        if(rc<0&&errno==EINTR)continue;
+        if(rc<0||(rc>0&&!(event.revents&POLLIN))){
+            progress.trace("dht-poll",rc<0?errno:event.revents);
+            throw TransferInterrupted("DHT недоступен. Проверьте сеть и повторите загрузку");
+        }
+        if(!rc)continue;
         Address from{};socklen_t n=sizeof(from);
         std::array<char,4096> buf{};
         auto len=recvfrom(udp.fd,buf.data(),buf.size(),0,reinterpret_cast<sockaddr*>(&from),&n);
@@ -224,6 +230,7 @@ class Peer {
         while(!bytes.empty()){
             ready(POLLOUT);
             auto count=send(tcp.fd,bytes.data(),bytes.size(),MSG_NOSIGNAL);
+            if(count<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
             expect(count>0);bytes.remove_prefix(size_t(count));
         }
     }
@@ -232,6 +239,7 @@ class Peer {
         for(size_t pos=0;pos<n;){
             ready(POLLIN);
             auto got=recv(tcp.fd,bytes.data()+pos,n-pos,0);
+            if(got<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
             expect(got>0);pos+=size_t(got);
         }
         return bytes;

@@ -92,7 +92,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
-            "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save",
+            "ui-wait","release-bytes","update-recent","update-start","update-found","update-save","update-hash","torrent-save","dht-poll",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",

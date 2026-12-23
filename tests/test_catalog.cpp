@@ -91,6 +91,12 @@ int main(int argc,char** argv){
         run({"settings","log_level"});check(model.data.prefs.logLevel==2);
         check(model.card&&model.card->title=="The Exit 8");
         const auto& homebrew=data.games.front();
+        model.input(Input::Back);
+        model.selected=0;
+        model.input(Input::Confirm,&games);
+        check(model.card&&model.card->directPkg()&&model.card->id==homebrew.id);
+        check(model.input(Input::Confirm)==Command{"enqueue",homebrew.id,"12.00"});
+        check(model.input(Input::Refresh)==Command{"torrent-pkg",homebrew.digest,homebrew.id,"12.00"});
         fs::create_directory(path/"torrents");
         fs::copy_file(fs::path(argv[1])/"torrents"/(homebrew.id+".torrent"),
                       path/"torrents"/(homebrew.digest+".torrent"));

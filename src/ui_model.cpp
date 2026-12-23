@@ -162,8 +162,8 @@ std::vector<Row> UiModel::rows() const {
         if(!match(row,x.title+" "+info+" "+desc))continue;
         out.emplace_back(x.title,std::to_string(x.size/1048576)+" МиБ  "+info,desc,x.id);out.back().size=x.size;out.back().cover=packageCover(x.id);out.back().digest=x.digest;
         if(!x.digest.empty()){
-            out.back().primaryUrl=x.torrent;
-            out.back().choices.push_back({x.torrent,x.digest,"Релиз разработчика"});
+            if(x.kind=="https")out.back().primaryUrl=x.torrent;
+            out.back().choices.push_back({x.torrent,x.digest,x.kind=="https"?"Прямая ссылка PKG по HTTPS":"Релиз разработчика"});
             seen.emplace(x.id+"||"+x.version+"|",out.size()-1);
         }
     }
@@ -438,9 +438,13 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
         if(!card->choices.empty())return Command{"torrent-file",card->digest,card->choices[card->choice].url};
         return Command{"torrent-file",card->digest};
     }
-    if(k==Input::Confirm&&!busy){
+    if(!busy&&(k==Input::Confirm||(k==Input::Refresh&&card->directPkg()))){
         if(card->hasTorrent()){
             if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
+            if(card->directPkg()&&k==Input::Confirm){
+                if(firmware.empty()){status="Версия прошивки неизвестна";return {};}
+                return Command{"enqueue",card->id,firmware};
+            }
             if(!card->id.empty()&&(card->choices.empty()||card->choices[card->choice].url==card->primaryUrl))return Command{"torrent-pkg",card->digest,card->id,firmware};
             if(!card->choices.empty())return Command{"torrent-pkg",card->digest,card->choices[card->choice].url};
             return Command{"torrent-pkg",card->digest};
@@ -552,6 +556,7 @@ S UiModel::actions()const{
  if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
+    if(card->directPkg()&&!cardJob())return "Крест - PKG по HTTPS   Квадрат - сохранить .torrent   Треугольник - через .torrent";
     S action=cardJob()?"Крест - к загрузке":card->hasTorrent()?"Крест - загрузка PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":"Крест - скачать";
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
