@@ -44,6 +44,7 @@ struct SpaceInfo {
     const char* stage="space-data";
     uint64_t total=0;
     int pathCode=0;
+    int userPathCode=0;
 };
 SpaceInfo blockSpace(uint64_t unit,uint64_t total,uint64_t freeBlocks,int64_t available);
 SpaceInfo querySpace(const fs::path& path);

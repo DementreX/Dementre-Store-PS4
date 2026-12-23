@@ -406,6 +406,7 @@ int main(int argc,char** argv){try{
         disk=platform::storage::spaceLabel(info);
         log.event(info.stage,info.code);
         if(info.pathCode)log.event("space-path-code",info.pathCode);
+        if(info.userPathCode)log.event("space-user-code",info.userPathCode);
         if(info.available){
             log.event("free-mib",int(*info.available>>20));
             log.event("space-total-mib",int(info.total>>20));

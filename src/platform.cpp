@@ -293,21 +293,24 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
     if(info.available||path!="/data/DementreStore/preview")return info;
     if(step)step("space-user-path");
     const auto volume=querySpace("/user");
+    int userPathCode=volume.code;
     if(volume.available){
         auto value=userPartitionSpace(*volume.available,volume.total);
         if(value.available){
             value.stage="space-user-path";value.pathCode=info.code;
             return value;
         }
+        userPathCode=value.code;
     }
     static const PartitionQuery api(step);
-    if(!api.call)return {{},api.code,api.stage,0,info.code};
+    if(!api.call)return {{},api.code,api.stage,0,info.code,userPathCode};
     if(step)step("space-call");
     uint64_t available=UINT64_MAX,total=UINT64_MAX;
     int rc=api.call(&available,&total);
-    if(rc)return {{},rc,"space-call",0,info.code};
+    if(rc)return {{},rc,"space-call",0,info.code,userPathCode};
     auto value=userPartitionSpace(available,total);
     value.pathCode=info.code;
+    value.userPathCode=userPathCode;
     return value;
 #else
     (void)step;
@@ -316,8 +319,8 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step){
 }
 std::string spaceLabel(const SpaceInfo& info){
     if(!info.available){
-        if(info.code==EPERM||info.pathCode==EPERM)return "Диск  нет доступа";
-        return info.code?"Диск  ошибка "+std::to_string(info.code):"Диск  проверка";
+        // A denied statistics query says nothing about write access.
+        return info.code||info.pathCode||info.userPathCode?"Свободно  нет данных":"Свободно  проверка";
     }
     const uint64_t bytes=*info.available;
     std::string_view stage=info.stage;

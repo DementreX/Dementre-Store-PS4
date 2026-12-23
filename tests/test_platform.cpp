@@ -79,7 +79,9 @@ int main(){
     check(!io::userPartitionSpace(1,0).available&&!io::userPartitionSpace(UINT64_MAX,UINT64_MAX).available);
     check(!io::userPartitionSpace(401ULL<<30,400ULL<<30).available);
     check(!io::userPartitionSpace(0,400ULL<<20).available);
-    check(io::spaceLabel({{},EPERM})=="Диск  нет доступа");
+    check(io::spaceLabel({{},EPERM})=="Свободно  нет данных");
+    check(io::spaceLabel({{},ENOENT,"space-module",0,EPERM,EACCES})=="Свободно  нет данных");
+    check(io::spaceLabel({0,0,"space-user",400ULL<<30,EPERM,EACCES})=="Свободно на PS4  0 МиБ");
     auto missing=io::querySpace(root/"missing");
     check(!missing.available&&missing.code!=0&&std::string(missing.stage)=="space-stat");
     check(io::blockSpace(4096,1024,24,11).available==45056);
