@@ -10,6 +10,11 @@
 #include <orbis/Sysmodule.h>
 #include <orbis/Ssl.h>
 #include <orbis/Http.h>
+// OpenOrbis 0.5.3 exports both functions but declares them as void().
+// Use typed symbol aliases, not calls through the SDK placeholders.
+// Signatures and runtime checks are documented in docs/NATIVE-API.md.
+extern "C" int32_t orbisSetRedirect(int32_t,int32_t) __asm__("sceHttpSetAutoRedirect");
+extern "C" int32_t orbisSetReceiveTimeout(int32_t,uint32_t) __asm__("sceHttpSetRecvTimeOut");
 #endif
 
 namespace dementre::platform::http {
@@ -203,19 +208,27 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
         if(step)step("http_connect");
         r->conn=checked(sceHttpCreateConnectionWithURL(r->tmpl,target.c_str(),false),"HTTPS connect");
         r->req=checked(sceHttpCreateRequestWithURL(r->conn,ORBIS_METHOD_GET,target.c_str(),0),"HTTPS request");
-        // Only use the typed getters in SDK 0.5.3. Never guess a setter ABI.
-        // Custom feeds and release assets require manual redirect control.
+        // Consult and set the request, never mutate the shared HTTP context.
         if(!fixed){
-            int32_t automatic=1;
-            if(sceHttpGetAutoRedirect(r->req,&automatic)<0||automatic){
+            if(step)step("http_redirect");
+            if(!manualRedirects(r->req,sceHttpGetAutoRedirect,orbisSetRedirect)){
+                if(step)step("http_redirect_denied");
                 if(!hop)return {};
                 throw std::runtime_error("Нет контроля перенаправлений HTTPS");
             }
+            if(step)step("http_manual");
         }
-        // Timeout APIs are typed for microseconds. The SDK has no typed receive setter.
+        // All timeout values are in microseconds.
         checked(sceHttpSetResolveTimeOut(r->req,8000000),"DNS timeout");
         checked(sceHttpSetConnectTimeOut(r->req,12000000),"Connect timeout");
         checked(sceHttpSetSendTimeOut(r->req,12000000),"Send timeout");
+        if(orbisSetReceiveTimeout(r->req,15000000)<0){
+            if(step)step("http_timeout_denied");
+            if(!fixed){
+                if(!hop)return {};
+                throw std::runtime_error("Не удалось задать тайм-аут чтения HTTPS");
+            }
+        }
         if(rest)checked(sceHttpAddRequestHeader(r->req,"Accept-Encoding","identity",0),"HTTP encoding");
         if(rest)checked(sceHttpAddRequestHeader(r->req,"Accept","application/vnd.github+json",0),"HTTP Accept");
         if(!etag.empty())checked(sceHttpAddRequestHeader(r->req,"If-None-Match",etag.c_str(),0),"ETag");

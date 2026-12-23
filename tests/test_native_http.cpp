@@ -42,6 +42,20 @@ struct Stream : http::Response {
     }
 };
 int main(){
+    {
+        int32_t automatic=1;
+        int sets=0;
+        auto read=[&](int32_t id,int32_t* value){check(id==7);*value=automatic;return 0;};
+        auto disable=[&](int32_t id,int32_t value){check(id==7&&value==0);++sets;automatic=value;return 0;};
+        check(http::manualRedirects(7,read,disable)&&sets==1&&!automatic);
+        check(http::manualRedirects(7,read,disable)&&sets==1);
+        automatic=1;
+        check(!http::manualRedirects(7,read,[](int,int){return 0;}));
+        check(!http::manualRedirects(7,read,[](int,int){return -1;}));
+        check(!http::manualRedirects(7,[](int,int32_t*){return -1;},disable)&&sets==1);
+        auto once=[](int,int32_t* flag){*flag=1;return 0;};
+        check(!http::manualRedirects(7,once,disable));
+    }
     const std::string torrent="https://love-games1.net/_ld/194/19458_-PS4-The_Exit_8.torrent";
     check(http::isCatalogTorrent(torrent));
     const std::string counter="https://love-games1.net/load/0-0-0-19458-20";

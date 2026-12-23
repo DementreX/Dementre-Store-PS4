@@ -23,6 +23,17 @@ bool isCatalogReference(std::string_view url);
 bool isCatalogTorrent(std::string_view url);
 bool isReleaseFile(std::string_view url);
 bool isAssetRedirect(std::string_view url);
+// A GET is allowed only after the request itself reports that automatic
+// redirects are off. Setter success by itself is insufficient.
+template<class Get,class Set>
+bool manualRedirects(int32_t request,Get get,Set set){
+    int32_t automatic=1;
+    if(get(request,&automatic)<0)return false;
+    if(!automatic)return true;
+    if(set(request,0)<0)return false;
+    automatic=1;
+    return get(request,&automatic)>=0&&automatic==0;
+}
 struct Response {
     int status=0;
     Headers headers;

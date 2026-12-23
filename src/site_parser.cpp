@@ -280,6 +280,21 @@ std::vector<GameMetadata> parseProject(const S& data){
     return out;
 }
 enum class Document { Metadata, Poster, Torrent };
+static const char* transferError(int value){
+    switch(value){
+    case CURLE_COULDNT_RESOLVE_HOST:return "Ошибка DNS источника";
+    case CURLE_COULDNT_CONNECT:return "Нет соединения с источником";
+    case CURLE_OPERATION_TIMEDOUT:return "Истекло время ожидания источника";
+    case CURLE_PEER_FAILED_VERIFICATION:return "Не подтверждён TLS сертификат источника";
+    case CURLE_SSL_CACERT_BADFILE:return "Не удалось прочитать сертификаты TLS";
+    case CURLE_SSL_CONNECT_ERROR:return "Не удалось установить соединение TLS";
+    case CURLE_WRITE_ERROR:return "Слишком большой ответ или ошибка записи";
+    case CURLE_ABORTED_BY_CALLBACK:return "Запрос отменён";
+    default:return "Ошибка загрузки данных источника";
+    }
+}
+DocumentTransferError::DocumentTransferError(int value)
+    :std::runtime_error(S(transferError(value))+"  CURL "+std::to_string(value)),code(value){}
 static bool torrentType(const S& header){
     auto type=header.substr(0,header.find(';'));
     return type=="application/x-bittorrent"||type=="application/octet-stream"||type=="text/plain";
@@ -299,6 +314,7 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
     if(reference||(kind==Document::Torrent&&dementre::platform::http::isCatalogTorrent(location))){
         if(auto r=dementre::platform::http::open(location,{},0,step)){
             if(reference&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
+                if(step)step("torrent-redirect");
                 auto dest=torrentRedirect(r->headers.location);
                 r.reset();
                 return fetchDocument(dest,"",kind,step,cancel);
@@ -354,13 +370,15 @@ static SourceResponse fetchDocument(const S& location,const S& etag,Document kin
         curl_easy_setopt(c.get(),CURLOPT_XFERINFODATA,cancel);
     }
     auto rc=curl_easy_perform(c.get());
-    if(rc!=CURLE_OK)throw std::runtime_error(curl_easy_strerror(rc));
+    if(rc!=CURLE_OK)throw DocumentTransferError(rc);
     long status=0;curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
     if(reference&&(status==301||status==302||status==303||status==307||status==308)){
+        if(step)step("torrent-redirect");
         char* dest=nullptr;
         curl_easy_getinfo(c.get(),CURLINFO_REDIRECT_URL,&dest);
         return fetchDocument(torrentRedirect(dest?dest:""),"",kind,step,cancel);
     }
+    if(kind==Document::Torrent&&status!=200)throw dementre::platform::NativeError("Торрент HTTP",int(status));
     if(status==304&&!etag.empty()){doc.unchanged=true;return doc;}
     check(status!=403&&status!=429,"Лимит запросов или отказ в доступе");
     check(status==200,"Сервер не вернул данные");

@@ -20,6 +20,10 @@ struct SourceResponse {
 SourceResponse fetch_metadata(const std::string& location,const std::string& etag,const std::atomic<bool>* cancel=nullptr);
 
 std::string fetchPoster(const std::string& url);
+struct DocumentTransferError : std::runtime_error {
+    int code;
+    explicit DocumentTransferError(int value);
+};
 
 #include <functional>
 using PageReader=std::function<std::string(const std::string&)>;

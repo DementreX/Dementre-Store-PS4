@@ -697,6 +697,9 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
             bytes=fetchTorrent(location,[progress](const char* stage){
                 if(progress){progress->checkCancel();progress->trace(stage);}
             },progress?&progress->cancel:nullptr);
+        }catch(const DocumentTransferError& e){
+            if(progress)progress->trace("curl-code",e.code);
+            throw;
         }catch(const dementre::platform::NativeError& e){
             if(progress)progress->trace("http-code",e.code);
             throw;
