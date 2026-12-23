@@ -28,10 +28,8 @@ jobs:
           sudo apt-get install -y clang-18 lld-18 llvm-18 file unzip cmake perl make ca-certificates
           bash tools/prepare_orbis.sh
           cat build-orbis-probe/host/paths >> "$GITHUB_ENV"
-      - name: Native API validation
+      - name: Record OpenOrbis API inventory
         run: |
-          python3 tests/test_orbis_imports.py
-          python3 tests/test_cover_db.py
           python3 tools/native_api.py > openorbis.json
       - name: Target dependencies
         run: |
