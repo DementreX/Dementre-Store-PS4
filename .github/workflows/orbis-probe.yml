@@ -47,6 +47,16 @@ jobs:
           cd build-orbis-probe/package
           sha256sum -c SHA256SUMS
         shell: bash
+      - name: Prepare unsigned manifest for offline signing
+        run: |
+          python3 tools/sign_update.py --prepare-only --version "$(cat build-orbis-probe/store/version.txt)" \
+            --min-fw 12.00 --pkg build-orbis-probe/package/Dementre-Store-PS4.pkg \
+            --out build-orbis-probe/unsigned
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-manifest-${{ github.sha }}
+          path: build-orbis-probe/unsigned/dementre-update.json
+          if-no-files-found: error
       - name: Validate isolated read-only system probe
         shell: bash
         run: |

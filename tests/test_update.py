@@ -39,7 +39,21 @@ with tempfile.TemporaryDirectory() as t:
     pkg.write_bytes(payload)
     out=p/'release-metadata'
     script=pathlib.Path(__file__).resolve().parents[1]/'tools'/'sign_update.py'
-    subprocess.run([sys.executable,str(script),'--pkg',str(pkg),'--version',newer,'--min-fw','5.05','--key',str(key),'--out',str(out)],check=True)
+    signing=[sys.executable,script,'--pkg',pkg,'--version',newer,'--min-fw','5.05']
+    draft=p/'draft'
+    subprocess.run(signing+['--prepare-only','--out',draft],check=True)
+    assert not (draft/'dementre-update.sig').exists()
+    subprocess.run(signing+['--key',key,'--trust',pub,'--out',out],check=True)
+    assert (draft/'dementre-update.json').read_bytes()==(out/'dementre-update.json').read_bytes()
+    detached=['--signature',out/'dementre-update.sig']
+    verified=p/'offline'
+    subprocess.run(signing+detached+['--trust',pub,'--out',verified],check=True)
+    for name in ['dementre-update.json','dementre-update.sig']:
+        assert (verified/name).read_bytes()==(out/name).read_bytes()
+    for args in [detached, ['--key',key], detached+['--trust',pub,'--changes','changed']]:
+        bad=p/'rejected'
+        assert subprocess.run(signing+args+['--out',bad],capture_output=True).returncode
+        assert not list(bad.glob('dementre-update.*'))
     assert 'Verified package' in run('update-verify','v'+newer,'12.02',str(out/'dementre-update.json'),str(out/'dementre-update.sig'),str(pkg))
     wrong=payload.replace(b'DMTR00700',b'DMTR00600')
     pkg.write_bytes(wrong)
