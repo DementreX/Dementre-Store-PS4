@@ -272,6 +272,22 @@ std::vector<Row> UiModel::rows() const {
 void UiModel::replace(Snapshot next){
     data=std::move(next);auto count=rows().size();selected=count?std::min(selected,count-1):0;
 }
+bool UiModel::apply(ViewChanges changes){
+    if(changes.catalog){
+        data=std::move(*changes.catalog);
+        return true;
+    }
+    if(changes.jobs)data.jobs=std::move(*changes.jobs);
+    if(changes.sources)data.sources=std::move(*changes.sources);
+    if(changes.prefs)data.prefs=*changes.prefs;
+    if(changes.channel)data.channel=std::move(*changes.channel);
+    if(changes.autoCheck)data.autoCheck=*changes.autoCheck;
+    if(changes.autoDownload)data.autoDownload=*changes.autoDownload;
+    return (changes.jobs&&(tab==Tab::Queue||tab==Tab::Home))||
+           (changes.sources&&(tab==Tab::Sources||tab==Tab::Home))||
+           ((changes.prefs||changes.channel||changes.autoCheck||changes.autoDownload)&&
+            (tab==Tab::Settings||logs));
+}
 void UiModel::finish(Result r){
     busy=false;
     if(r.message=="Completed")r.message="Готово";

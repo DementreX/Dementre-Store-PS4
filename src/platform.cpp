@@ -265,12 +265,18 @@ bool Writer::write(const char* data,size_t n) noexcept {
     return true;
 }
 uint64_t size(const fs::path& p) {return File(p,O_RDONLY).length(p);}
-std::string read(const fs::path& p,size_t limit) {
+size_t readInto(const fs::path& p,size_t limit,const std::function<char*(size_t)>& allocate){
     File f(p,O_RDONLY);
     auto n=f.length(p);
     if(n>limit)throw std::runtime_error("file exceeds size limit");
-    std::string data(static_cast<size_t>(n),'\0');
-    f.readExact(p,data.data(),data.size());
+    auto* data=allocate(static_cast<size_t>(n));
+    if(n&&!data)throw std::bad_alloc();
+    f.readExact(p,data,static_cast<size_t>(n));
+    return static_cast<size_t>(n);
+}
+std::string read(const fs::path& p,size_t limit) {
+    std::string data;
+    readInto(p,limit,[&](size_t n){data.resize(n);return data.data();});
     return data;
 }
 void copyNew(const fs::path& source,const fs::path& dest,uint64_t expected) {

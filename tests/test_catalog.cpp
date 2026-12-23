@@ -69,6 +69,46 @@ int main(int argc,char** argv){
     check(!command(path,{"torrent-pkg",sha,url+"?other"}).ok);
     check(!command(path,{"torrent-file",sha,url+".other"}).ok);
     check(snapshot(path).jobs.empty()&&!fs::exists(path/"torrents"));
+    // Keep a full catalog and a card on screen while the worker handles
+    // the same commands as the console. No network or user files required.
+    {
+        ViewChanges change;
+        Transfer task;
+        const auto* index=model.data.search.get();
+        const auto* cards=model.data.discovered.data();
+        auto run=[&](Command args,bool ok=true){
+            task.reset();
+            auto result=command(path,args,&task,&change);
+            check(result.ok==ok&&!change.catalog);
+            model.apply(std::move(change));
+            check(model.data.search.get()==index&&model.data.discovered.data()==cards);
+        };
+        run({"update-check","12.00"},false); // no provisioned key in this test
+        run({"update-stage","12.00"},false);
+        run({"update-toggle"});check(model.data.autoCheck);
+        run({"update-toggle"});check(!model.data.autoCheck);
+        run({"update-channel"});check(model.data.channel=="alpha");
+        run({"settings","log_level"});check(model.data.prefs.logLevel==2);
+        check(model.card&&model.card->title=="The Exit 8");
+        const auto& homebrew=data.games.front();
+        fs::create_directory(path/"torrents");
+        fs::copy_file(fs::path(argv[1])/"torrents"/(homebrew.id+".torrent"),
+                      path/"torrents"/(homebrew.digest+".torrent"));
+        run({"torrent-pkg",homebrew.digest,homebrew.id,"12.00"});
+        check(model.data.jobs.size()==1&&model.data.jobs.front().id==homebrew.id);
+        run({"remove",homebrew.id});
+        check(model.data.jobs.empty()&&snapshot(path).jobs.empty());
+        const auto local=path/"local.html";
+        check(command(path,{"source-add","offline","file",local.string()}).ok);
+        run({"source-sync","offline"},false);
+        check(std::any_of(model.data.sources.begin(),model.data.sources.end(),[](auto& source){
+            return source.name=="offline"&&!source.error.empty();
+        }));
+        {std::ofstream f(local);f<<"<div data-game-title='Offline demo'></div>";}
+        check(command(path,{"source-sync","offline"},&task,&change).ok);
+        check(change.catalog&&change.catalog->discovered.size()==data.discovered.size()+1);
+        check(command(path,{"source-remove","offline"}).ok);
+    }
     check(data.prefs.syncMinutes==60&&data.sources.size()==1&&data.sources[0].enabled&&data.sources[0].syncDue);
     unsigned pages=0;
     auto archive=crawlArchiveGames([&](const std::string& url){

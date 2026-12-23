@@ -41,6 +41,7 @@ struct UiModel {
  std::optional<Command> input(Input input,const std::vector<Row>* visible=nullptr);
  std::optional<Command> scheduled(uint32_t now);
  void replace(Snapshot next);
+ bool apply(ViewChanges changes);
  void finish(Result r);
  std::string actions() const;
  std::string letter(size_t i)const;

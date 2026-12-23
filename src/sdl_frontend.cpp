@@ -152,7 +152,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   Свободно "+(m.data.spaceKnown?std::to_string(m.data.available/1048576)+" МиБ":"Н/Д")+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
 }
-struct Work{std::string queued;Result result;std::optional<Snapshot> data;std::vector<ReportRow> tests;};
+struct Work{std::string queued;Result result;ViewChanges changes;std::vector<ReportRow> tests;};
 Work perform(const std::filesystem::path& root,const Command& args,Device device,Transfer* transfer,
              std::atomic<const char*>* probe,Log* log){
  Work w;
@@ -169,7 +169,7 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
             "  Без проверки "+std::to_string(w.tests.size()-passed-failed)+". Отчёт сохранён"};
         return w;
     }
-    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer);
+    w.result=args[0]=="@refresh"?Result{true,"Данные обновлены"}:command(root,args,transfer,&w.changes);
     if(args.front()=="torrent-pkg"&&w.result.ok)w.queued=w.result.queued;
     if(args.front()=="enqueue"&&w.result.ok)w.queued=args.at(1);
     if(!w.result.ok)log->error(w.result.message);
@@ -181,12 +181,19 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
         else if(w.result.message=="One or more tasks failed; see queue or sources")
             w.result.message="Не все источники обновлены";
     }
-    w.data=snapshot(root);
-    log->event("snapshot");
-    log->event("cards",int(w.data->discovered.size()));
-    log->event("queue-size",int(w.data->jobs.size()));
-    log->detail("sources",int(w.data->sources.size()));
-    if(w.data->spaceKnown)log->detail("free-mib",int(w.data->available>>20));
+    if(args[0]=="@refresh"||(args[0]=="restore-db"&&w.result.ok))
+        w.changes.catalog=snapshot(root,transfer);
+    if(auto& data=w.changes.catalog){
+        log->event("snapshot");
+        log->event("cards",int(data->discovered.size()));
+        log->event("queue-size",int(data->jobs.size()));
+        log->detail("sources",int(data->sources.size()));
+        if(data->spaceKnown)log->detail("free-mib",int(data->available>>20));
+    }else{
+        log->event("catalog-kept");
+        if(w.changes.jobs)log->event("queue-size",int(w.changes.jobs->size()));
+        if(w.changes.sources)log->event("sources",int(w.changes.sources->size()));
+    }
  }catch(const std::exception& e){log->error(e.what());w.result={false,e.what()};}
  return w;
 }
@@ -331,9 +338,11 @@ int main(int argc,char** argv){try{
   if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
   if(work.ready()){
     try{
-        auto w=work.get();dirty=true;
-        if(w.data){m.replace(std::move(*w.data));log.setLevel(m.data.prefs.logLevel);}
+        auto w=work.get();
+        dirty=m.apply(std::move(w.changes));
+        log.setLevel(m.data.prefs.logLevel);
         if(!w.tests.empty()){
+            dirty=true;
             m.report=std::move(w.tests);
             if(m.tab==Tab::Diagnostics&&!m.logs)m.selected=m.rows().size()-m.report.size();
         }
@@ -343,7 +352,7 @@ int main(int argc,char** argv){try{
         log.event("elapsed-ms",int(SDL_GetTicks()-started));
         if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result));
-        if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);
+        if(!close_requested&&!w.queued.empty()){m.open(Tab::Queue);dirty=true;
             for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==w.queued)m.selected=i;
             start({"fetch",w.queued});
         }
@@ -405,8 +414,9 @@ int main(int argc,char** argv){try{
         const auto section=m.tab;
         bool card=bool(m.card),keyboard=m.keyboard,filters=m.filters;
         auto a=m.input(static_cast<Input>(i),dirty?nullptr:&visibleRows);
-        // Vertical movement changes only the cursor. Keep the existing rows.
-        if(i!=2&&i!=3&&i!=8&&i!=9)dirty=true;
+        // A card is an overlay on the same list. Never build thousands of
+        // rows in parallel with starting a download from that card.
+        if(m.tab!=section||(!card&&!m.card&&i!=2&&i!=3&&i!=8&&i!=9&&!a))dirty=true;
         if(m.menu)log.detail("menu",int(*m.menu));
         if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
         if(!keyboard&&m.keyboard&&!m.editingRepo)log.event("search-open");
@@ -422,7 +432,11 @@ int main(int argc,char** argv){try{
     }
   }
   m.logActive=log.active();
-  if(dirty){visibleRows=m.rows();dirty=false;}
+  if(dirty){
+      visibleRows=m.rows();
+      m.selected=visibleRows.empty()?0:std::min(m.selected,visibleRows.size()-1);
+      dirty=false;
+  }
   poster.update(s.r,m.card?m.card->cover:"",&log);
   if(posterPending!=poster.loading()){
       posterPending=poster.loading();

@@ -62,6 +62,8 @@ public:
 uint64_t size(const fs::path& path);
 void copyNew(const fs::path& source,const fs::path& dest,uint64_t expected);
 std::string read(const fs::path& path, size_t limit);
+// Allocate once after checking the length on the open descriptor.
+size_t readInto(const fs::path& path,size_t limit,const std::function<char*(size_t)>& allocate);
 void replace(const fs::path& path, const char* bytes, size_t length);
 inline void replace(const fs::path& path, const std::string& data) { replace(path,data.data(),data.size()); }
 }

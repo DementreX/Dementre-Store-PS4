@@ -3,6 +3,7 @@
 #include "transfer.hpp"
 #include "search.hpp"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 namespace dementre {
@@ -24,9 +25,20 @@ struct Inventory {
 };
 struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
 struct Result {bool ok=false; std::string message,queued{};};
+// Produced by the worker from the same committed database as the command.
+// Empty means the visible model, including its FTS index, is still current.
+struct ViewChanges {
+    std::optional<Snapshot> catalog;
+    std::optional<std::vector<Job>> jobs;
+    std::optional<std::vector<Source>> sources;
+    std::optional<Preferences> prefs;
+    std::optional<std::string> channel;
+    std::optional<bool> autoCheck,autoDownload;
+};
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);
-Snapshot snapshot(const std::filesystem::path& root);
-Result command(const std::filesystem::path& root,const std::vector<std::string>& args,Transfer* transfer=nullptr);
+Snapshot snapshot(const std::filesystem::path& root,Transfer* transfer=nullptr);
+Result command(const std::filesystem::path& root,const std::vector<std::string>& args,Transfer* transfer=nullptr,
+               ViewChanges* changes=nullptr);
 int cli(int argc,char** argv);
 }

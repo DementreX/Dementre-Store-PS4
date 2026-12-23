@@ -51,6 +51,7 @@ struct DB {
  sqlite3* p=nullptr;
  fs::path file;
  bool image=false;
+ bool catalogWritten=false;
  explicit DB(const fs::path& path,const S* snapshot=nullptr):file(path) {
 #ifdef DEMENTRE_ORBIS
     image=true;
@@ -66,14 +67,18 @@ struct DB {
         if(image&&(snapshot||io::exists(file))){
             for(auto ext:{"-wal","-shm","-journal"})
                 require(!io::exists(file.string()+ext),"SQLite: требуется восстановление журнала");
-            const S fileBytes=snapshot?S():io::read(file,32*1024*1024);
-            const S& bytes=snapshot?*snapshot:fileBytes;
-            require(bytes.size()>=100&&std::memcmp(bytes.data(),"SQLite format 3",16)==0,
+            std::unique_ptr<unsigned char,decltype(&sqlite3_free)> mem(nullptr,sqlite3_free);
+            auto allocate=[&](size_t size){
+                mem.reset(static_cast<unsigned char*>(sqlite3_malloc64(size)));
+                if(size&&!mem)throw std::bad_alloc();
+                return reinterpret_cast<char*>(mem.get());
+            };
+            const auto size=snapshot?snapshot->size():io::readInto(file,32*1024*1024,allocate);
+            if(snapshot&&size)std::memcpy(allocate(size),snapshot->data(),size);
+            require(size>=100&&std::memcmp(mem.get(),"SQLite format 3",16)==0,
                     "SQLite: повреждён заголовок, файл сохранён");
-            auto* mem=static_cast<unsigned char*>(sqlite3_malloc64(bytes.size()));
-            if(!mem)throw std::bad_alloc();
-            std::memcpy(mem,bytes.data(),bytes.size());
-            rc=sqlite3_deserialize(p,"main",mem,bytes.size(),bytes.size(),
+            // With FREEONCLOSE, SQLite also owns the buffer on failure.
+            rc=sqlite3_deserialize(p,"main",mem.release(),size,size,
                                    SQLITE_DESERIALIZE_FREEONCLOSE|SQLITE_DESERIALIZE_RESIZEABLE);
             if(rc!=SQLITE_OK)throw SqliteError(rc,sqlite3_errmsg(p));
         }
@@ -85,10 +90,16 @@ struct DB {
     if(!image)return;
     require(sqlite3_get_autocommit(p),"SQLite: незавершённая транзакция");
     sqlite3_int64 bytes=0;
-    std::unique_ptr<unsigned char,decltype(&sqlite3_free)> data(sqlite3_serialize(p,"main",&bytes,0),sqlite3_free);
+    // A deserialized image is contiguous. Borrow it until the next DB write.
+    auto* data=sqlite3_serialize(p,"main",&bytes,SQLITE_SERIALIZE_NOCOPY);
+    std::unique_ptr<unsigned char,decltype(&sqlite3_free)> copy(nullptr,sqlite3_free);
+    if(!data){
+        copy.reset(sqlite3_serialize(p,"main",&bytes,0));
+        data=copy.get();
+    }
     require(data&&bytes>=100&&bytes<=32*1024*1024,"SQLite: недопустимый размер");
     if(io::exists(file))io::replace(file.string()+".bak",io::read(file,32*1024*1024));
-    io::replace(file,reinterpret_cast<const char*>(data.get()),bytes);
+    io::replace(file,reinterpret_cast<const char*>(data),bytes);
  }
  void exec(const char* q){char* e=nullptr; int rc=sqlite3_exec(p,q,nullptr,nullptr,&e);if(rc!=SQLITE_OK){S msg=e?e:"SQL error";sqlite3_free(e);throw SqliteError(rc,msg);}}};
 struct St{sqlite3_stmt* p=nullptr;DB& db;St(DB& d,const char* q):db(d){int rc=sqlite3_prepare_v2(d.p,q,-1,&p,nullptr);if(rc!=SQLITE_OK){S msg=sqlite3_errmsg(d.p);sqlite3_finalize(p);throw SqliteError(rc,msg);}}~St(){sqlite3_finalize(p);}void set(int i,const S& s){require(sqlite3_bind_text(p,i,s.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"bind");}void set(int i,int64_t n){require(sqlite3_bind_int64(p,i,n)==SQLITE_OK,"bind");}bool step(){int r=sqlite3_step(p);if(r!=SQLITE_ROW&&r!=SQLITE_DONE)throw SqliteError(r,sqlite3_errmsg(db.p));return r==SQLITE_ROW;}S str(int i){auto v=sqlite3_column_text(p,i);return v?reinterpret_cast<const char*>(v):"";}int64_t num(int i){return sqlite3_column_int64(p,i);}};
@@ -316,6 +327,7 @@ static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
     d.exec("COMMIT");
+    d.catalogWritten=true;
  }catch(...){d.exec("ROLLBACK");throw;}
  std::cout<<"Metadata records: "<<entries.size()<<"; download queue unchanged.\n";
 }
@@ -328,9 +340,12 @@ static void list_discovered(DB& d,const S& query){discovered_schema(d);St s(d,"S
 #ifdef DEMENTRE_ORBIS
 // One native process. The SDK's flock shim is not a usable cross-thread lock.
 struct StoreLock {
- inline static std::mutex writer;
- std::lock_guard<std::mutex> guard;
- explicit StoreLock(const fs::path&):guard(writer){}
+ inline static std::atomic_flag writer=ATOMIC_FLAG_INIT;
+ explicit StoreLock(const fs::path&){
+    if(writer.test_and_set(std::memory_order_acquire))throw std::runtime_error("База занята. Повторите запрос");
+ }
+ StoreLock(const StoreLock&)=delete;
+ ~StoreLock(){writer.clear(std::memory_order_release);}
 };
 #else
 struct StoreLock {
@@ -635,6 +650,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     source_add(d,name,"crawl",a[1]);
  }
  else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
+    if(progress)progress->trace("torrent-lookup");
     const bool reference=n==3&&platform::http::isCatalogReference(a[2])&&a[1].empty();
     require(reference||match(a[1],"[0-9a-f]{64}"),"Неверный идентификатор торрента");
     S digest=a[1];
@@ -650,6 +666,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     require(q.step(),"Раздача недоступна");
     if(reference)require(q.num(3),"Неизвестная ссылка на раздачу");
     if(q.num(3))require(reference||platform::http::isCatalogTorrent(q.str(0)),"Недопустимый адрес .torrent");
+    if(progress)progress->trace("torrent-cache");
     auto dir=root/"torrents";io::directory(dir);
     auto path=dir/(digest+".torrent");
     if(reference||!io::exists(path)||sha256(path)!=digest){
@@ -735,26 +752,83 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else throw std::runtime_error("invalid command or arguments");
  return 0;
 }
-Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress){
- try{io::directory(root);StoreLock lock(root);
- if(args.size()==1&&args[0]=="restore-db"){
+static Snapshot readCatalog(DB& db,const fs::path& root,Transfer* progress);
+static std::vector<Job> readJobs(DB& d,const fs::path& root);
+static std::vector<Source> readSources(DB& d,unsigned minutes);
+static void collectChanges(DB& d,const fs::path& root,const S& cmd,ViewChanges& view,Transfer* progress){
+ // A failed sync can still commit earlier sources. Source errors and HTTP 304
+ // only change bookkeeping. Never rebuild all cards for these cases.
+ if(d.catalogWritten||cmd=="import"||cmd=="import-signed"||cmd=="source-remove"||
+    cmd=="source-enable"||cmd=="source-priority"||cmd=="source-config"||
+    cmd=="source-import"||cmd=="source-add"||cmd=="github-source"||cmd=="crawl-source"){
+    if(progress&&progress->sync!=SyncPhase::Idle)progress->sync=SyncPhase::Refresh;
+    view.catalog=readCatalog(d,root,progress);
+ }else if(cmd=="source-sync"||cmd=="settings"){
+    auto prefs=preferences(d);
+    if(cmd=="settings")view.prefs=prefs;
+    view.sources=readSources(d,prefs.syncMinutes);
+ }else if(cmd=="enqueue"||cmd=="torrent-pkg"||cmd=="remove"||cmd=="recover"||cmd=="fetch"||cmd=="fetch-all"){
+    view.jobs=readJobs(d,root);
+ }
+}
+Result command(const fs::path& root,const std::vector<S>& args,Transfer* progress,ViewChanges* changes){
+ try{
+ if(changes)*changes={};
+ require(!args.empty(),"missing command");
+ const auto& cmd=args[0];
+ if(progress)progress->trace("store-dir");
+ io::directory(root);
+ if(progress)progress->trace("store-lock");
+ StoreLock lock(root);
+ if(args.size()==1&&cmd=="restore-db"){
     restore_db(root);
     return {true,"Копия восстановлена. Проверьте очередь"};
  }
- if(args.size()==1&&args[0]=="update-channel"){
+ if(args.size()==1&&cmd=="update-channel"){
     auto current=update_channel(root);
     S next=current=="stable"?"alpha":current=="alpha"?"beta":"stable";
-    io::replace(root/"updates.channel",next);return {true,"Канал "+next};
+    io::replace(root/"updates.channel",next);
+    if(changes)changes->channel=next;
+    return {true,"Канал "+next};
  }
- if(args.size()==1&&(args[0]=="update-toggle"||args[0]=="update-auto-download")){
- bool check=args[0]=="update-toggle";auto p=root/(check?"updates.enabled":"updates.auto-download");
- if(io::exists(p)){io::size(p);require(fs::remove(p),"Cannot remove update setting");return {true,check?"Автопроверка отключена":"Автозагрузка отключена"};}
- io::replace(p,"1\n");return {true,check?"Автопроверка включена":"Автозагрузка включена"};}
- if(args.size()==2&&args[0]=="update-export")return export_update(root,args[1]);
- if(args.size()==2&&(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")){auto r=github_update(root,args[1],args[0]!="update-check",args[0]=="update-stage",progress);if(r.ok)std::cout<<r.message<<'\n';return r;}
- if((args.size()==5||args.size()==6)&&args[0]=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
- DB d(root/"store.db");migrate(d);int rc;S queued;try{rc=dispatch(d,root,args,progress,queued);}catch(...){if(sqlite3_get_autocommit(d.p)&&sqlite3_total_changes(d.p))d.save();throw;}if(sqlite3_total_changes(d.p)){if(progress)progress->trace("db-save");d.save();}if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};if(rc==0&&args[0]=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};if(rc==0&&args[0]=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};if(rc==0&&args[0]=="settings")return {true,"Настройки сохранены"};if(rc==0&&args[0]=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};}
- catch(const std::exception& e){return {false,e.what()};}
+ if(args.size()==1&&(cmd=="update-toggle"||cmd=="update-auto-download")){
+    bool check=cmd=="update-toggle";
+    auto path=root/(check?"updates.enabled":"updates.auto-download");
+    bool enable=!io::exists(path);
+    if(enable)io::replace(path,"1\n");
+    else{io::size(path);require(fs::remove(path),"Cannot remove update setting");}
+    if(changes)(check?changes->autoCheck:changes->autoDownload)=enable;
+    return {true,S(check?"Автопроверка ":"Автозагрузка ")+(enable?"включена":"отключена")};
+ }
+ if(args.size()==2&&cmd=="update-export")return export_update(root,args[1]);
+ if(args.size()==2&&(cmd=="update-check"||cmd=="update-stage"||cmd=="update-auto-stage")){
+    auto r=github_update(root,args[1],cmd!="update-check",cmd=="update-stage",progress);
+    if(r.ok&&!changes)std::cout<<r.message<<'\n';
+    return r;
+ }
+ if((args.size()==5||args.size()==6)&&cmd=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
+ if(progress)progress->trace("db-open");
+ DB d(root/"store.db");
+ if(progress)progress->trace("db-check");
+ migrate(d);
+ if(progress)progress->trace("db-ready");
+ auto persist=[&]{
+    if(!sqlite3_get_autocommit(d.p)||!sqlite3_total_changes(d.p))return;
+    if(progress)progress->trace("db-save");
+    d.save();
+    if(changes)collectChanges(d,root,cmd,*changes,progress);
+ };
+ int rc;S queued;
+ try{rc=dispatch(d,root,args,progress,queued);}
+ catch(...){persist();throw;}
+ persist();
+ if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};
+ if(rc==0&&cmd=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};
+ if(rc==0&&cmd=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};
+ if(rc==0&&cmd=="settings")return {true,"Настройки сохранены"};
+ if(rc==0&&cmd=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};
+ return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};
+ }catch(const std::exception& e){return {false,e.what()};}
 }
 Result bootstrap(const fs::path& root,const fs::path& resources) {
  try {
@@ -822,20 +896,8 @@ static Inventory readInventory(const fs::path& root){
     }catch(const std::exception&){out={};out.status="FAIL";}
     return out;
 }
-Snapshot snapshot(const fs::path& root){
- io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);Snapshot v;v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
- {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
-    bool builtin=s.str(7)=="builtin";
-    v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});
- }}
- {St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest,item_key "
-    "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
-    "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step()){v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
-    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15),{}});
-    St opts(d,"SELECT url,digest,label FROM torrent_choices WHERE source=? AND item_key=? ORDER BY rowid");
-    opts.set(1,s.str(4));opts.set(2,s.str(16));
-    while(opts.step())v.discovered.back().choices.push_back({opts.str(0),opts.str(1),opts.str(2)});
- }}
+static std::vector<Job> readJobs(DB& d,const fs::path& root){
+ std::vector<Job> result;
  {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size,items.uri FROM queue JOIN items USING(id) ORDER BY queue.rowid");
   while(s.step()){
     Job job{s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)};
@@ -850,11 +912,41 @@ Snapshot snapshot(const fs::path& root){
             else job.error="Некорректный размер частичного файла";
         }catch(const std::exception&){job.error="Не удалось прочитать частичный файл";}
     }
-    v.jobs.push_back(std::move(job));
+    result.push_back(std::move(job));
   }}
- {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled,retry_at<=unixepoch() AND coalesce(unixepoch(last_sync),0)<=unixepoch()-? FROM sources ORDER BY priority DESC,name");s.set(1,int64_t(v.prefs.syncMinutes)*60);while(s.step())v.sources.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0,s.num(6)!=0});}
+ return result;
+}
+static std::vector<Source> readSources(DB& d,unsigned minutes){
+ std::vector<Source> result;
+ {St s(d,"SELECT name,kind,location,last_sync,last_error,enabled,retry_at<=unixepoch() AND coalesce(unixepoch(last_sync),0)<=unixepoch()-? FROM sources ORDER BY priority DESC,name");s.set(1,int64_t(minutes)*60);while(s.step())result.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5)!=0,s.num(6)!=0});}
+ return result;
+}
+static Snapshot readCatalog(DB& d,const fs::path& root,Transfer* progress){
+ if(progress)progress->trace("snapshot-begin");
+ Snapshot v;v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
+ {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
+    bool builtin=s.str(7)=="builtin";
+    v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});
+ }}
+ {St opts(d,"SELECT url,digest,label FROM torrent_choices WHERE source=? AND item_key=? ORDER BY rowid");
+  St s(d,"SELECT title,title_id,version,fw,source,description,cover,category,vr,developer,region,license,original,content_id,package_type,digest,item_key "
+    "FROM discovered AS d WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.location=d.source AND s.enabled=0) "
+    "ORDER BY title,coalesce((SELECT max(priority) FROM sources WHERE location=d.source),0) DESC,source");while(s.step()){v.discovered.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),
+    s.str(7),s.str(8),s.str(9),s.str(10),s.str(11),s.str(12),s.str(13),s.str(14),s.str(15),{}});
+    sqlite3_reset(opts.p);
+    opts.set(1,s.str(4));opts.set(2,s.str(16));
+    while(opts.step())v.discovered.back().choices.push_back({opts.str(0),opts.str(1),opts.str(2)});
+ }}
+ v.jobs=readJobs(d,root);
+ v.sources=readSources(d,v.prefs.syncMinutes);
+ if(progress)progress->trace("snapshot-index",int(v.discovered.size()));
  v.search=std::make_shared<SearchIndex>(v);
+ if(progress)progress->trace("snapshot-space");
  auto free=io::space(root);v.spaceKnown=bool(free);v.available=free.value_or(0);return v;
+}
+Snapshot snapshot(const fs::path& root,Transfer* progress){
+ io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
+ return readCatalog(d,root,progress);
 }
 int cli(int argc,char** argv){
  if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}
