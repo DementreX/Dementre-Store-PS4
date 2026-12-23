@@ -18,10 +18,15 @@ STEPS = {
     "github": {"http_init", "http_template", "http_connect", "http_send", "http_status", "http_read", "http_close"},
     "ca_bundle": {"ca_read", "ca_digest"},
     "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
+    "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-backup", "queue-cleanup"},
+    "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
+    "space": {"space-user-path", "space-list", "space-service", "space-module", "space-call"},
 }
 
 
 STEPS["https"] = STEPS["github"]
+STEPS["torrent"] = STEPS["https"] | {"torrent-read", "http_redirect", "http_manual", "http_redirect_denied",
+                                    "http_timeout_denied", "torrent-redirect", "curl-request", "torrent-parse"}
 
 
 def require(condition, reason):
@@ -66,6 +71,9 @@ def assess(commit, version, digest, report=None, model=None):
     if not re.fullmatch(r"0\.7\.0-alpha\.[1-4]", version):
         expected.remove("tls_ca")
         expected.update(("ca_bundle", "https", "permissions"))
+    alpha = re.fullmatch(r"0\.7\.0-alpha\.(\d+)", version)
+    if not alpha or int(alpha[1]) >= 22:
+        expected.add("queue_launch")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

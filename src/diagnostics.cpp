@@ -76,7 +76,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -94,6 +94,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
+            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-cleanup",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
@@ -323,6 +324,15 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(!code&&(sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=7))code=SQLITE_ERROR;
         sqlite3_finalize(q);sqlite3_close(db);
         r.code=code;r.status=code?"FAIL":"PASS";
+    });
+    run("queue_launch","Запуск загрузки из карточки","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        checkQueueLaunch(directory,step,log);
+        r.status="PASS";
+        r.detail="2834 записи. Задание, пауза и копия проверены без сети";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
     });
     run("catalog","Целостность каталога","FALLBACK",[&](auto& r){
         if(!io::exists(root/"store.db")){r.status="BLOCKED";return;}

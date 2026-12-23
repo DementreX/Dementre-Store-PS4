@@ -23,6 +23,9 @@ struct Transfer {
         if(cancel)throw std::runtime_error("Запрос отменён");
     }
     Log* log=nullptr;
+    // Set before dispatch for an isolated local diagnostic. Never request a
+    // missing descriptor or start a transport in this mode.
+    bool localOnly=false;
     void trace(const char* stage,int value=0)const noexcept {if(log)log->event(stage,value);}
     std::atomic<SyncPhase> sync{SyncPhase::Idle};
     std::atomic<unsigned> requests{0};

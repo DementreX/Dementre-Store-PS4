@@ -31,6 +31,9 @@
 #include <thread>
 #include <chrono>
 #include "platform.hpp"
+#ifdef DEMENTRE_ORBIS
+#include <orbis/libkernel.h>
+#endif
 namespace io=dementre::platform::storage;
 namespace fs=std::filesystem;
 using S=std::string;
@@ -244,6 +247,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
     progress->trace("fetch-paused");
     return;
  }
+ require(!progress||!progress->localOnly,"Передача отключена для локальной проверки");
  if(progress)progress->trace("fetch-path");
  auto dir=root/"packages";io::directory(dir);
  auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
@@ -718,6 +722,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         if(descriptorDigest(bytes)!=digest)bytes.clear();
     }
     if(bytes.empty()){
+        require(!progress||!progress->localOnly,"Нет локального описателя раздачи");
         if(progress)progress->phase(RequestPhase::Descriptor,"torrent-read");
         try{
             bytes=fetchTorrent(location,[progress](const char* stage){
@@ -1041,6 +1046,74 @@ int64_t checkCatalog(const fs::path& root,const platform::Checkpoint& step){
  require(count.step(),"SQLite: нет результата");
  return count.num(0);
 }
+#ifdef DEMENTRE_ORBIS
+void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step,Log* log){
+ // Simulated metadata only. The size below is never allocated on disk.
+ constexpr uint64_t size=1747ull<<20,piece=2ull<<20;
+ const S hashes(((size+piece-1)/piece)*20,'x');
+ const S bytes="d4:infod6:lengthi"+std::to_string(size)+"e4:name9:probe.pkg12:piece lengthi"+
+               std::to_string(piece)+"e6:pieces"+std::to_string(hashes.size())+":"+hashes+"ee";
+ const auto digest=descriptorDigest(bytes);
+ const auto root=directory/("queue-"+std::to_string(sceKernelGetProcessTime()));
+ const auto dbFile=root/"store.db",backup=root/"store.db.bak",cache=root/"torrents";
+ const auto descriptor=cache/(digest+".torrent");
+ step("queue-fixture");
+ const int rc=sceKernelMkdir(root.c_str(),0700);
+ if(rc)throw platform::NativeError("queue-fixture",rc);
+ auto cleanup=[&]{
+     // Never recurse, and never adopt a directory left over from another run.
+     sceKernelUnlink(descriptor.c_str());
+     sceKernelUnlink(dbFile.c_str());
+     sceKernelUnlink(backup.c_str());
+     sceKernelRmdir(cache.c_str());
+     sceKernelRmdir((root/"packages").c_str());
+     return sceKernelRmdir(root.c_str());
+ };
+ try{
+    io::directory(cache);
+    io::replace(descriptor,bytes);
+    {
+        DB fixture(dbFile);
+        migrate(fixture);
+        fixture.exec("INSERT INTO sources(name,location,kind) VALUES('probe','local-probe','crawl');"
+                     "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2834) "
+                     "INSERT INTO discovered(source,item_key,title,description,cover,title_id,version,fw) "
+                     "SELECT 'local-probe',i,'Probe',printf('%0640d',i),'','','','' FROM n");
+        St row(fixture,"INSERT INTO torrent_choices(source,item_key,url,digest,label) "
+                       "VALUES('local-probe','16','https://queue.invalid/probe.torrent',?,'local')");
+        row.set(1,digest);row.step();
+        fixture.save();
+    }
+    step("queue-launch");
+    Transfer local;local.localOnly=true;local.log=log;
+    ViewChanges changes;
+    unsigned notices=0;
+    auto result=command(root,{"torrent-pkg",digest,"https://queue.invalid/probe.torrent"},&local,&changes,
+        [&](const S& id,const std::vector<Job>& jobs){
+            require(++notices==1&&id=="bt-"+digest&&jobs.size()==1&&jobs[0].id==id&&
+                    jobs[0].state=="queued"&&jobs[0].size==size,"queue notice");
+            local.pause=true;
+            step("queue-handoff");
+        });
+    require(result.ok&&notices==1&&local.transport==Transport::None&&
+            changes.jobs&&changes.jobs->size()==1&&changes.jobs->front().state=="paused","queue launch");
+    auto verify=[&](const fs::path& file,const char* expected){
+        DB check(file,nullptr,true);
+        check_database(check);
+        auto jobs=readJobs(check,root);
+        require(jobs.size()==1&&jobs.front().id=="bt-"+digest&&jobs.front().size==size&&
+                jobs.front().state==expected,"queue persistence");
+    };
+    step("queue-reopen");
+    verify(dbFile,"paused");
+    step("queue-backup");
+    verify(backup,"queued");
+    step("queue-cleanup");
+ }catch(...){cleanup();throw;}
+ const int removed=cleanup();
+ if(removed)throw platform::NativeError("queue-cleanup",removed);
+}
+#endif
 int cli(int argc,char** argv){
  if(argc==2&&S(argv[1])=="--version"){std::cout<<"Dementre Store " DEMENTRE_VERSION "\n";return 0;}
  if(argc==2&&S(argv[1])=="--help"){help();return 0;}
