@@ -27,6 +27,13 @@ struct System {
 const System& systemInfo();
 System currentNetwork();
 void resolveGithub();
+#ifdef DEMENTRE_ORBIS
+struct EntropyResult {
+    const char* source=nullptr;
+    int deviceError=0,moduleError=0;
+};
+EntropyResult peerEntropy(uint8_t* out,size_t length,const Checkpoint& step={});
+#endif
 struct NativeError : std::runtime_error {
     int code;
     NativeError(const std::string& stage, int value)

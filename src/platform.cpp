@@ -89,6 +89,71 @@ void resolveGithub(){
 #endif
 }
 
+#ifdef DEMENTRE_ORBIS
+namespace {
+// OpenOrbis 0.5.3 has an untyped Random.h placeholder. Resolve only the
+// named export of the SDK module, using the public ABI in NATIVE-API.md.
+struct RandomModule {
+    using Call=int32_t(*)(uint8_t*,size_t);
+    Call call=nullptr;
+    int error=ENOENT;
+    RandomModule(){
+        const auto load=sceSysmoduleLoadModule(ORBIS_SYSMODULE_RANDOM);
+        std::array<OrbisKernelModule,512> handles{};
+        size_t count=0;
+        auto rc=sceKernelGetModuleList(handles.data(),handles.size(),&count);
+        if(rc<0||count>handles.size()){error=rc<0?rc:EOVERFLOW;return;}
+        if(load<0)error=load;
+        for(size_t i=0;i<count;++i){
+            OrbisKernelModuleInfo info{};
+            info.size=sizeof(info);
+            if(sceKernelGetModuleInfo(handles[i],&info)<0)continue;
+            std::string_view name(info.name,strnlen(info.name,sizeof(info.name)));
+            auto slash=name.rfind('/');
+            if(slash!=name.npos)name.remove_prefix(slash+1);
+            if(name!="libSceRandom"&&name!="libSceRandom.sprx")continue;
+            void* symbol=nullptr;
+            error=sceKernelDlsym(handles[i],"sceRandomGetRandomNumber",&symbol);
+            if(!error&&symbol)call=reinterpret_cast<Call>(symbol);
+            else if(!error)error=ENOENT;
+            return;
+        }
+    }
+};
+}
+EntropyResult peerEntropy(uint8_t* out,size_t length,const Checkpoint& step){
+    if(!out||!length||length>512)throw std::invalid_argument("Размер запроса энтропии");
+    EntropyResult result;
+    if(step)step("rng-device");
+    for(const char* device:{"/dev/urandom","/dev/random"}){
+        int fd=sceKernelOpen(device,O_RDONLY|O_NONBLOCK|O_NOFOLLOW,0);
+        if(fd<0){result.deviceError=fd;continue;}
+        size_t done=0;
+        while(done<length){
+            const auto n=sceKernelRead(fd,out+done,length-done);
+            if(!n||n>length-done){result.deviceError=n?int32_t(n):EIO;break;}
+            done+=n;
+        }
+        sceKernelClose(fd);
+        if(done==length){result.deviceError=0;result.source="libkernel";return result;}
+    }
+    // A short read never contributes bytes to a different source.
+    if(step)step("rng-module");
+    static const RandomModule module;
+    result.moduleError=module.error;
+    if(module.call){
+        if(step)step("rng-call");
+        for(size_t done=0;done<length;){
+            const auto chunk=length-done>64?64:length-done;
+            result.moduleError=module.call(out+done,chunk);
+            if(result.moduleError)break;
+            done+=chunk;
+        }
+        if(!result.moduleError)result.source="libSceRandom";
+    }
+    return result;
+}
+#endif
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
     using B=Backend;
 #ifdef DEMENTRE_ORBIS
@@ -110,7 +175,8 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
         {"dialog",B::Fallback,"UI","Системный диалог не проверен"},
         {"installer",B::Unavailable,"","Установка через AppInstUtil не проверена"},
         {"background_download",B::Fallback,"worker","Только в открытом магазине"},
-        {"crypto",B::Fallback,"OpenSSL","Нет проверенной сигнатуры SceRandom"},
+        {"crypto",B::Fallback,"OpenSSL","Проверка подписей, хешей и резервный TLS"},
+        {"p2p_entropy",os,os==B::Native?"libkernel / libSceRandom":"OpenSSL",""},
         {"system_info",systemInfo().firmware.empty()?B::Unavailable:os,"libkernel",""},
         {"diagnostics",B::Fallback,"Dementre","Локальный отчёт"}
     };

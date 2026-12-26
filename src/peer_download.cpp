@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -29,12 +30,34 @@ struct BadPeer{};
 struct Stopped{};
 void expect(bool ok){if(!ok)throw BadPeer{};}
 void check(const Transfer& p){if(p.pause||p.cancel)throw Stopped{};}
-S nonce(size_t n){
-    S result(n,0);
-    if(RAND_bytes(reinterpret_cast<unsigned char*>(result.data()),n)!=1)
-        throw TransferInterrupted("Не удалось получить случайные данные для P2P");
-    return result;
-}
+constexpr unsigned maxQueries=80;
+// Acquire one bounded batch per transfer, before sending a packet.
+// Never seed identifiers from a clock, saved state or controller input.
+class PeerIds {
+    std::array<uint8_t,20+4*maxQueries+12> bytes{};
+    size_t cursor=0;
+public:
+    explicit PeerIds(const Transfer& progress){
+        progress.trace("dht-nonce");
+#ifdef DEMENTRE_ORBIS
+        auto result=platform::peerEntropy(bytes.data(),bytes.size(),[&](const char* stage){progress.trace(stage);});
+        if(result.deviceError)progress.trace("rng-device-error",result.deviceError);
+        if(result.moduleError)progress.trace("rng-module-error",result.moduleError);
+        bool ready=result.source!=nullptr;
+#else
+        bool ready=RAND_bytes(bytes.data(),bytes.size())==1;
+#endif
+        if(!ready||std::all_of(bytes.begin(),bytes.end(),[&](uint8_t v){return v==bytes[0];}))
+            throw TransferInterrupted("Нет системной энтропии для P2P");
+        progress.trace("rng-ready");
+    }
+    S take(size_t n){
+        if(n>bytes.size()-cursor)throw TransferInterrupted("Лимит запросов DHT");
+        auto p=bytes.data()+cursor;
+        cursor+=n;
+        return S(reinterpret_cast<const char*>(p),n);
+    }
+};
 #ifndef DEMENTRE_ORBIS
 struct Socket {
     int fd;
@@ -222,7 +245,7 @@ struct Reply {
         }else string();
     }
 };
-std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t localPort){
+std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t localPort,PeerIds& ids){
     progress.trace("dht-socket");
     Socket udp(SOCK_DGRAM,progress);
     std::multimap<S,Address> todo;
@@ -249,8 +272,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
     }
     progress.trace("dht-hosts",int(todo.size()));
     if(todo.empty())throw TransferInterrupted("DHT: ошибка DNS");
-    progress.trace("dht-nonce");
-    const auto query="d1:ad2:id20:"+nonce(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
+    const auto query="d1:ad2:id20:"+ids.take(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
     const auto end=Clock::now()+18s;
     unsigned sent=0,delivered=0,replies=0;
 #ifdef DEMENTRE_ORBIS
@@ -262,12 +284,14 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
         for(auto it=pending.begin();it!=pending.end();){
             if(it->second.second<now)it=pending.erase(it);else ++it;
         }
-        while(!todo.empty()&&pending.size()<6&&sent<80){
+        while(!todo.empty()&&pending.size()<6&&sent<maxQueries){
             auto node=todo.begin()->second;todo.erase(todo.begin());
-            auto tx=nonce(4),data=query+tx+"1:y1:qe";
+            auto tx=ids.take(4),data=query+tx+"1:y1:qe";
             ++sent;
 #ifdef DEMENTRE_ORBIS
+            if(sent==1)progress.trace("dht-first-send");
             const auto sentBytes=udp.sendPacket(data,node);
+            if(sent==1)progress.trace("dht-first-result",sentBytes);
             if(sentBytes<0&&!sendError){
                 sendError=sentBytes;
                 progress.trace("dht-send",sentBytes);
@@ -488,10 +512,11 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
     try{
         check(p);
         p.trace("dht-start");
-        auto candidates=discover(pkg.infoHash,p,localPort);
+        PeerIds ids(p);
+        auto candidates=discover(pkg.infoHash,p,localPort,ids);
         p.trace("dht-found",int(candidates.size()));
         if(candidates.empty())throw TransferInterrupted("DHT не нашёл пиров. Повторите позже");
-        auto peerId="-DS0700-"+nonce(12);
+        auto peerId="-DS0700-"+ids.take(12);
         uint64_t done=offset;
         auto start=Clock::now();
         auto fileOffset=io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;

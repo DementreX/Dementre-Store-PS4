@@ -217,11 +217,15 @@ static S descriptorDigest(const S& bytes){
  for(unsigned i=0;i<32;++i){result[2*i]=hex[hash[i]>>4];result[2*i+1]=hex[hash[i]&15];}
  return result;
 }
-static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item& x){
+static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item& x,dementre::Transfer* progress=nullptr){
  require(validDigest(x.sha)&&x.id=="bt-"+x.sha,"Неверный ID раздачи");
+ if(progress)progress->trace("descriptor-open");
  auto bytes=io::read(root/"torrents"/(x.sha+".torrent"),2*1024*1024);
+ if(progress){progress->checkCancel();progress->trace("descriptor-sha256",int(bytes.size()));}
  require(descriptorDigest(bytes)==x.sha,"Файл .torrent изменился");
+ if(progress)progress->trace("descriptor-parse");
  auto result=dementre::DescriptorReader(bytes).parse();
+ if(progress)progress->trace("descriptor-ready",int(result.pieces.size()/20));
  require(result.size==uint64_t(x.size),"Размер раздачи изменился");
  return result;
 }
@@ -279,7 +283,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
         io::copyNew(x.uri,tmp,uint64_t(x.size));
     }else if(x.kind=="descriptor"){
         if(progress)progress->trace("fetch-descriptor");
-        auto pkg=load_descriptor(root,x);
+        auto pkg=load_descriptor(root,x,progress);
         dementre::Transfer local;auto& transfer=progress?*progress:local;
         dementre::DownloadResult result;
         if(dementre::platform::http::isCatalogReference(x.uri)||dementre::platform::http::isCatalogTorrent(x.uri))
@@ -1270,6 +1274,13 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
     };
     step("queue-reopen");
     verify(dbFile,"paused");
+    step("queue-descriptor");
+    {
+        DB check(dbFile,nullptr,true);
+        const auto pkg=load_descriptor(root,get(check,"bt-"+digest),&local);
+        require(pkg.size==size&&pkg.pieceSize==piece&&pkg.infoHash.size()==20&&pkg.pieces==hashes,
+                "queue descriptor");
+    }
     step("queue-backup");
     verify(backup,"queued");
     step("queue-cleanup");

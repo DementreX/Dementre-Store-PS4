@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "idle.hpp"
 #include "endpoints.hpp"
 #include "native_http.hpp"
@@ -70,7 +71,7 @@ void Log::error(std::string_view message) noexcept {
         {"JSON","error-json"},{"json","error-json"},{"SQLite","error-db"},{"sqlite","error-db"},
         {"signature","error-signature"},{"подпис","error-signature"},{"SHA","error-hash"},
         {"хеш","error-hash"},{"мест","error-space"},{"space","error-space"},{"пир","error-peer"},
-        {"DHT","error-peer"},{"UDP","error-peer"},{"TCP","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
+        {"энтропии","error-peer"},{"DHT","error-peer"},{"UDP","error-peer"},{"TCP","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
         {"PKG","error-pkg"},{"файл","error-file"},{"file","error-file"},{"тайм","error-timeout"}};
     for(auto rule:rules)if(message.find(rule.key)!=message.npos){event(rule.event,-1);return;}
     event("error-other",-1);
@@ -116,7 +117,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
-            "dht-hosts","dht-sent","dht-replies",
+            "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",
+            "descriptor-open","descriptor-sha256","descriptor-parse","descriptor-ready",
+            "rng-device","rng-module","rng-call","rng-ready","rng-device-error","rng-module-error",
             "dht-send","dht-recv","tcp-connect","tcp-error","tcp-send","tcp-recv",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
@@ -149,6 +152,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             action=="preview-download"||action=="preview-hash"||action=="preview-save-file"||
             action=="preview-ready"||action=="preview-partial"||action=="release-retry"||
             action=="index-rows"||action=="db-rollback"||action=="db-commit"||
+            action=="descriptor-open"||action=="descriptor-sha256"||action=="descriptor-parse"||
+            action=="descriptor-ready"||action=="rng-device"||action=="rng-module"||action=="rng-call"||
+            action=="rng-ready"||action=="dht-first-send"||action=="dht-first-result"||
             action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
         if(enabled)written+=size_t(n);
@@ -242,7 +248,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     };
     auto selected=[&](const std::string& id){
         return test=="all"||test==id||(test=="download_checks"&&
-            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"));
+            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="entropy"||id=="queue_launch"));
     };
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
@@ -470,9 +476,30 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         auto rows=parse_metadata("<rss><channel><item><title>Тест</title></item></channel></rss>","diagnostic");
         r.status=rows.size()==1&&rows[0].title=="Тест"?"PASS":"FAIL";
     });
-    run("entropy","Системная энтропия","FALLBACK",[](auto& r){
-        unsigned char bytes[32];r.code=RAND_bytes(bytes,sizeof(bytes));r.status=r.code==1?"PASS":"FAIL";
-        if(r.code==1)r.code=0;
+    bool randomObserved=false;
+    int randomError=0;
+    run("entropy","Системная энтропия P2P",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        std::array<uint8_t,352> bytes{};
+        const auto result=platform::peerEntropy(bytes.data(),bytes.size(),step);
+        randomError=result.moduleError;
+        auto* entropy=json_object_new_object();
+        json_object_object_add(doc.get(),"p2p_entropy",entropy);
+        field(entropy,"source",result.source?result.source:"UNAVAILABLE");
+        json_object_object_add(entropy,"device_code",json_object_new_int(result.deviceError));
+        json_object_object_add(entropy,"module_code",json_object_new_int(result.moduleError));
+        if(!result.source){
+            r.status="BLOCKED";r.backend="UNAVAILABLE";r.code=randomError;
+            r.detail="Системная энтропия недоступна";return;
+        }
+        randomObserved=std::string_view(result.source)=="libSceRandom";
+        const bool constant=std::all_of(bytes.begin(),bytes.end(),[&](uint8_t b){return b==bytes.front();});
+        r.status=constant?"FAIL":"PASS";
+        r.detail=constant?"Получены одинаковые байты":std::string(result.source)+"  352 байта";
+        if(constant){r.code=-1;if(randomObserved)randomError=-1;}
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
     });
     run("network","Сетевой интерфейс",os,[&](auto& r){
         r.code=sys.networkError?sys.networkError:sys.linkError;
@@ -597,6 +624,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         std::string observed;
         int code=0;
         const std::string lib(name);
+        if(lib=="libSceRandom"){
+            code=randomError;
+            if(randomObserved)observed="sceRandomGetRandomNumber";
+        }
         if(lib=="libSceNet")code=sys.networkError;
         if(lib=="libSceNetCtl")code=sys.linkError;
         if(lib=="libScePad")code=device.padError;
@@ -611,7 +642,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(device.pad&&std::string(name)=="libSceUserService")observed="sceUserServiceGetInitialUser";
 #endif
         field(j,"observed_function",observed);
-        field(j,"status",code<0?"FAIL":observed.empty()?"NOT TESTED":"PASS");
+        field(j,"status",lib=="libSceRandom"&&code&&!randomObserved?"BLOCKED":
+              code<0?"FAIL":observed.empty()?"NOT TESTED":"PASS");
         field(j,"firmware",sys.firmware.empty()?"unknown":sys.firmware);
         field(j,"loaded",observed.empty()?"NOT TESTED":"PASS");
         field(j,"backend",observed.empty()?"UNAVAILABLE":"NATIVE");
