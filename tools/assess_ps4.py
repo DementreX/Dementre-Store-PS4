@@ -15,6 +15,7 @@ TESTS = {
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
+    "peer_session": {"session-order", "session-frames", "session-switch"},
     "peer_buffers": {"blocks-window", "blocks-restart"},
     "peer_retry": {"retry-clock", "retry-pause", "retry-permanent"},
     "magnet_metadata": {"magnet-card", "magnet-frame", "magnet-hash"},
@@ -106,6 +107,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.update(("peer_retry", "magnet_metadata"))
     if not alpha or int(alpha[1]) >= 31:
         expected.add("peer_buffers")
+    if not alpha or int(alpha[1]) >= 32:
+        expected.add("peer_session")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

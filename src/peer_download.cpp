@@ -956,6 +956,76 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
 #endif
 }
 #ifdef DEMENTRE_ORBIS
+void checkPeerSession(const platform::Checkpoint& step){
+    auto verify=[](bool pass){if(!pass)throw std::runtime_error("peer session");};
+    step("session-order");
+    // Two batches of 22, with 15 attempted before the first retry.
+    // The addresses are synthetic loopback endpoints, never opened.
+    PeerHistory history;
+    std::vector<Address> batch;
+    auto endpoint=[](unsigned port){return address(htonl(INADDR_LOOPBACK),htons(3000+port));};
+    for(unsigned i=0;i<22;++i)batch.push_back(endpoint(i));
+    verify(!history.prioritize(batch));
+    for(unsigned i=0;i<15;++i)history.tried(batch[i]);
+    std::reverse(batch.begin(),batch.begin()+15);
+    verify(history.prioritize(batch)==15);
+    for(unsigned i=0;i<22;++i)verify(same(batch[i],endpoint((15+i)%22)));
+    for(unsigned i=0;i<17;++i)history.tried(batch[i]);
+    verify(history.prioritize(batch)==22&&same(batch.front(),endpoint(10)));
+    for(unsigned i=0;i<maxCandidates;++i)history.tried(endpoint(100+i));
+    verify(!history.prioritize(batch));
+
+    step("session-frames");
+    constexpr size_t index=9,block=16384;
+    TorrentPackage pkg;
+    S source(2*block+3,'x');
+    source[block]='y';source.back()='z';
+    pkg.pieceSize=source.size();pkg.total=pkg.size=(index+1)*pkg.pieceSize;
+    pkg.pieces.resize((index+1)*20);
+    unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
+    verify(EVP_Digest(source.data(),source.size(),hash,&n,EVP_sha1(),nullptr)==1&&n==20);
+    std::memcpy(pkg.pieces.data()+20*index,hash,n);
+    const S unchoke(1,char(1)),choke(1,char(0));
+    const S bitfield=S(1,char(5))+char(0)+char(0x40);
+    auto part=[&](size_t pos){return S(1,char(7))+number(index)+number(pos)+source.substr(pos,block);};
+    const auto first=part(0),middle=part(block),tail=part(2*block);
+    PieceWindow window;
+    Transfer local;
+    auto exchange=[&](std::initializer_list<View> frames,bool complete,const char* failure){
+        PeerStream peer;
+        auto current=frames.begin();
+        unsigned sent=0;
+        auto send=[&](View req){
+            verify(req.size()==17&&integer(req)==13&&req[4]==6&&integer(req.substr(5))==index);
+            verify(sent<3&&integer(req.substr(9))==sent*block&&integer(req.substr(13))==(sent==2?3u:block));
+            verify(sent==0||local.pieceKiB==16);
+            ++sent;
+        };
+        auto read=[&]{
+            verify(current!=frames.end());
+            if(*current==first)verify(sent==1);
+            if(*current==tail)verify(sent==3);
+            return *current++;
+        };
+        const char* timeout=nullptr;
+        Clock::time_point deadline{};
+        try{
+            auto bytes=peer.next(index,pkg,window,local,deadline,timeout,send,read);
+            verify(complete&&bytes==source&&sent==3&&current==frames.end());
+        }catch(const BadPeer& error){
+            verify(!complete&&View(error.reason)==failure&&current==frames.end());
+        }
+    };
+    exchange({bitfield,unchoke,first,tail,middle},true,"");
+    step("session-switch");
+    // Leave slots in flight, then connect a peer that did not get any requests.
+    exchange({unchoke,first,choke},false,"peer-choked");
+    exchange({middle},false,"peer-protocol");
+    exchange({S(3,char(1))},false,"peer-protocol");
+    exchange({S(1,char(5))+char(0)+char(0)},false,"peer-missing");
+    exchange({unchoke,first,tail,middle},true,"");
+    exchange({unchoke,first,middle,tail},true,"");
+}
 void checkPeerBuffers(const platform::Checkpoint& step){
     // Exercise the same request window as the live download, but keep
     // fixture bytes entirely in memory. A new piece invalidates all slots.
