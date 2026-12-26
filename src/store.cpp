@@ -1043,7 +1043,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
            seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16"||seed=="0.7.0-alpha.17"||
            seed=="0.7.0-alpha.18"||seed=="0.7.0-alpha.19"||seed=="0.7.0-alpha.20"||
-           seed=="0.7.0-alpha.21"||seed=="0.7.0-alpha.22"||seed=="0.7.0-alpha.23"||seed=="0.7.0-alpha.24"||seed=="0.7.0-alpha.25"||seed=="0.7.0-alpha.26")return {true,"Каталог готов"};
+           seed=="0.7.0-alpha.21"||seed=="0.7.0-alpha.22"||seed=="0.7.0-alpha.23"||seed=="0.7.0-alpha.24"||seed=="0.7.0-alpha.25"||seed=="0.7.0-alpha.26"||seed=="0.7.0-alpha.27")return {true,"Каталог готов"};
     }}
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
