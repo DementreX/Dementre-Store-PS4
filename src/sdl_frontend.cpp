@@ -27,6 +27,18 @@
 using namespace dementre;
 namespace {
 using namespace dementre::display;
+const char* retryReason(PeerIssue issue){
+ switch(issue){
+ case PeerIssue::Offline:return "Нет связи с сетью";
+ case PeerIssue::Dns:return "Не удалось получить адреса DHT";
+ case PeerIssue::Udp:return "Ошибка обмена UDP";
+ case PeerIssue::Dht:return "DHT не ответил";
+ case PeerIssue::Empty:return "DHT не нашёл пиров";
+ case PeerIssue::Stalled:return "Нет прогресса от пиров";
+ case PeerIssue::Exhausted:return "Пиры недоступны или нет нужной части";
+ }
+ return "Связь прервана";
+}
 const char* requestTitle(RequestPhase phase){
  switch(phase){
  case RequestPhase::Update:return "Проверка канала обновлений";
@@ -52,6 +64,8 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
           const std::string& disk,const std::string& active,std::optional<bool> connected){
+ const bool peerJob=m.busy&&!active.empty()&&transfer.transport==Transport::Peer;
+ const auto retry=peerJob?transfer.retrySeconds.load():0u;
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
  rect(r,46,23,42,42,90,232,204);
@@ -155,13 +169,19 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
             text(r,1163-width,y+29,row.sizeText,2,width,sel?10:128,sel?64:222,sel?76:211);
             subtitleWidth-=width+24;
         }
-        text(r,358,y+29,row.subtitle,2,subtitleWidth,sel?23:144,sel?69:176,sel?81:209);
+        if(peerJob&&m.tab==Tab::Queue&&row.id==active){
+            std::string label=retry?"Повтор через "+std::to_string(retry)+" с":"Загрузка";
+            label+="  BitTorrent  Сохранено "+std::to_string(transfer.bytes.load()>>20)+" МиБ";
+            text(r,358,y+29,label,2,subtitleWidth,sel?23:255,sel?69:216,sel?81:139);
+        }else text(r,358,y+29,row.subtitle,2,subtitleWidth,sel?23:144,sel?69:176,sel?81:209);
         if(sel){
             for(int j=0;j<7;++j)rect(r,1177+2*j,y+11+2*j,4,28-4*j,10,64,76);
         }
     }
     if(m.selected<rows.size()){
         std::string_view details=rows[m.selected].details;
+        if(peerJob&&m.tab==Tab::Queue&&rows[m.selected].id==active)
+            details=retry?retryReason(transfer.retryIssue.load()):"Крест - приостановить загрузку";
         auto rest=details;
         for(int i=0;i<71&&!rest.empty();++i)nextCodepoint(rest);
         if(rest.empty())text(r,338,553,details,2,881,176,208,239);
@@ -204,6 +224,11 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     if(phase==SyncPhase::Source&&transfer.requests)label+="  Запрос "+std::to_string(transfer.requests.load());
     if(transfer.cancel)label="Останавливаем синхронизацию...";
     text(r,50,641,label,2,1180,128,222,211);
+ }else if(retry){
+    const std::string label=transfer.pause?"Автоповтор остановлен. Сохранение...":
+        transfer.cancel?"Отмена загрузки...":
+        std::string(retryReason(transfer.retryIssue.load()))+". Повтор через "+std::to_string(retry)+" с";
+    text(r,50,641,label,2,1180,243,216,139);
  }else text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
  if(connected)link=*connected?"Есть связь":"Нет связи";
@@ -578,9 +603,9 @@ int main(int argc,char** argv){try{
   for(unsigned i=0;i<keys.size();++i){
     bool down=k[keys[i]]||input[i]||(!nativeActive&&s.pad&&i<buttons.size()&&SDL_GameControllerGetButton(s.pad,buttons[i]));
     if(edges.pressed(i,down,now)&&!close_requested){
-        if(!m.menu&&m.busy&&transfer.total&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
+        if(!m.menu&&m.busy&&!active.empty()&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
             if(i==4){log.event("pause");transfer.pause=true;continue;}
-            if(i==5){log.event("cancel");transfer.cancel=true;continue;}
+            if(i==5&&transfer.total){log.event("cancel");transfer.cancel=true;continue;}
         }
         if(i==6&&m.busy&&(canStopSync(transfer.sync)||canCancel(transfer.request))&&!m.keyboard){
             transfer.cancel=true;log.event("cancel");break;

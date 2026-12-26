@@ -40,6 +40,12 @@ using Clock=std::chrono::steady_clock;
 #endif
 using namespace std::chrono_literals;
 struct BadPeer{const char* reason="peer-protocol";};
+// Only these transient failures may restart a live, user-initiated transfer.
+// A paused queue row, a disk error or a bad descriptor never enters this loop.
+struct PeerUnavailable : TransferInterrupted {
+    PeerIssue reason;
+    PeerUnavailable(PeerIssue issue,const char* message):TransferInterrupted(message),reason(issue){}
+};
 struct Stopped{};
 void expect(bool ok){if(!ok)throw BadPeer{};}
 void check(const Transfer& p){if(p.pause||p.cancel)throw Stopped{};}
@@ -284,7 +290,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
         check(progress);progress.trace("dht-dns");add(address(resolve(host),htons(6881)),{});
     }
     progress.trace("dht-hosts",int(todo.size()));
-    if(todo.empty())throw TransferInterrupted("DHT: ошибка DNS");
+    if(todo.empty())throw PeerUnavailable(PeerIssue::Dns,"DHT: ошибка DNS");
     const auto query="d1:ad2:id20:"+ids.take(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
     const auto end=Clock::now()+18s;
     unsigned sent=0,delivered=0,replies=0;
@@ -318,7 +324,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
             }
         }
 #ifdef DEMENTRE_ORBIS
-        if(!delivered&&sendError)throw SocketFailure("Ошибка отправки UDP",sendError);
+        if(!delivered&&sendError)throw PeerUnavailable(PeerIssue::Udp,"Ошибка отправки UDP");
 #endif
         if(pending.empty())break;
         Address from{};
@@ -328,7 +334,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
         if(len<0){
             if(temporary(len)){std::this_thread::sleep_for(15ms);continue;}
             progress.trace("dht-recv",len);
-            throw SocketFailure("Ошибка приёма UDP",len);
+            throw PeerUnavailable(PeerIssue::Udp,"Ошибка приёма UDP");
         }
 #else
         pollfd event{udp.fd,POLLIN,0};
@@ -360,7 +366,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
     }
     progress.trace("dht-sent",int(delivered));
     progress.trace("dht-replies",int(replies));
-    if(delivered&&!replies)throw TransferInterrupted("DHT не ответил. Проверьте доступ к UDP");
+    if(delivered&&!replies)throw PeerUnavailable(PeerIssue::Dht,"DHT не ответил. Проверьте доступ к UDP");
     return peers;
 }
 
@@ -523,14 +529,15 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
     p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
     if(offset==pkg.size)return DownloadResult::Complete;
     if(offset>pkg.size)throw std::runtime_error("Неверный размер частичной загрузки");
-    if(platform::systemInfo().networkError)throw TransferInterrupted("Сеть недоступна");
+    if(platform::systemInfo().networkError)throw TransferInterrupted("Не удалось запустить сетевую службу");
+    if(platform::currentNetwork().link==false)throw PeerUnavailable(PeerIssue::Offline,"Сеть недоступна");
     std::optional<io::Writer> writer;
     auto flush=[&]{
         if(!writer)return;
         bool ok=writer->sync();
         ok=writer->close()&&ok;
         p.trace("peer-flush",ok?0:-1);
-        if(!ok)throw std::runtime_error("Ошибка сохранения PKG");
+        if(!ok)throw TransferInterrupted("Ошибка сохранения PKG");
     };
     try{
         check(p);
@@ -539,18 +546,25 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         auto candidates=discover(pkg.infoHash,p,localPort,ids);
         p.trace("dht-found",int(candidates.size()));
         p.peerCount=unsigned(candidates.size());
-        if(candidates.empty())throw TransferInterrupted("DHT не нашёл пиров. Повторите позже");
+        if(candidates.empty())throw PeerUnavailable(PeerIssue::Empty,"DHT не нашёл пиров");
         auto peerId="-DS0700-"+ids.take(12);
         uint64_t done=offset;
         auto start=Clock::now();
         auto lastPiece=start;
-        auto fileOffset=io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;
-        auto& output=writer.emplace(path,fileOffset);
+        // Never create a new file at a nonzero offset after the retry delay.
+        // Writer checks the length again on the opened descriptor.
+        try{
+            auto fileOffset=offset||io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;
+            writer.emplace(path,fileOffset);
+        }catch(const std::exception&){
+            throw TransferInterrupted("Не удалось открыть частичную загрузку. Проверьте файл и место");
+        }
+        auto& output=*writer;
         for(auto remote:candidates){
             check(p);
             if(Clock::now()-lastPiece>=90s){
                 p.trace("peer-budget");
-                throw TransferInterrupted("Нет прогресса от пиров. Продолжите загрузку позже");
+                throw PeerUnavailable(PeerIssue::Stalled,"Нет прогресса от пиров");
             }
             ++p.peerAttempt;
             auto attempt=Clock::now();
@@ -586,7 +600,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                 p.peers=0;p.speed=0;p.pieceKiB=0;
             }
         }
-        throw TransferInterrupted("Пиры недоступны или нет нужной части. Повторите загрузку");
+        throw PeerUnavailable(PeerIssue::Exhausted,"Пиры недоступны или нет нужной части");
     }catch(const TransferInterrupted&){
         p.peers=0;
         flush();
@@ -597,9 +611,51 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
     }
 }
+#ifdef DEMENTRE_ORBIS
+// The same worker keeps the job, not the sockets. receive() has already
+// synced and closed the last complete piece before we wait. There is no
+// detached timer that can outlive a pause or start a different queue item.
+template<class Attempt,class Now,class Sleep>
+DownloadResult retryPeers(Transfer& p,uint64_t offset,Attempt attempt,Now now,Sleep sleep){
+    unsigned retries=0;
+    for(;;){
+        if(p.pause||p.cancel)return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
+        try{
+            return attempt(offset);
+        }catch(const PeerUnavailable& error){
+            const auto deadline=now()+10s;
+            offset=p.bytes.load();
+            p.peers=0;p.speed=0;p.peerCount=0;p.peerAttempt=0;p.pieceKiB=0;
+            p.retryIssue=error.reason;
+            p.trace("peer-retry-wait",int(error.reason));
+            for(;;){
+                if(p.pause||p.cancel){
+                    p.retrySeconds=0;
+                    p.trace("peer-retry-stop",p.cancel?2:1);
+                    return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
+                }
+                const auto left=deadline-now();
+                if(left<=Clock::duration::zero())break;
+                const auto us=std::chrono::duration_cast<std::chrono::microseconds>(left).count();
+                p.retrySeconds=unsigned((us+999999)/1000000);
+                sleep(uint32_t(std::min<int64_t>(us,50000)));
+            }
+            p.retrySeconds=0;
+            p.trace("peer-retry",int(++retries));
+            p.trace("resume-mib",int(offset>>20));
+        }
+    }
+}
+#endif
 }
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
+#ifdef DEMENTRE_ORBIS
+    return retryPeers(p,offset,[&](uint64_t saved){
+        return receive(pkg,path,saved,p,0);
+    },Clock::now,[](uint32_t us){sceKernelUsleep(us);});
+#else
     return receive(pkg,path,offset,p,0);
+#endif
 }
 #ifdef DEMENTRE_ORBIS
 void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample){

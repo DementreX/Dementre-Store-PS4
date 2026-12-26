@@ -1032,7 +1032,8 @@ Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progre
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
     S seed;
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}
-    if(seed==DEMENTRE_VERSION)return {true,"Каталог готов"};
+    // Alpha 30 shares the Alpha 29 seed. Keep any more recent online index.
+    if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.29")return {true,"Каталог готов"};
     auto updateIndex=[&]{
         importProject(d,io::read(resources/"ps4-games.jsonl",projectLimit),progress);
         St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");

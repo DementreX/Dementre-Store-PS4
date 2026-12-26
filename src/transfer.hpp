@@ -7,6 +7,7 @@
 #include <string>
 namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
+enum class PeerIssue {Offline=1,Dns,Udp,Dht,Empty,Stalled,Exhausted};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
 inline bool canStopSync(SyncPhase phase){
     return phase==SyncPhase::Index||phase==SyncPhase::Source||
@@ -38,13 +39,15 @@ struct Transfer {
     std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};
     std::atomic<bool> pause{false},cancel{false};
     std::atomic<unsigned> peerAttempt{0},peerCount{0},pieceKiB{0};
+    std::atomic<unsigned> retrySeconds{0};
+    std::atomic<PeerIssue> retryIssue{PeerIssue::Offline};
     uint64_t limit=0,uploadLimit=0;
     void reset(){
-        peerAttempt=0;peerCount=0;pieceKiB=0;
+        peerAttempt=0;peerCount=0;pieceKiB=0;retrySeconds=0;retryIssue=PeerIssue::Offline;
         request=RequestPhase::Idle;limit=uploadLimit=0;requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
 };
 enum class DownloadResult {Complete,Paused,Cancelled};
-// Only thrown after the partial file has been flushed for a subsequent Range request.
+// Preserve any partial file. This alone does not authorize an automatic retry.
 struct TransferInterrupted : std::runtime_error {
     using std::runtime_error::runtime_error;
 };

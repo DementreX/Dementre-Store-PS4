@@ -121,6 +121,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "vr-parser","vr-sections","vr-filter",
             "peer-budget","peer-connect-wait","peer-data-wait","peer-handshake","peer-choked","peer-missing",
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
+            "peer-retry-wait","peer-retry-stop","peer-retry",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
             "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",
