@@ -1,0 +1,29 @@
+{
+  "commit": "68929301adcaa79e2ebfa3e982e4fe4b56685bd0",
+  "hardware": "NOT TESTED",
+  "manual_checks_required": [
+    "physical_provenance",
+    "installation",
+    "repeat_launch",
+    "crash_free",
+    "download_resume",
+    "installed_version",
+    "signed_update",
+    "usb_export",
+    "long_run",
+    "ram_cpu",
+    "display_modes",
+    "controller_reconnect"
+  ],
+  "matrix": {
+    "Fat/12.00": "NOT TESTED",
+    "Fat/12.02": "NOT TESTED",
+    "Pro/12.00": "NOT TESTED",
+    "Pro/12.02": "NOT TESTED",
+    "Slim/12.00": "NOT TESTED",
+    "Slim/12.02": "NOT TESTED"
+  },
+  "package_sha256": "ba05dd8c1949aa0c06adaf13b0261dae3a44a928f37af75986d1af016fa0497c",
+  "stable_release": "BLOCKED",
+  "version": "0.7.0-alpha.28"
+}

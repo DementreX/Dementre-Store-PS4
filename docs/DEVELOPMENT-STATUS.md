@@ -6,6 +6,12 @@
 
 Внесены изменения в [SceHttp](NATIVE-API.md), [загрузчик](AUTO-UPDATE.md) и [диагностику PS4](DIAGNOSTICS.md). Для перехода с версии, на которой возникает ошибка, установите Alpha 28 вручную. Пакет сохраняет изменения простоя и P2P из Alpha 27. Свежего прогона этих сценариев в полученных файлах нет.
 
+[Тестовый выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.28) · [Коммит 6892930](https://github.com/DementreX/Dementre-Store-PS4/commit/68929301adcaa79e2ebfa3e982e4fe4b56685bd0) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51920833966) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51920833952)
+
+**BUILD ONLY.** Опубликован PKG размером 75 431 936 байт. Его SHA-256 `ba05dd8c1949aa0c06adaf13b0261dae3a44a928f37af75986d1af016fa0497c` совпадает с SHA256SUMS, GitHub API и обоими [черновиками манифеста CI](audit/updates/v0.7.0-alpha.28/dementre-update.json). Локальная сборка другим компилятором дала другой хеш. Для установки используйте опубликованный PKG. Подпись обновления Ed25519 отсутствует, установка вручную.
+
+При разборе публичного PKG проверены заголовок, SFO 01.27, версия и коммит в eboot.bin, ключ обновлений, каталог и 32 базы обложек. SHA-256 eboot.bin совпадает с [отчётом сборки](audit/alpha28-store-imports.json), в котором есть импорт sceHttpSetResponseHeaderMaxSize. [Аппаратный статус](audit/alpha28-readiness.json) — NOT TESTED. Реальная выдача файлов на PS4 и установка требуют отдельного прогона по [протоколу](PS4-TESTING.md).
+
 ## Alpha 27 · DMTR00700 · 01.26
 
 В полном журнале Alpha 24 на Slim 12.00 автоматическая синхронизация начинается на 930-й секунде. На 931-й записано index-bytes 1684476, затем нет ни finish, ни shutdown. Похожая последовательность есть в двух сеансах Alpha 19 и одном Alpha 22. Запуск по таймеру и получение индекса подтверждены. Причина CE-34878-0 без стека вызовов остаётся открытой. В Alpha 27 добавлены [короткая проверка индекса](CATALOG.md), [пауза и журнал простоя](DIAGNOSTICS.md).
