@@ -34,6 +34,9 @@ STEPS["github"].update({"http_headers", "http_default"})
 STEPS["https"] = STEPS["github"]
 STEPS["torrent"] = STEPS["https"] | {"torrent-read", "http_redirect", "http_manual", "http_redirect_denied",
                                     "http_timeout_denied", "torrent-redirect", "curl-request", "torrent-parse"}
+STEPS["preview_policy"].add("preview-headers")
+STEPS["release_https"] = STEPS["https"] | {"http_redirect", "http_manual", "http_redirect_denied",
+                                         "http_timeout_denied", "curl-request", "probe-sums", "probe-compare"}
 
 
 def require(condition, reason):
@@ -91,6 +94,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("preview_policy")
     if not alpha or int(alpha[1]) >= 27:
         expected.add("idle_policy")
+    if not alpha or int(alpha[1]) >= 28:
+        expected.add("release_https")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

@@ -389,6 +389,16 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
 }
 }
 #ifdef DEMENTRE_ORBIS
+void checkReleaseHeaders(const platform::Checkpoint& step,const platform::HttpTrace& trace){
+    // Same path as manual saving, including the GitHub CDN. This published
+    // reference never depends on which version is newest or the REST quota.
+    const S expected="44ad3cccb4a6010f5c45344412df23b65496012c4c7fc6889e26f461518e4fd8  Dementre-Store-PS4.pkg\n";
+    const S url=S(releases)+"v0.7.0-alpha.27/SHA256SUMS";
+    step("probe-sums");
+    const auto bytes=get(url,256,true,nullptr,true,step,trace);
+    step("probe-compare");
+    need(bytes==expected,"SHA256SUMS");
+}
 void checkPreviewPolicy(const platform::Checkpoint& step){
     step("preview-fixture");
     const S tag="v0.7.0-alpha.25",current="0.7.0-alpha.24";
@@ -429,6 +439,28 @@ void checkPreviewPolicy(const platform::Checkpoint& step){
     auto complete=select(feed(manifest+sig));
     need(!complete.preview&&complete.update==tag,"Signed route");
     need(retryDiscovery(504)&&retryDiscovery(502)&&!retryDiscovery(403)&&!retryDiscovery(429),"Retry policy");
+    step("preview-headers");
+    using namespace platform::http;
+    int calls=0;
+    auto limited=[&](int32_t id,uint64_t size){
+        ++calls;
+        return id==7&&size==16384?0:-1;
+    };
+    need(responseLimit(7,limited,false)==16384&&calls==3,"Header limit");
+    calls=0;
+    need(responseLimit(8,limited,false)<0&&calls==4,"Default header limit");
+    calls=0;
+    need(responseLimit(8,limited,true)<0&&calls==1,"Template header limit");
+    const S assetURL="https://release-assets.githubusercontent.com/github-production-release-asset/1/2?x="+S(1900,'a');
+    const S raw="HTTP/1.1 302 Found\r\nX-Probe: "+S(14000,'b')+"\r\nLocation: "+assetURL+"\r\n\r\n";
+    need(parseHeaders(raw).location==assetURL&&isAssetRedirect(assetURL)&&
+         !isAssetRedirect("https://example.org/github-production-release-asset/1/2")&&
+         !isAssetRedirect(assetURL+"#fragment"),"Redirect policy");
+    for(const auto& invalid:{S(headerLimit+1,'a'),S("Location: a\r\nLocation: b\r\n")}){
+        bool rejected=false;
+        try{parseHeaders(invalid);}catch(const std::runtime_error&){rejected=true;}
+        need(rejected,"Invalid header accepted");
+    }
 }
 #endif
 Result export_update(const fs::path& root,const S& firmware){

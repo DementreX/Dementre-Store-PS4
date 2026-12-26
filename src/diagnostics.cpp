@@ -81,7 +81,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy","idle_policy"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -100,6 +100,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
+            "preview-headers","release_https","probe-sums","probe-compare",
             "idle_policy","idle-clock","idle-schedule","idle-recover","idle-seconds","idle-draws","idle-sdl","idle-wake","auto-hold","auto-resume","space-idle-stop",
             "catalog-auto","index-probe","index-hit","index-miss","sync-probe",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
@@ -529,7 +530,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         auto cmd=screen.input(Input::Secondary);
         if(screen.preview||!cmd||*cmd!=Command{"preview-save","12.00",offer.identity()})
             throw std::runtime_error("Confirm");
-        r.status="PASS";r.detail="Выпуски, контрольные суммы и подтверждение. Без сети";
+        r.status="PASS";r.detail="Заголовки, суммы и подтверждение. Без сети";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
@@ -543,7 +544,28 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status=pk&&EVP_PKEY_base_id(pk.get())==EVP_PKEY_ED25519?"PASS":"FAIL";
         r.detail="Формат Ed25519";
     });
-    bool httpsOK=false,githubOK=false;
+    bool httpsOK=false,githubOK=false,releaseOK=false;
+    run("release_https","Файлы GitHub Releases",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        auto* events=json_object_new_array();
+        json_object_object_add(doc.get(),"release_http",events);
+        checkReleaseHeaders([&](const char* stage){
+            if(std::string_view(stage)=="curl-request")r.backend="FALLBACK";
+            step(stage);
+        },[&](const char* event,int value){
+            if(log)log->event(event,value);
+            auto* entry=json_object_new_object();
+            field(entry,"event",event);
+            json_object_object_add(entry,"value",json_object_new_int(value));
+            json_object_array_add(events,entry);
+        });
+        releaseOK=r.backend=="NATIVE";
+        r.status="PASS";
+        r.detail=releaseOK?"SceHttp  SHA256SUMS совпадает":"libcurl  SHA256SUMS совпадает";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
     run("https","HTTPS через SceHttp и SceSsl",os,[&](auto& r){
 #ifdef DEMENTRE_ORBIS
         auto expected=io::read("/app0/homebrew.sig",64);
@@ -634,8 +656,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(lib=="libSceNetCtl")code=sys.linkError;
         if(lib=="libScePad")code=device.padError;
         if(lib=="libkernel")code=sys.versionError;
-        if(lib=="libSceHttp"&&(githubOK||httpsOK))observed="sceHttpReadData";
-        if(lib=="libSceSsl"&&(githubOK||httpsOK))observed="sceSslInit";
+        if(lib=="libSceHttp"&&(githubOK||httpsOK||releaseOK))observed="sceHttpReadData";
+        if(lib=="libSceSsl"&&(githubOK||httpsOK||releaseOK))observed="sceSslInit";
 #ifdef DEMENTRE_ORBIS
         if(std::string(name)=="libkernel"&&!sys.firmware.empty())observed="sceKernelGetSystemSwVersion";
         if(std::string(name)=="libSceNet"&&!sys.networkError)observed="sceNetInit";

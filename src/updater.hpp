@@ -15,6 +15,7 @@ Result github_update(const std::filesystem::path& root,const std::string& firmwa
                      Transfer* progress=nullptr,const std::string& approval={});
 #ifdef DEMENTRE_ORBIS
 void checkPreviewPolicy(const platform::Checkpoint& step);
+void checkReleaseHeaders(const platform::Checkpoint& step,const platform::HttpTrace& trace);
 #endif
 Result verify_local_update(const std::filesystem::path& root,const std::string& tag,const std::string& firmware,const std::filesystem::path& manifest,const std::filesystem::path& signature,const std::filesystem::path& package={});
 }
