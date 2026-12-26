@@ -13,7 +13,7 @@ inline bool canStopSync(SyncPhase phase){
     return phase==SyncPhase::Index||phase==SyncPhase::Source||
            phase==SyncPhase::Parse||phase==SyncPhase::Write;
 }
-enum class RequestPhase {Idle,Update,Releases,Retry,Manifest,Signature,Checksums,Package,Hash,Torrent,Descriptor,Parsing,Commit,QueueSave,Preparing};
+enum class RequestPhase {Idle,Update,Releases,Retry,Manifest,Signature,Checksums,Package,Hash,Torrent,Descriptor,Magnet,Parsing,Commit,QueueSave,Preparing};
 inline bool canCancel(RequestPhase phase){
     return phase!=RequestPhase::Idle&&phase!=RequestPhase::Commit&&phase!=RequestPhase::QueueSave;
 }

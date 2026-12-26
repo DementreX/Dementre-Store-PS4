@@ -23,6 +23,7 @@ struct Card : Row {
  size_t page=0,choice=0;
  explicit Card(const Row& row);
  bool hasTorrent()const{return choice<choices.size()||!digest.empty();}
+ bool magnet()const{return choice<choices.size()&&catalogMagnet(choices[choice].url);}
  bool directPkg()const{
     return !id.empty()&&!primaryUrl.empty()&&choice<choices.size()&&choices[choice].url==primaryUrl;
  }

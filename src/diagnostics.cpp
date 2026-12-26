@@ -81,7 +81,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","magnet_metadata","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -123,6 +123,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
             "peer-retry-wait","peer-retry-stop","peer-retry",
             "peer_retry","retry-clock","retry-pause","retry-permanent","retry-ms",
+            "magnet_metadata","magnet-frame","magnet-hash","magnet-card",
+            "magnet-start","magnet-peers","magnet-bytes","magnet-cache","peer-metadata-wait",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
             "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",
@@ -256,7 +258,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     };
     auto selected=[&](const std::string& id){
         return test=="all"||test==id||(test=="download_checks"&&
-            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="peer_retry"||id=="entropy"||id=="queue_launch"));
+            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="peer_retry"||id=="magnet_metadata"||id=="entropy"||id=="queue_launch"));
     };
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
@@ -646,6 +648,34 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #else
         (void)step;
         r.status="BLOCKED";r.detail="Требуется пакет PS4";
+#endif
+    });
+    run("magnet_metadata","Magnet и варианты раздач","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        step("magnet-card");
+        const std::string first(40,'a'),second(40,'b');
+        auto fixture=[&](const std::string& hash){
+            return parseProject("{\"schema\":1,\"count\":1}\n{\"title\":\"Demo\",\"magnets\":["
+                "{\"label\":\"A\",\"btih\":\""+first+"\"},{\"label\":\"A\",\"btih\":\""+first+
+                "\"},{\"label\":\"B\",\"btih\":\""+hash+"\"}]}\n");
+        };
+        auto rows=fixture(second);
+        bool invalid=false;
+        try{fixture(second+"&tr=bad");}catch(const std::runtime_error&){invalid=true;}
+        if(!invalid||rows.size()!=1||rows[0].choices.size()!=2)throw std::runtime_error("magnet parser");
+        UiModel sample({},"12.00");
+        Row item("Demo");item.choices=rows[0].choices;sample.card.emplace(item);
+        sample.input(Input::Next);
+        const std::string url=std::string(btihPrefix)+second;
+        if(!sample.card->magnet()||sample.input(Input::Confirm)!=Command{"torrent-pkg","",url}||
+            sample.input(Input::Secondary)!=Command{"torrent-file","",url})
+            throw std::runtime_error("magnet choice");
+        sample.input(Input::Previous);
+        if(sample.card->choice!=0)throw std::runtime_error("magnet navigation");
+        checkMagnetMetadata(step);
+        r.status="PASS";r.detail="Варианты, блоки и хеш проверены локально. Пиры не опрашивались";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
     run("peer_retry","Автоповтор торрента",os,[&](auto& r){

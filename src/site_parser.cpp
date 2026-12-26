@@ -291,8 +291,20 @@ void visitProject(const S& data,const ProjectRow& consume){
                 check(label.size()<=150,"Ошибка описания раздачи");
                 addTorrentChoice(g.choices,{file,sum,label});
             }
-            if(!g.choices.empty()){g.torrent=g.choices.front().url;g.digest=g.choices.front().digest;}
         }
+        // Keep magnets outside the HTTP choices so pre-30 clients can
+        // continue importing the same index and its existing HTTPS links.
+        if(auto* magnets=get("magnets")){
+            check(json_object_is_type(magnets,json_type_array)&&
+                  json_object_array_length(magnets)+g.choices.size()<=32,"Ошибка вариантов magnet");
+            for(size_t i=0;i<json_object_array_length(magnets);++i){
+                auto* item=json_object_array_get_idx(magnets,i);
+                auto url=S(btihPrefix)+jstr(item,"btih"),label=jstr(item,"label");
+                check(catalogMagnet(url)&&!label.empty()&&label.size()<=150,"Ошибка magnet в каталоге");
+                addTorrentChoice(g.choices,{url,{},label});
+            }
+        }
+        if(!g.choices.empty()){g.torrent=g.choices.front().url;g.digest=g.choices.front().digest;}
         row.reset();
         consume(std::move(g),count);
         ++records;

@@ -225,6 +225,8 @@ static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item&
  require(descriptorDigest(bytes)==x.sha,"Файл .torrent изменился");
  if(progress)progress->trace("descriptor-parse");
  auto result=dementre::DescriptorReader(bytes).parse();
+ if(catalogMagnet(x.uri))require(!result.privateTorrent&&matchesMagnet(x.uri,result.infoHash),
+     "Метаданные не совпадают с magnet");
  if(progress)progress->trace("descriptor-ready",int(result.pieces.size()/20));
  require(result.size==uint64_t(x.size),"Размер раздачи изменился");
  return result;
@@ -286,7 +288,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
         auto pkg=load_descriptor(root,x,progress);
         dementre::Transfer local;auto& transfer=progress?*progress:local;
         dementre::DownloadResult result;
-        if(dementre::platform::http::isCatalogReference(x.uri)||dementre::platform::http::isCatalogTorrent(x.uri))
+        if(catalogMagnet(x.uri)||dementre::platform::http::isCatalogReference(x.uri)||dementre::platform::http::isCatalogTorrent(x.uri))
             result=dementre::downloadPeers(pkg,tmp,offset,transfer);
         else if(!pkg.seed.empty())result=dementre::download(pkg.seed,tmp,x.size,offset,transfer);
         else{
@@ -335,8 +337,8 @@ static void syncCheck(const dementre::Transfer* progress){
  if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");
 }
 static S indexStamp(const S& digest,size_t rows,size_t choices){
- // Earlier parsers ignored vr even when the JSONL itself was current.
- return digest+"/"+std::to_string(rows)+"/"+std::to_string(choices)+"/vr1";
+ // Earlier parsers ignored magnets even when the JSONL itself was current.
+ return digest+"/"+std::to_string(rows)+"/"+std::to_string(choices)+"/btih1";
 }
 // Compile the statements once per batch. Only one project JSON record needs
 // to be alive at a time, and the temp primary key rejects duplicates.
@@ -776,7 +778,8 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  }
  else if((cmd=="torrent-file"&&(n==2||n==3))||(cmd=="torrent-pkg"&&(n==2||n==3||n==4))){
     if(progress)progress->phase(RequestPhase::Torrent,"torrent-lookup");
-    const bool reference=n==3&&platform::http::isCatalogReference(a[2])&&a[1].empty();
+    const bool magnet=n==3&&catalogMagnet(a[2])&&a[1].empty();
+    const bool reference=magnet||(n==3&&platform::http::isCatalogReference(a[2])&&a[1].empty());
     require(reference||validDigest(a[1]),"Неверный идентификатор торрента");
     S digest=a[1];
 
@@ -798,17 +801,34 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     if(fromIndex)require(reference||platform::http::isCatalogTorrent(location),"Недопустимый адрес .torrent");
     if(progress)progress->trace("torrent-cache");
     auto dir=root/"torrents";io::directory(dir);
+    // Locate the file saved with Square without asking the swarm twice.
+    // Only a bounded, lowercase SHA-256 may be used as a filename.
+    if(magnet){
+        St saved(d,"SELECT value FROM app_settings WHERE key=?");
+        saved.set(1,location);
+        if(saved.step()&&validDigest(saved.str(0)))digest=saved.str(0);
+    }
     auto path=dir/(digest+".torrent");
     S bytes;
-    if(!reference&&io::exists(path)){
+    if(!digest.empty()&&io::exists(path)){
         bytes=io::read(path,2*1024*1024);
         if(descriptorDigest(bytes)!=digest)bytes.clear();
+        if(magnet&&!bytes.empty()){
+            const auto cached=dementre::DescriptorReader(bytes).parse();
+            if(cached.privateTorrent||!matchesMagnet(location,cached.infoHash))bytes.clear();
+            else if(progress)progress->trace("magnet-cache");
+        }
     }
     if(bytes.empty()){
         require(!progress||!progress->localOnly,"Нет локального описателя раздачи");
         if(progress)progress->phase(RequestPhase::Descriptor,"torrent-read");
         try{
-            bytes=fetchTorrent(location,[progress](const char* stage){
+            if(magnet){
+                require(progress,"Для magnet требуется активное задание");
+                progress->phase(RequestPhase::Magnet,"magnet-start");
+                bytes=resolveCatalogMagnet(location,*progress);
+                progress->checkCancel();
+            }else bytes=fetchTorrent(location,[progress](const char* stage){
                 if(progress){progress->checkCancel();progress->trace(stage);}
             },progress?&progress->cancel:nullptr);
         }catch(const DocumentTransferError& e){
@@ -828,6 +848,10 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
         require(actual==digest,"SHA-256 файла .torrent не совпадает");
         if(progress&&cmd=="torrent-file")progress->phase(RequestPhase::Commit,"torrent-save");
         io::replace(path,bytes);
+        if(magnet){
+            St saved(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)");
+            saved.set(1,location);saved.set(2,digest);saved.step();
+        }
     }
     if(cmd=="torrent-pkg"){
         if(progress)progress->phase(RequestPhase::Parsing,"torrent-parse");
@@ -1032,8 +1056,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progre
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
     S seed;
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}
-    // Alpha 30 shares the Alpha 29 seed. Keep any more recent online index.
-    if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.29")return {true,"Каталог готов"};
+    if(seed==DEMENTRE_VERSION)return {true,"Каталог готов"};
     auto updateIndex=[&]{
         importProject(d,io::read(resources/"ps4-games.jsonl",projectLimit),progress);
         St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");
@@ -1042,7 +1065,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progre
     };
     // These versions already provisioned the signed homebrew catalog and
     // user sources. Only replace the bundled project feed on their upgrade.
-    for(int i=13;i<=28;++i)if(seed=="0.7.0-alpha."+std::to_string(i)){
+    for(int i=13;i<=29;++i)if(seed=="0.7.0-alpha."+std::to_string(i)){
         updateIndex();
         return {true,"Каталог PS4 и PS VR обновлён"};
     }

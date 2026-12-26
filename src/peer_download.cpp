@@ -1,4 +1,5 @@
 #include "peer_download.hpp"
+#include "torrent_choice.hpp"
 #include <openssl/rand.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -375,6 +376,72 @@ uint32_t integer(View bytes){
 }
 S number(uint32_t n){n=htonl(n);return S(reinterpret_cast<const char*>(&n),4);}
 
+// BEP 10 negotiation and BEP 9 data headers. Never treat a peer-supplied
+// size as an allocation bound before checking it against the descriptor cap.
+constexpr unsigned maxInfo=2*1024*1024-8;
+constexpr unsigned metaBlock=16384;
+struct MetaHeader {
+    unsigned extension=0,size=0,type=UINT32_MAX,index=UINT32_MAX;
+    View payload;
+    explicit MetaHeader(View msg,bool handshake){
+        Reply r{};r.data=msg;
+        bool mapped=false;
+        auto number=[&]{
+            r.take('i');
+            unsigned n=0;
+            expect(r.front()>='0'&&r.front()<='9');
+            while(r.front()!='e'){
+                unsigned v=unsigned(r.front()-'0');
+                expect(v<=9&&n<=(maxInfo-v)/10);
+                n=n*10+v;r.data.remove_prefix(1);
+            }
+            r.take('e');return n;
+        };
+        r.take('d');
+        while(r.front()!='e'){
+            auto key=r.string();
+            if(handshake&&key=="m"){
+                expect(!mapped);mapped=true;
+                r.take('d');
+                while(r.front()!='e'){
+                    auto name=r.string();
+                    if(name=="ut_metadata"){expect(!extension);extension=number();expect(extension!=0);}
+                    else r.value(1);
+                }
+                r.take('e');
+            }else if(key==(handshake?"metadata_size":"total_size")){expect(!size);size=number();expect(size!=0);}
+            else if(!handshake&&key=="msg_type"){expect(type==UINT32_MAX);type=number();}
+            else if(!handshake&&key=="piece"){expect(index==UINT32_MAX);index=number();}
+            else r.value(1);
+        }
+        r.take('e');payload=r.data;
+        expect(size&&size<=maxInfo);
+        if(handshake)expect(extension&&extension<256&&payload.empty());
+        else expect(type==1&&index<=(size-1)/metaBlock&&payload.size()==std::min(metaBlock,size-index*metaBlock));
+    }
+};
+S rawInfoHash(View url){
+    if(!catalogMagnet(url))throw std::runtime_error("Недопустимый magnet");
+    url.remove_prefix(btihPrefix.size());
+    auto digit=[](char c){return c<='9'?c-'0':c-'a'+10;};
+    S hash;
+    for(size_t i=0;i<url.size();i+=2)hash.push_back(char((digit(url[i])<<4)|digit(url[i+1])));
+    return hash;
+}
+S checkedMetadata(const S& info,const S& hash){
+    unsigned char digest[20];unsigned n=0;
+    expect(!info.empty()&&info.size()<=maxInfo&&hash.size()==20&&
+           EVP_Digest(info.data(),info.size(),digest,&n,EVP_sha1(),nullptr)==1&&n==20&&
+           std::memcmp(digest,hash.data(),20)==0);
+    S descriptor="d4:info"+info+"e";
+    // A matching hash establishes swarm identity only. Validate the package
+    // structure and reject private metadata before any cache or queue write.
+    auto pkg=DescriptorReader(descriptor).parse();
+    expect(pkg.infoHash==hash);
+    if(pkg.privateTorrent)throw std::runtime_error("Закрытая раздача не поддерживается");
+    return descriptor;
+}
+
 class Peer {
     Socket tcp;
     Transfer& progress;
@@ -436,7 +503,7 @@ class Peer {
     }
     bool choked=true;
 public:
-    Peer(Address addr,const S& hash,const S& id,Transfer& p):tcp(SOCK_STREAM,p),progress(p){
+    Peer(Address addr,const S& hash,const S& id,Transfer& p,bool metadataOnly=false):tcp(SOCK_STREAM,p),progress(p){
         deadline=Clock::now()+6s;
 #ifdef DEMENTRE_ORBIS
         auto target=nativeAddress(addr);
@@ -474,10 +541,45 @@ public:
 #endif
         timeout="peer-handshake";
         const S header="\x13" "BitTorrent protocol";
-        sendAll(header+S(8,0)+hash+id);
+        // BEP 10 bit 20. Our local ut_metadata ID is 1, independent of the
+        // remote ID which we must use in outgoing requests.
+        S reserved(8,0);
+        if(metadataOnly)reserved[5]=0x10;
+        sendAll(header+reserved+hash+id);
         auto answer=read(68);
         expect(answer.substr(0,20)==header&&answer.substr(28,20)==hash&&answer.substr(48)!=id);
-        sendAll(number(1)+"\x02");
+        if(metadataOnly)expect((uint8_t(answer[25])&0x10)!=0);
+        else sendAll(number(1)+"\x02");
+    }
+    S metadata(const S& hash){
+        auto sendFrame=[&](unsigned extension,const S& body){
+            sendAll(number(uint32_t(body.size()+2))+char(20)+char(extension)+body);
+        };
+        unsigned skipped=0;
+        auto receiveFrame=[&](unsigned extension){
+            for(;;){
+                auto msg=message();
+                if(msg.size()>=2&&msg[0]==20&&uint8_t(msg[1])==extension)return msg;
+                expect(++skipped<=128);
+            }
+        };
+        timeout="peer-metadata-wait";
+        const auto end=Clock::now()+45s;
+        deadline=Clock::now()+8s;
+        sendFrame(0,"d1:md11:ut_metadatai1eee");
+        const auto hello=receiveFrame(0);
+        const MetaHeader remote(View(hello).substr(2),true);
+        S info;
+        info.reserve(remote.size);
+        for(unsigned i=0;info.size()<remote.size;++i){
+            deadline=std::min(end,Clock::now()+8s);
+            sendFrame(remote.extension,"d8:msg_typei0e5:piecei"+std::to_string(i)+"ee");
+            const auto response=receiveFrame(1);
+            const MetaHeader part(View(response).substr(2),false);
+            expect(part.index==i&&part.size==remote.size);
+            info.append(part.payload.data(),part.payload.size());
+        }
+        return checkedMetadata(info,hash);
     }
     S piece(size_t index,const TorrentPackage& pkg){
         constexpr size_t block=16384;
@@ -651,6 +753,41 @@ DownloadResult retryPeers(Transfer& p,uint64_t offset,Attempt attempt,Now now,Sl
 }
 #endif
 }
+S resolveCatalogMagnet(const S& location,Transfer& p){
+#ifdef DEMENTRE_ORBIS
+    const auto hash=rawInfoHash(location);
+    if(platform::systemInfo().networkError)throw TransferInterrupted("Не удалось запустить сетевую службу");
+    S descriptor;
+    try{
+        auto result=retryPeers(p,0,[&](uint64_t)->DownloadResult{
+            check(p);
+            if(platform::currentNetwork().link==false)throw PeerUnavailable(PeerIssue::Offline,"Сеть недоступна");
+            PeerIds ids(p);
+            auto candidates=discover(hash,p,0,ids);
+            p.trace("magnet-peers",int(candidates.size()));
+            if(candidates.empty())throw PeerUnavailable(PeerIssue::Empty,"DHT не нашёл пиров");
+            auto peerId="-DS0700-"+ids.take(12);
+            const auto end=Clock::now()+60s;
+            for(auto remote:candidates){
+                check(p);
+                if(Clock::now()>=end)break;
+                try{
+                    Peer peer(remote,hash,peerId,p,true);
+                    descriptor=peer.metadata(hash);
+                    p.trace("magnet-bytes",int(descriptor.size()));
+                    return DownloadResult::Complete;
+                }catch(const BadPeer& e){p.trace(e.reason);}
+            }
+            throw PeerUnavailable(PeerIssue::Exhausted,"Нет метаданных от пиров");
+        },Clock::now,waitRetry);
+        if(result!=DownloadResult::Complete)throw Stopped{};
+    }catch(const Stopped&){throw TransferInterrupted("Запрос отменён");}
+    return descriptor;
+#else
+    (void)location;(void)p;
+    throw std::runtime_error("Для magnet требуется Orbis");
+#endif
+}
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
 #ifdef DEMENTRE_ORBIS
     return retryPeers(p,offset,[&](uint64_t saved){
@@ -661,6 +798,32 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
 #endif
 }
 #ifdef DEMENTRE_ORBIS
+void checkMagnetMetadata(const platform::Checkpoint& step){
+    auto reject=[](auto operation){
+        try{operation();}catch(const BadPeer&){return;}
+        throw std::runtime_error("Ошибочные метаданные приняты");
+    };
+    try{
+        step("magnet-frame");
+        const S info="d6:lengthi4e4:name9:probe.pkg12:piece lengthi4e6:pieces20:"+S(20,'x')+"e";
+        const S size=std::to_string(info.size());
+        const S hello="d1:md11:ut_metadatai7ee13:metadata_sizei"+size+"ee";
+        const S data="d8:msg_typei1e5:piecei0e10:total_sizei"+size+"ee"+info;
+        const MetaHeader remote(hello,true),part(data,false);
+        expect(remote.extension==7&&part.index==0&&part.size==remote.size&&part.payload==info);
+        reject([]{MetaHeader("d1:md11:ut_metadatai1ee13:metadata_sizei2097153ee",true);});
+        reject([&]{MetaHeader(View(data).substr(0,data.size()-1),false);});
+        reject([&]{MetaHeader("d8:msg_typei1e5:piecei1e10:total_sizei"+size+"ee"+info,false);});
+        step("magnet-hash");
+        const S descriptor="d4:info"+info+"e";
+        const auto hash=DescriptorReader(descriptor).parse().infoHash;
+        expect(checkedMetadata(info,hash)==descriptor);
+        expect(rawInfoHash(S(btihPrefix)+S(40,'a'))==S(20,char(0xaa)));
+        expect(matchesMagnet(S(btihPrefix)+S(40,'a'),S(20,char(0xaa)))&&
+               !matchesMagnet(S(btihPrefix)+S(40,'a'),S(20,char(0xab))));
+        reject([&]{checkedMetadata(info+"x",hash);});
+    }catch(const BadPeer&){throw std::runtime_error("Ошибка протокола magnet");}
+}
 unsigned checkPeerRetry(const platform::Checkpoint& step){
     // Exercise the real Orbis timer once. All transfer attempts are local
     // callbacks, with no files, database, network or real download involved.

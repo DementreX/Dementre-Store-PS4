@@ -50,6 +50,7 @@ const char* requestTitle(RequestPhase phase){
  case RequestPhase::Package:return "Загрузка обновления";
  case RequestPhase::Hash:return "Проверка PKG и SHA-256";
  case RequestPhase::Torrent:return "Поиск раздачи в локальной базе";
+ case RequestPhase::Magnet:return "Magnet  Получение метаданных от пиров";
  case RequestPhase::Descriptor:return "Получение файла .torrent";
  case RequestPhase::Parsing:return "Проверка содержимого .torrent";
  case RequestPhase::Commit:return "Сохранение";
@@ -65,7 +66,7 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
           const std::string& disk,const std::string& active,std::optional<bool> connected){
  const bool peerJob=m.busy&&!active.empty()&&transfer.transport==Transport::Peer;
- const auto retry=peerJob?transfer.retrySeconds.load():0u;
+ const auto retry=m.busy?transfer.retrySeconds.load():0u;
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
  rect(r,46,23,42,42,90,232,204);
@@ -135,6 +136,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     const char* label=!available?"Нет ссылки для загрузки":
         m.cardJob()?"Перейти к загрузке":
         m.card->directPkg()?"Скачать PKG по HTTPS":
+        m.card->magnet()?"Скачать PKG через magnet":
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
     text(r,390,529,label,2,760,available?8:182,available?32:193,available?47:208);
  }else{
@@ -201,7 +203,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  }
  const bool canStop=m.busy&&canStopSync(transfer.sync)&&!m.keyboard;
  const bool cancelRequest=m.busy&&canCancel(request)&&!m.keyboard;
- text(r,50,609,cancelRequest?"Треугольник - отменить запрос   L1/R1 - сменить раздел":
+ text(r,50,609,cancelRequest?"Треугольник - отменить запрос   Круг - назад":
       canStop?"Треугольник - остановить синхронизацию   Круг - назад":
       loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
