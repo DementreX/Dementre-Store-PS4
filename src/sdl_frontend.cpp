@@ -308,7 +308,7 @@ struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* 
 // Independent of SQLite, the session logger, string allocations and folder creation.
 template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
 #ifdef DEMENTRE_ORBIS
-    int fd=sceKernelOpen("/data/Dementre-boot33.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
+    int fd=sceKernelOpen("/data/Dementre-boot34.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
     if(fd<0)return;
     sceKernelWrite(fd,line,N-1);
     sceKernelFsync(fd);
@@ -319,6 +319,7 @@ template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
 }
 int main(int argc,char** argv){try{
  bootMark("start " DEMENTRE_VERSION "\n");
+ bootMark("build " DEMENTRE_GIT_SHA "\n");
 #ifdef DEMENTRE_ORBIS
  (void)argc;(void)argv;
  constexpr bool smoke=false;
@@ -336,6 +337,7 @@ int main(int argc,char** argv){try{
  Sdl s;platform::Controller native;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
  log.event("pad",native.error);
+ bootMark("sdl-init\n");
  if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
  bool fallback=!nativeActive&&SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
  Screen screen;
@@ -344,8 +346,10 @@ int main(int argc,char** argv){try{
 #else
  constexpr bool fullscreen=false;
 #endif
+ bootMark("window\n");
  s.win=openScreen("Dementre Store",screen,fullscreen);
  if(!s.win)throw std::runtime_error(SDL_GetError());
+ bootMark("renderer\n");
  s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
  if(!s.r)s.r=SDL_CreateRenderer(s.win,-1,SDL_RENDERER_SOFTWARE);
  if(!s.r||!fitScreen(s.r,screen))throw std::runtime_error(SDL_GetError());
@@ -726,4 +730,7 @@ int main(int argc,char** argv){try{
  if(diskProbe.valid())diskProbe.wait();
  log.event("shutdown");
  return 0;
- }catch(const std::exception& e){std::cerr<<"Dementre SDL: "<<e.what()<<'\n';return 1;}}
+ }catch(const std::exception& e){
+    bootMark("exception\n");
+    std::cerr<<"Dementre SDL: "<<e.what()<<'\n';return 1;
+ }catch(...){bootMark("unknown-exception\n");return 1;}}
