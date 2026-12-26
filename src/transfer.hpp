@@ -1,5 +1,6 @@
 #pragma once
 #include "diagnostics.hpp"
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <string>
 namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
+enum class PeerStage {Waiting,Requested,Receiving};
 enum class PeerIssue {Offline=1,Dns,Udp,Dht,Empty,Stalled,Exhausted};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
 inline bool canStopSync(SyncPhase phase){
@@ -41,10 +43,22 @@ struct Transfer {
     std::atomic<bool> verifying{false};
     std::atomic<uint64_t> checkedBytes{0};
     std::atomic<unsigned> peerAttempt{0},peerCount{0},pieceKiB{0};
+    std::atomic<PeerStage> peerStage{PeerStage::Waiting};
     std::atomic<unsigned> retrySeconds{0};
     std::atomic<PeerIssue> retryIssue{PeerIssue::Offline};
     uint64_t limit=0,uploadLimit=0;
+    // Sample all fields that can affect the visible transfer without
+    // allocating text or submitting an unchanged SDL frame.
+    using Display=std::array<uint64_t,17>;
+    Display display()const{
+        return {total.load(),bytes.load(),speed.load(),upload.load(),peers.load(),
+                checkedBytes.load(),verifying.load(),peerAttempt.load(),peerCount.load(),
+                pieceKiB.load(),retrySeconds.load(),uint64_t(retryIssue.load()),
+                uint64_t(peerStage.load()),pause.load(),cancel.load(),
+                uint64_t(transport.load()),uint64_t(request.load())};
+    }
     void reset(){
+        peerStage=PeerStage::Waiting;
         verifying=false;checkedBytes=0;
         peerAttempt=0;peerCount=0;pieceKiB=0;retrySeconds=0;retryIssue=PeerIssue::Offline;
         request=RequestPhase::Idle;limit=uploadLimit=0;requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}

@@ -560,7 +560,10 @@ public:
                 const uint32_t fields[]={htonl(uint32_t(index)),htonl(uint32_t(offset)),htonl(uint32_t(n))};
                 std::memcpy(req+5,fields,sizeof(fields));
                 send(View(req,sizeof(req)));
-                if(firstBlock)progress.trace("peer-request",int(n));
+                if(firstBlock){
+                    progress.peerStage=PeerStage::Requested;
+                    progress.trace("peer-request",int(n));
+                }
             }
             const View msg=read();
             if(++control>4096)throw BadPeer{"peer-control-limit"};
@@ -582,7 +585,11 @@ public:
             if(type!=7)continue;
             expect(active&&!choked&&msg.size()>9&&msg.size()<=9+16384&&integer(msg.substr(1))==index);
             const auto received=window.put(integer(msg.substr(5)),msg.substr(9));
-            if(firstBlock){progress.trace("peer-block",int(received));firstBlock=false;}
+            if(firstBlock){
+                progress.peerStage=PeerStage::Receiving;
+                progress.trace("peer-block",int(received));
+                firstBlock=false;
+            }
             control=0;
             progress.pieceKiB=unsigned(received>>10);
             deadline=Clock::now()+12s;
@@ -800,6 +807,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
             history.tried(remote);
             auto attempt=Clock::now();
             try{
+                p.peerStage=PeerStage::Waiting;
                 p.trace("peer-connect",int(p.peerAttempt.load()));
                 Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;
                 p.trace("peer-ready",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));

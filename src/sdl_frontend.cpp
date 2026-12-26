@@ -397,6 +397,7 @@ int main(int argc,char** argv){try{
  Poster poster;
  Transfer transfer;transfer.log=&log;std::string active;
  Uint32 started=0,lastSample=0,lastProgress=0;
+ std::optional<Transfer::Display> lastTransfer;
  int operation=0;
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
@@ -419,6 +420,7 @@ int main(int argc,char** argv){try{
     try{
         started=lastSample=SDL_GetTicks();
         lastProgress=started-250;
+        lastTransfer.reset();
         repaint=true;
         resumesSchedule=args[0]=="catalog-sync"||(args[0]=="settings"&&args.size()>1&&
                           (args[1]=="sync_minutes"||args[1]=="defaults"));
@@ -566,7 +568,9 @@ int main(int argc,char** argv){try{
     if(const char* name=probe.exchange(nullptr))m.status=std::string("Проверка  ")+name;
   }
   const auto request=transfer.request.load();
-  if(m.busy&&request!=RequestPhase::Idle){
+  const auto transferSize=transfer.total.load();
+  const bool showingTransfer=m.busy&&transferSize&&(request==RequestPhase::Idle||(request==RequestPhase::Package&&!transfer.cancel));
+  if(m.busy&&request!=RequestPhase::Idle&&!showingTransfer){
     const Uint32 elapsed=SDL_GetTicks()-started;
     m.status=std::string(transfer.cancel?"Ожидание отмены":requestTitle(request))+"  "+std::to_string(elapsed/1000)+" с";
     if(SDL_TICKS_PASSED(now,lastSample+10000)){
@@ -577,11 +581,11 @@ int main(int argc,char** argv){try{
   }
   // Keep the 16 ms input poll. Sample counters and format transfer labels
   // independently so a static peer wait does not continually allocate text.
-  const auto transferSize=transfer.total.load();
-  const bool showingTransfer=m.busy&&transferSize&&(request==RequestPhase::Idle||(request==RequestPhase::Package&&!transfer.cancel));
+  if(!showingTransfer)lastTransfer.reset();
   if(showingTransfer&&(queueFrame||repaint||now-lastProgress>=250)){
     lastProgress=now;
     if(close_requested)transfer.pause=true;
+    const auto latest=transfer.display();
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     if(now-lastSample>=10000){
         lastSample=now;
@@ -592,12 +596,17 @@ int main(int argc,char** argv){try{
             log.event("transfer-sdl",SDL_GetNumAllocations());
         }
     }
-    auto total=transferSize,peers=transfer.peers.load();
-    if(transfer.verifying){
+    if(!lastTransfer||latest!=*lastTransfer||queueFrame||repaint){
+      lastTransfer=latest;
+      repaint=true;
+      auto total=transferSize,peers=transfer.peers.load();
+      if(transfer.cancel)m.status="Отмена загрузки...";
+      else if(transfer.pause)m.status="Пауза. Сохранение загрузки...";
+      else if(transfer.verifying){
         auto checked=std::min(transfer.checkedBytes.load(),total);
         m.status="Проверка PKG  "+std::to_string(int(100.0*checked/total))+"%  "+
                  std::to_string(checked>>20)+"/"+std::to_string(total>>20)+" МиБ";
-    }else{
+      }else{
         auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
         m.status=backend+(request==RequestPhase::Package?std::string("Обновление"):
            transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
@@ -606,10 +615,15 @@ int main(int argc,char** argv){try{
         if(transfer.transport==Transport::Peer&&transfer.peerCount){
             if(!peers)m.status="BitTorrent  Подключение к пиру "+std::to_string(transfer.peerAttempt.load())+
                 "/"+std::to_string(transfer.peerCount.load())+"   Сохранено "+std::to_string(b>>20)+" МиБ";
+            else if(transfer.peerStage==PeerStage::Waiting)
+                m.status="BitTorrent  Ожидание разрешения пира на передачу";
+            else if(transfer.peerStage==PeerStage::Requested)
+                m.status="BitTorrent  Ожидание первого блока от пира";
             else if(auto partial=transfer.pieceKiB.load())
                 m.status+="  В части "+std::to_string(partial)+" КиБ";
             else if(!speed)m.status="BitTorrent  Пир подключён. Ожидание данных   Сохранено "+std::to_string(b>>20)+" МиБ";
         }else if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
+      }
     }
   }
   if(!nativeActive&&s.pad){
@@ -683,7 +697,7 @@ int main(int argc,char** argv){try{
   }
   // VideoOut retains the submitted frame. Keep polling ScePad and SDL
   // events, but do not rebuild thousands of glyph rectangles when idle.
-  if(smoke||repaint||queueFrame||(m.busy&&now-lastDraw>=(showingTransfer?250u:66u))){
+  if(smoke||repaint||queueFrame||(m.busy&&!showingTransfer&&now-lastDraw>=66u)){
       if(frames==1)bootMark("draw\n");
       draw(s.r,m,visibleRows,transfer,poster,disk,active,connected);
       ++draws;lastDraw=now;repaint=false;
