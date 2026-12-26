@@ -57,7 +57,11 @@ struct UiModel {
  std::string actions() const;
  std::string letter(size_t i)const;
  void open(Tab next);
+ const char* vrTitle()const{
+    return vrFilter==1?"PS VR   Нужен шлем":vrFilter==2?"PS VR   Шлем по желанию":"Игры PS VR   Все";
+ }
 private:
+ unsigned vrFilter=0;
  std::array<size_t,10> focus{};
  bool packagesOnly=false;
  std::string checkedChannel,checkedMessage;

@@ -81,7 +81,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy","idle_policy","release_https"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -117,7 +117,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "space-list","space-service","space-user-path","space-user-code",
             "space-packages","space-db","space-root","space-loaded-sys","space-loaded-util",
             "space-sysmodule","space-mount","space-app-util","space-app-sys","space-common-util","space-common-sys",
-            "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes",
+            "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes","catalog_vr",
+            "vr-parser","vr-sections","vr-filter",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
             "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",
@@ -445,6 +446,47 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         ok=ok&&sample.queueRemaining("",0)==(2ull<<30)&&sample.queueRemaining("one",2ull<<30)==(1ull<<30);
         r.status=ok?"PASS":"FAIL";r.code=ok?0:-1;
         r.detail=ok?"Размеры, варианты и сортировка проверены":"Ошибка размера в списке или порядке поиска";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    run("catalog_vr","Каталог PS VR","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        step("vr-parser");
+        auto detail=parse_metadata(R"(<html><head><meta name="title" content="[PS4 VR] Пример (CUSA10010) [1.01]"></head><body><div class="fstory-content">PS VR: Требуется</div></body></html>)",
+            "https://love-games1.net/load/igry_dlja_konsolej/playstation_4_vr/example/43-1-0-1");
+        bool ok=detail.size()==1&&detail[0].category=="VR_GAME"&&detail[0].vr=="required";
+        step("vr-sections");
+        UiModel sample({},"12.00");
+        auto& cards=sample.data.discovered;
+        cards.resize(3);
+        cards[0].title="Обычная";cards[0].category="GAME";
+        cards[1].title="В шлеме";cards[1].category="VR_GAME";cards[1].vr="required";
+        cards[2].title="Два режима";cards[2].category="VR_GAME";cards[2].vr="optional";
+        cards[2].choices={{"a","","#123  1.76 GB"}};
+        sample.tab=Tab::Games;
+        auto rows=sample.rows();
+        ok=ok&&rows.size()==2&&rows[0].title==cards[0].title&&rows[1].title==cards[2].title;
+        sample.tab=Tab::VR;
+        rows=sample.rows();
+        ok=ok&&rows.size()==2&&rows[0].title==cards[1].title&&rows[1].title==cards[2].title;
+        step("vr-filter");
+        auto next=[&](Input key){
+            if(sample.input(key,&rows))ok=false;
+            rows=sample.rows();
+        };
+        next(Input::Refresh);
+        ok=ok&&rows.size()==1&&rows[0].title==cards[1].title;
+        next(Input::Refresh);
+        ok=ok&&rows.size()==1&&rows[0].title==cards[2].title&&rows[0].sizeText=="1,76 ГБ";
+        next(Input::Refresh);
+        ok=ok&&rows.size()==2;
+        next(Input::Secondary);
+        ok=ok&&rows.size()==1&&rows[0].title==cards[2].title;
+        sample.input(Input::Confirm,&rows);
+        ok=ok&&sample.card&&sample.card->hasTorrent()&&sample.card->subtitle.find("по желанию")!=std::string::npos;
+        r.status=ok?"PASS":"FAIL";r.code=ok?0:-1;
+        r.detail=ok?"Режимы PS VR, карточки и фильтры проверены":"Ошибка разделения PS4 и PS VR";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

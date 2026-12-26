@@ -49,7 +49,7 @@ struct ViewChanges {
     std::optional<bool> autoCheck,autoDownload;
 };
 // All operations acquire a per-store lock. Never call simultaneously for one root.
-Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources);
+Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources,Transfer* progress=nullptr);
 Snapshot snapshot(const std::filesystem::path& root,Transfer* transfer=nullptr);
 // Check the stored image without migrating it or allocating a second UI model.
 int64_t checkCatalog(const std::filesystem::path& root,const platform::Checkpoint& step={});

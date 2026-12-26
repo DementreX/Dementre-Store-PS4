@@ -75,7 +75,8 @@ void add(std::vector<GameMetadata>& out,GameMetadata g,const S& source) {
     g.source=source;
     if(g.category!="GAME"&&g.category!="UTILITY"&&g.category!="VR_GAME")g.category="UNKNOWN";
     if(g.vr!="optional"&&g.vr!="required")g.vr.clear();
-    if(g.title.find("[PS VR Only]")!=S::npos)g.vr="required";
+    if(g.title.find("[PS VR Only]")!=S::npos||g.title.find("[PS4 VR Only]")!=S::npos)g.vr="required";
+    if(g.vr.empty()&&g.title.find("[VR Compatible]")!=S::npos)g.vr="optional";
     if(!g.vr.empty()||g.title.find(" PSVR ")!=S::npos||g.title.find("[PS VR]")!=S::npos||
        g.title.find(" VR ")!=S::npos||(g.title.size()>3&&g.title.substr(g.title.size()-3)==" VR"))
         g.category="VR_GAME";
@@ -167,7 +168,8 @@ void xmlRecords(xmlNode* node,const S& location,std::vector<GameMetadata>& out,u
 }
 namespace {
 bool loveGamesCard(const S& location){
-    return location.rfind("https://love-games1.net/load/igry_dlja_konsolej/igry_dlja_playstation_4/",0)==0;
+    return location.rfind("https://love-games1.net/load/igry_dlja_konsolej/igry_dlja_playstation_4/",0)==0||
+           location.rfind("https://love-games1.net/load/igry_dlja_konsolej/playstation_4_vr/",0)==0;
 }
 GameMetadata parseLoveGamesCard(xmlDoc* doc){
     std::unique_ptr<xmlXPathContext,decltype(&xmlXPathFreeContext)> ctx(xmlXPathNewContext(doc),xmlXPathFreeContext);
@@ -178,13 +180,20 @@ GameMetadata parseLoveGamesCard(xmlDoc* doc){
         return obj->stringval?clip(reinterpret_cast<const char*>(obj->stringval)):S();
     };
     auto title=value("string((//meta[@name='title']/@content)[1])");
-    static const std::regex pattern(R"(^\[PS4\] (.+) \((CUSA[0-9]{5})\) \[([0-9]{1,2}\.[0-9]{1,2})\]$)",std::regex::icase);
+    static const std::regex pattern(R"(^\[PS4(\s*VR( Only|\s*\+\s*PS Move)?)?\]\s*(.+) \((CUSA[0-9]{5})\)(?: \[([0-9]{1,2}\.[0-9]{1,2})\])?$)",std::regex::icase);
     std::smatch m;
-    check(std::regex_match(title,m,pattern),"Love Games: неизвестный формат названия PS4");
+    check(title.size()<=600&&std::regex_match(title,m,pattern),"Love Games: неизвестный формат названия PS4");
     GameMetadata game;
-    game.title=m[1];game.title_id=m[2];game.version=m[3];
-    if(game.version.size()-game.version.find('.')==2)game.version.insert(game.version.find('.')+1,1,'0');
-    game.category="GAME";
+    game.title=m[3];game.title_id=m[4];game.version=m[5];
+    if(!game.version.empty()&&game.version.size()-game.version.find('.')==2)
+        game.version.insert(game.version.find('.')+1,1,'0');
+    game.category=m[1].matched?"VR_GAME":"GAME";
+    const auto story=value("normalize-space(//div[contains(@class,'fstory-content')])");
+    if(game.title_id!="CUSA24767"&&game.title_id!="CUSA00001"&&game.title_id!="CUSA11650"&&game.title_id!="CUSA27005"){
+        if(m[2].str()==" Only"||game.title_id=="CUSA07210"||story.find("PS VR: Требуется")!=S::npos)
+            game.vr="required";
+        else if(story.find("PS VR: Поддерживается")!=S::npos)game.vr="optional";
+    }
     game.description=value("string((//meta[@name='description']/@content)[1])");
     game.cover=value("string((//link[@rel='image_src']/@href)[1])");
     return game;
@@ -261,7 +270,13 @@ void visitProject(const S& data,const ProjectRow& consume){
         // The project feed has only absolute cover addresses, with no HTML base.
         if(g.cover.rfind("https://",0)!=0)g.cover.clear();
         g.version=valid_version(jstr(row.get(),"version"));g.min_fw=valid_version(jstr(row.get(),"min_fw"));
-        g.region=jstr(row.get(),"region");g.category=jstr(row.get(),"category")=="VR_GAME"?"VR_GAME":"GAME";
+        g.region=jstr(row.get(),"region");
+        json_object* mode=nullptr;
+        if(json_object_object_get_ex(row.get(),"vr",&mode)){
+            g.vr=jstr(row.get(),"vr");
+            check(g.vr=="optional"||g.vr=="required","Неверный режим PS VR");
+        }
+        g.category=(!g.vr.empty()||jstr(row.get(),"category")=="VR_GAME")?"VR_GAME":"GAME";
         check(!g.title.empty()&&g.title.size()<=600&&g.title_id.size()<=16&&g.region.size()<=12,"Неверная карточка");
         g.key=g.title_id+"|"+g.version+"|"+g.region+"|"+g.title;
         if(auto* choices=get("choices")){

@@ -71,6 +71,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     text(r,102,y+13,sections[i],2,201,focused?8:active?255:177,focused?30:active?255:195,focused?46:active?255:220);
  }
  auto title=m.filters?"Фильтры и сортировка":m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
+ if(m.tab==Tab::VR&&!m.filters&&!m.logs)title=m.vrTitle();
  text(r,338,119,title,3,720,230,240,255);
  if(m.preview){
     const auto& offer=*m.preview;
@@ -340,7 +341,8 @@ int main(int argc,char** argv){try{
 #ifdef DEMENTRE_ORBIS
  bootMark("bootstrap\n");
  log.event("bootstrap");
- auto initial=bootstrap(root,"/app0");
+ Transfer startup;startup.log=&log;
+ auto initial=bootstrap(root,"/app0",&startup);
  log.event("bootstrap",initial.ok?0:-1);
  if(!initial.ok)log.error(initial.message);
  m.status=initial.message;

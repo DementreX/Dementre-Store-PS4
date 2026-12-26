@@ -335,7 +335,8 @@ static void syncCheck(const dementre::Transfer* progress){
  if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");
 }
 static S indexStamp(const S& digest,size_t rows,size_t choices){
- return digest+"/"+std::to_string(rows)+"/"+std::to_string(choices);
+ // Earlier parsers ignored vr even when the JSONL itself was current.
+ return digest+"/"+std::to_string(rows)+"/"+std::to_string(choices)+"/vr1";
 }
 // Compile the statements once per batch. Only one project JSON record needs
 // to be alive at a time, and the temp primary key rejects duplicates.
@@ -421,14 +422,6 @@ static S knownProjectDigest(DB& d){
     if(validDigest(digest)&&saved==indexStamp(digest,counts.num(0),counts.num(1)))return digest;
     return {};
  }
- // Legacy packaged seeds shared the same index. Do not infer identity
- // from row count alone, or apply this shortcut to a different seed.
- if(counts.num(0)!=2834||counts.num(1)!=2812)return {};
- St seed(d,"SELECT value FROM app_settings WHERE key='seed'");
- if(!seed.step())return {};
- const auto version=seed.str(0);
- for(int i=13;i<=26;++i)if(version=="0.7.0-alpha."+std::to_string(i))
-    return "741b1602dbe65794437e22bf7551b349b71598896eaa0a45f8349dcb6ec941c7";
  return {};
 }
 static bool sameProject(DB& d,const S& digest){
@@ -1034,17 +1027,24 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
-Result bootstrap(const fs::path& root,const fs::path& resources) {
+Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progress) {
  try {
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
-    {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step()){
-        auto seed=q.str(0);
-        // Same packaged index and homebrew signature since Alpha 13.
-        if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
-           seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16"||seed=="0.7.0-alpha.17"||
-           seed=="0.7.0-alpha.18"||seed=="0.7.0-alpha.19"||seed=="0.7.0-alpha.20"||
-           seed=="0.7.0-alpha.21"||seed=="0.7.0-alpha.22"||seed=="0.7.0-alpha.23"||seed=="0.7.0-alpha.24"||seed=="0.7.0-alpha.25"||seed=="0.7.0-alpha.26"||seed=="0.7.0-alpha.27")return {true,"Каталог готов"};
-    }}
+    S seed;
+    {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}
+    if(seed==DEMENTRE_VERSION)return {true,"Каталог готов"};
+    auto updateIndex=[&]{
+        importProject(d,io::read(resources/"ps4-games.jsonl",projectLimit),progress);
+        St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");
+        q.set(1,DEMENTRE_VERSION);q.step();
+        d.save();
+    };
+    // These versions already provisioned the signed homebrew catalog and
+    // user sources. Only replace the bundled project feed on their upgrade.
+    for(int i=13;i<=28;++i)if(seed=="0.7.0-alpha."+std::to_string(i)){
+        updateIndex();
+        return {true,"Каталог PS4 и PS VR обновлён"};
+    }
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
         d.exec("BEGIN IMMEDIATE");
@@ -1055,7 +1055,6 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
                    "INSERT INTO app_settings(key,value) VALUES('archive_tracker_seed','1');COMMIT");
         }catch(...){d.exec("ROLLBACK");throw;}
     }
-    auto bytes=io::read(resources/"ps4-games.jsonl",projectLimit);
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
     struct Detail{const char* id;const char* description;const char* digest;};
     for(auto entry:std::initializer_list<Detail>{
@@ -1068,9 +1067,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         detail.set(2,S(platform::endpoints::homebrewBase)+entry.id+".torrent");
         detail.set(3,entry.digest);detail.set(4,entry.id);detail.step();
     }
-    importProject(d,bytes,nullptr);
-    St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");q.set(1,DEMENTRE_VERSION);q.step();
-    d.save();return {true,"Каталог готов"};
+    updateIndex();return {true,"Каталог готов"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
 // This local, historical report is for display only. It never authorizes
@@ -1176,11 +1173,19 @@ void checkIndexSync(const platform::Checkpoint& step){
     DB test(":memory:");
     migrate(test);
     const S head=R"({"schema":1,"count":2})" "\n";
-    const S first=R"({"title":"Игра 1","title_id":"CUSA10001","version":"1.00"})" "\n";
-    const S second=R"({"title":"Игра 2","title_id":"CUSA10002"})" "\n";
+    const S first=R"({"title":"Игра 1","title_id":"CUSA10001","version":"1.00","vr":"required"})" "\n";
+    const S second=R"({"title":"Игра 2","title_id":"CUSA10002","vr":"optional"})" "\n";
     const S source=head+first+second;
     step("sync-import");
     importProject(test,source,nullptr);
+    // Simulate Alpha 28 having synced an identical JSONL without storing vr.
+    test.exec("UPDATE discovered SET vr='',category='GAME';"
+              "UPDATE app_settings SET value=substr(value,1,64)||'/2/0' WHERE key='project_stamp_v1'");
+    importProject(test,source,nullptr);
+    {
+        St modes(test,"SELECT vr FROM discovered WHERE category='VR_GAME' ORDER BY title_id");
+        require(modes.step()&&modes.str(0)=="required"&&modes.step()&&modes.str(0)=="optional","vr upgrade");
+    }
     const auto changes=sqlite3_total_changes(test.p);
     step("sync-hit");
     test.catalogWritten=false;
@@ -1188,7 +1193,8 @@ void checkIndexSync(const platform::Checkpoint& step){
     require(!test.catalogWritten&&changes==sqlite3_total_changes(test.p),"cache miss");
     step("sync-rollback");
     const S changed=R"({"title":"Игра 1","title_id":"CUSA10001","version":"1.00","description":"Другая"})" "\n";
-    for(const S& invalid:{head+changed,head+changed+first}){
+    const S invalidMode=R"({"title":"Игра 2","vr":"sometimes"})" "\n";
+    for(const S& invalid:{head+changed,head+changed+first,head+changed+invalidMode}){
         bool rejected=false;
         try{importProject(test,invalid,nullptr);}
         catch(const std::runtime_error&){rejected=true;}

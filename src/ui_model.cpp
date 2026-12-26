@@ -98,7 +98,7 @@ S meta(const S& id,const S& v,const S& fw){
 }
 const char* category(const S& type,const S& vr){
     if(type=="UTILITY")return "Утилита";
-    if(type=="VR_GAME")return vr=="optional"?"PS VR по желанию":vr=="required"?"Нужна PS VR":"PS VR";
+    if(type=="VR_GAME")return vr=="optional"?"PS VR по желанию":vr=="required"?"Нужен PS VR":"PS VR";
     if(type=="GAME")return "Игра PS4";
     return "Категория не указана";
 }
@@ -187,12 +187,23 @@ std::vector<Row> UiModel::rows() const {
  switch(tab){
  case Tab::Home:{
     auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
-    size_t games=data.games.size(),torrents=0;
-    for(const auto& item:data.discovered)if(section(Tab::Games,item.category,item.vr)){
-        ++games;torrents+=item.choices.size();
+    size_t games=0,torrents=0,vrGames=0,vrChoices=0,required=0,optional=0;
+    for(const auto& item:data.games){
+        games+=section(Tab::Games,item.category,"");
+        vrGames+=section(Tab::VR,item.category,"");
+    }
+    for(const auto& item:data.discovered){
+        if(section(Tab::Games,item.category,item.vr)){
+            ++games;torrents+=item.choices.size();
+        }
+        if(section(Tab::VR,item.category,item.vr)){
+            ++vrGames;vrChoices+=item.choices.size();
+            required+=item.vr=="required";optional+=item.vr=="optional";
+        }
     }
     out={{"Игры PlayStation 4","Карточек  "+std::to_string(games)+"   Раздач  "+std::to_string(torrents),"Открыть список игр"},
-         {"Игры PS VR","Обязательная и дополнительная поддержка"},
+         {"Игры PS VR","Карточек  "+std::to_string(vrGames)+"   Раздач  "+std::to_string(vrChoices),
+          "Нужен шлем  "+std::to_string(required)+"   Шлем по желанию  "+std::to_string(optional)},
          {"Утилиты","Приложения и инструменты"},
          {"Поиск по всем записям","Карточек  "+std::to_string(data.games.size()+data.discovered.size()),"Включая записи без категории"},
          {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
@@ -206,6 +217,7 @@ std::vector<Row> UiModel::rows() const {
     size_t next=0;
     auto accept=[&](const S& type,const S& vr,const S& fw,const S& origin,const S& area){
         if(!section(tab,type,vr))return false;
+        if(tab==Tab::VR&&vrFilter)return vr==(vrFilter==1?"required":"optional");
         if(tab!=Tab::Search)return true;
         if(!source.empty()&&source!=origin)return false;
         if(!region.empty()&&region!=area)return false;
@@ -268,7 +280,8 @@ std::vector<Row> UiModel::rows() const {
         S body=x.description;
         if(body.empty())body="Источник не передал описание. "+desc;
         else if(x.choices.empty())body+="\n"+S(category(x.category,x.vr))+"  "+x.source;
-        out.emplace_back(x.title,(x.choices.empty()?"Описание  ":"Торрент  ")+info,body);
+        auto label=x.category=="VR_GAME"?category(x.category,x.vr):x.choices.empty()?"Описание":"Торрент";
+        out.emplace_back(x.title,S(label)+"  "+info,body);
         out.back().cover=x.cover;out.back().choices=x.choices;out.back().digest=x.choices.empty()?x.digest:x.choices.front().digest;
     }
     // Compute after merging mirrors, before sorting. Skip the search prompt.
@@ -347,6 +360,7 @@ std::vector<Row> UiModel::rows() const {
          {"Ручная загрузка Alpha","Выбор выпуска и подтверждение","Локальная проверка правил. Без скачивания PKG","preview_policy"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
          {"Размеры игр","Каталог и поиск","Проверка вариантов, единиц и сортировки без сети","catalog_sizes"},
+         {"Каталог PS VR","Режимы шлема и карточки","Проверка разделов и фильтров без сети","catalog_vr"},
          {"Синхронизация индекса","Повтор и откат","Отдельная база в памяти. Без изменения каталога","index_sync"},
          {"Версия системы","","","firmware"},{"Графика","","","graphics"},{"Контроллер","","","pad"},
          {"Файловая система","","","storage"},{"Права рабочих файлов","Результат применения 0777","","permissions"},
@@ -622,6 +636,11 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
     return {};
  }
  if(k==Input::Refresh&&tab==Tab::Search){filters=true;selected=0;return {};}
+ if(k==Input::Refresh&&tab==Tab::VR){
+    vrFilter=(vrFilter+1)%3;selected=0;
+    status=packagesOnly?"Только с загрузкой":"Все карточки выбранного режима";
+    return {};
+ }
  if(k==Input::Refresh)return Command{tab==Tab::Sources?"source-sync":"@refresh"};
  auto& row=list[selected];
  if(tab==Tab::Home&&k==Input::Confirm){
@@ -707,7 +726,8 @@ S UiModel::actions()const{
     return "Крест - новая версия   Квадрат - копия текущей Alpha   Круг - назад";
  switch(tab){
  case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
- case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
+ case Tab::VR:return "Крест - открыть   Треугольник - шлем   Квадрат - фильтр загрузок   L2/R2 - листать";
+ case Tab::Games:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
  case Tab::Queue:
     if(selected<data.jobs.size()){
         const auto& job=data.jobs[selected];
