@@ -23,7 +23,7 @@ struct Inventory {
     std::vector<std::string> present;
     int64_t unixTime=0;
 };
-struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;std::string projectDigest;};
+struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false,alphaCache=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;std::string projectDigest;};
 // A transient choice on the controller. Never treated as a signed manifest.
 struct PreviewOffer {
     std::string tag,sha;
@@ -46,7 +46,7 @@ struct ViewChanges {
     std::optional<std::vector<Source>> sources;
     std::optional<Preferences> prefs;
     std::optional<std::string> channel;
-    std::optional<bool> autoCheck,autoDownload;
+    std::optional<bool> autoCheck,autoDownload,alphaCache;
 };
 // All operations acquire a per-store lock. Never call simultaneously for one root.
 Result bootstrap(const std::filesystem::path& root,const std::filesystem::path& resources,Transfer* progress=nullptr);

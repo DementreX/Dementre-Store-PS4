@@ -1,6 +1,9 @@
 #ifdef DEMENTRE_ORBIS
 #include <fcntl.h>
 #include <orbis/libkernel.h>
+#ifndef DEMENTRE_BOOT_LOG
+#define DEMENTRE_BOOT_LOG "/data/Dementre-boot.log"
+#endif
 #endif
 #include "display.hpp"
 #include "poster.hpp"
@@ -417,7 +420,7 @@ int main(int argc,char** argv){try{
  Uint32 nextLink=SDL_GetTicks();
  IdleClock idle(nextLink);
  unsigned draws=0;
- bool repaint=true;
+ bool repaint=true,updateOperation=false;
  Uint32 lastDraw=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
@@ -440,7 +443,9 @@ int main(int argc,char** argv){try{
             log.exportTo("/mnt/usb0");log.event("usb-export");m.status="Экспорт завершён";return;
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
-        if(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage"||args[0].rfind("preview-",0)==0)
+        updateOperation=args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage"||
+                        args[0]=="update-export"||args[0]=="preview-save";
+        if((updateOperation&&args[0]!="update-export")||args[0].rfind("preview-",0)==0)
             transfer.request=RequestPhase::Update;
         if(args[0]=="torrent-pkg"||args[0]=="torrent-file")transfer.request=RequestPhase::Torrent;
         if(args[0]=="catalog-sync"||args[0]=="catalog-auto")transfer.sync=SyncPhase::Index;
@@ -456,7 +461,7 @@ int main(int argc,char** argv){try{
         });
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
  };
- bool checkedUpdates=false;
+ bool scheduling=false;
  const Uint32 autoAfter=SDL_GetTicks()+30000;
  bootMark("rows\n");
  const std::array<SDL_Scancode,14> keys={SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_RETURN,SDL_SCANCODE_X,SDL_SCANCODE_R,SDL_SCANCODE_ESCAPE,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN,SDL_SCANCODE_F1,SDL_SCANCODE_F2,SDL_SCANCODE_Q,SDL_SCANCODE_E};
@@ -523,6 +528,10 @@ int main(int argc,char** argv){try{
             log.event(transfer.transport==Transport::Peer?"fetch-peer":transfer.transport==Transport::Orbis?"fetch-sce":"fetch-curl",w.result.ok?0:-1);
         log.event("elapsed-ms",int(SDL_GetTicks()-started));
         if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
+        if(updateOperation&&w.result.ok&&!w.result.preview&&!transfer.cancel){
+            m.updateNotice=w.result.message;
+            if(m.tab==Tab::Settings||m.tab==Tab::Home)dirty=true;
+        }
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result),SDL_GetTicks());
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
   }
@@ -558,15 +567,10 @@ int main(int argc,char** argv){try{
         });
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }
-  if(!close_requested&&!smoke&&!m.preview&&SDL_TICKS_PASSED(now,autoAfter)){
-    if(!checkedUpdates&&!m.busy){
-        checkedUpdates=true;
-        try{
-            if(!m.firmware.empty()&&platform::storage::exists(update_key(root))&&platform::storage::exists(root/"updates.enabled"))
-                start({platform::storage::exists(root/"updates.auto-download")?"update-auto-stage":"update-check",m.firmware});
-        }catch(const std::exception& e){m.status=e.what();}
-    }
-    if(auto scheduled=m.scheduled(now)){log.event("auto");start(*scheduled);}
+  if(!scheduling&&SDL_TICKS_PASSED(now,autoAfter))scheduling=true;
+  if(!close_requested&&!smoke&&!m.preview&&scheduling){
+    if(auto update=m.scheduledUpdate(now)){log.event("update-scheduled");start(*update);}
+    else if(auto scheduled=m.scheduled(now)){log.event("auto");start(*scheduled);}
   }
   if(m.busy){
     if(const char* name=probe.exchange(nullptr))m.status=std::string("Проверка  ")+name;

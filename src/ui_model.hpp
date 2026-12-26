@@ -34,6 +34,7 @@ struct UiModel {
  std::size_t selected=0,key=0;
  bool busy=false,exit=false,keyboard=false,logs=false,latin=false,logActive=false;
  std::string status="Готово",firmware,query;
+ std::string updateNotice;
  std::optional<Card> card;
  std::optional<PreviewOffer> preview;
  std::optional<size_t> cardJob()const;
@@ -48,6 +49,7 @@ struct UiModel {
  std::vector<Row> rows() const;
  std::optional<Command> input(Input input,const std::vector<Row>* visible=nullptr);
  std::optional<Command> scheduled(uint32_t now);
+ std::optional<Command> scheduledUpdate(uint32_t now);
  void replace(Snapshot next);
  bool apply(ViewChanges changes);
  bool reuseUpdateCheck(const Command& args,uint32_t now);
@@ -70,6 +72,8 @@ private:
  uint32_t limitedAt=0,waitSeconds=0,lastWait=0;
  std::string waitLabel,blockedStage;
  bool checkingCache=false;
+ std::optional<uint32_t> nextUpdate;
+ bool automaticRequest=false;
  unsigned interval=0;
  uint32_t due=0;
  size_t syncCursor=0;

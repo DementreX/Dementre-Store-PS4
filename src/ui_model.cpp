@@ -208,7 +208,7 @@ std::vector<Row> UiModel::rows() const {
          {"Поиск по всем записям","Карточек  "+std::to_string(data.games.size()+data.discovered.size()),"Включая записи без категории"},
          {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
          {"Источники","Подключено пользователем  "+std::to_string(active),"Встроенный каталог доступен без сети"},
-         {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,"GitHub Releases"}};
+         {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,updateNotice.empty()?"GitHub Releases":updateNotice}};
     break;
  }
  case Tab::Games:case Tab::VR:case Tab::Utilities:case Tab::Search:{
@@ -338,10 +338,14 @@ std::vector<Row> UiModel::rows() const {
     out.emplace_back("Лента OpenTyrian","Добавить источник разработчика","После добавления нажмите крест на источнике");
     break;
  case Tab::Settings:
-    out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases  Канал "+data.channel},
+    out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases  Канал "+data.channel,updateNotice},
     {"Скачать обновление",data.channel=="alpha"?"Подписанный выпуск или ручное сохранение Alpha":"Только с подписью Ed25519  Проверка SHA-256",
-        data.channel=="alpha"?"Ручной PKG сохраняется в /data/pkg после подтверждения":""},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
-    {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
+        data.channel=="alpha"?"После подтверждения магазин проверит кеш и сохранит PKG в /data/pkg":""},
+    {"Автопроверка",data.autoCheck?"При запуске и каждый час":"Отключена","Проверять GitHub Releases, пока открыт магазин"},
+    {"Автозагрузка",!data.autoDownload?"Отключена":!data.autoCheck?"На паузе. Включите автопроверку":
+        data.channel=="alpha"&&data.alphaCache?"Подписанные выпуски и кеш Alpha":"Только подписанные выпуски",
+        data.channel=="alpha"?"Alpha без подписи можно загрузить в кеш. Передача PKG вручную":"Только с подписью Ed25519"},
+    {"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
     {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"},
     {"Синхронизация каталога",holdSchedule?"Пауза до ручной синхронизации":data.prefs.syncMinutes?std::to_string(data.prefs.syncMinutes)+" мин":"Только вручную","Индекс и включённые источники, пока открыт магазин"},
@@ -361,7 +365,7 @@ std::vector<Row> UiModel::rows() const {
          {"Magnet и варианты раздач","Карточка, выбор и проверка метаданных","Без внешних пиров и записи файлов раздачи","magnet_metadata"},
          {"Простой и таймеры","Расписание и восстановление","Модель таймеров. Длительный простой проверяется отдельно","idle_policy"},
          {"Запуск загрузки из карточки","Тестовая очередь  2834 записи","Отдельная база, пауза и повторное чтение. Без сети","queue_launch"},
-         {"Ручная загрузка Alpha","Выбор выпуска и подтверждение","Локальная проверка правил. Без скачивания PKG","preview_policy"},
+         {"Обновления GitHub","Таймер, выбор выпуска и подтверждение","Локальная проверка правил. Без скачивания PKG","preview_policy"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
          {"Размеры игр","Каталог и поиск","Проверка вариантов, единиц и сортировки без сети","catalog_sizes"},
          {"Каталог PS VR","Режимы шлема и карточки","Проверка разделов и фильтров без сети","catalog_vr"},
@@ -392,12 +396,14 @@ bool UiModel::apply(ViewChanges changes){
     if(changes.jobs)data.jobs=std::move(*changes.jobs);
     if(changes.sources)data.sources=std::move(*changes.sources);
     if(changes.prefs)data.prefs=*changes.prefs;
-    if(changes.channel)data.channel=std::move(*changes.channel);
+    if(changes.channel){data.channel=std::move(*changes.channel);updateNotice.clear();}
     if(changes.autoCheck)data.autoCheck=*changes.autoCheck;
     if(changes.autoDownload)data.autoDownload=*changes.autoDownload;
+    if(changes.alphaCache)data.alphaCache=*changes.alphaCache;
+    if(changes.channel||changes.autoCheck||changes.autoDownload||changes.alphaCache)nextUpdate.reset();
     return (changes.jobs&&(tab==Tab::Queue||tab==Tab::Home))||
            (changes.sources&&(tab==Tab::Sources||tab==Tab::Home))||
-           ((changes.prefs||changes.channel||changes.autoCheck||changes.autoDownload)&&
+           ((changes.prefs||changes.channel||changes.autoCheck||changes.autoDownload||changes.alphaCache)&&
             (tab==Tab::Settings||logs));
 }
 uint32_t UiModel::apiWait(uint32_t now)const{
@@ -437,6 +443,12 @@ bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     return false;
 }
 void UiModel::finish(Result r,uint32_t now){
+    if(automaticRequest){
+        automaticRequest=false;
+        // Wait for the worker to finish before starting a new interval. On
+        // throttling apiWait() will hold the next attempt until GitHub allows it.
+        nextUpdate=now+(r.ok?3600000u:r.apiWaitSeconds?1000u:300000u);
+    }
     if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedMessage=r.message;checkedAt=now;}
     busy=false;
     if(r.apiWaitSeconds){
@@ -469,6 +481,13 @@ S UiModel::letter(size_t i)const{
     if(latin&&i<26)return editingCrawl?std::string(1,"abcdefghijklmnopqrstuvwxyz"[i]):en.substr(i,1);
     if(editingCrawl&&i>=26&&i<=32)return std::string(1,"?=&%+~:"[i-26]);
     return i==33?"-":i==34?".":i==35?"/":i==36?"_":" ";
+}
+std::optional<Command> UiModel::scheduledUpdate(uint32_t now){
+    if(!data.autoCheck||firmware.empty()||busy||automaticRequest||exit||menu||keyboard||
+       card||preview||filters||logs||confirmRestore||!removeSource.empty()||!exportId.empty()||
+       (nextUpdate&&static_cast<int32_t>(now-*nextUpdate)<0)||apiWait(now))return {};
+    automaticRequest=true;
+    return Command{data.autoDownload?"update-auto-stage":"update-check",firmware};
 }
 std::optional<Command> UiModel::scheduled(uint32_t now){
     if(data.prefs.syncMinutes!=interval){
@@ -684,6 +703,8 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
  }
  if(tab==Tab::Settings&&selected==2&&data.channel=="alpha"&&k==Input::Secondary)
     return Command{"preview-copy",firmware};
+ if(tab==Tab::Settings&&selected==4&&data.channel=="alpha"&&k==Input::Secondary)
+    return Command{"update-alpha-cache"};
  if(tab==Tab::Settings&&k==Input::Confirm)switch(selected){
     case 0:logs=true;selected=0;break;
     case 1:return Command{"update-check",firmware};
@@ -730,6 +751,8 @@ S UiModel::actions()const{
  if(logs)return "Крест - выбрать   Круг - назад";
  if(tab==Tab::Settings&&selected==2&&data.channel=="alpha")
     return "Крест - новая версия   Квадрат - копия текущей Alpha   Круг - назад";
+ if(tab==Tab::Settings&&selected==4&&data.channel=="alpha")
+    return data.alphaCache?"Крест - отключить   Квадрат - только подписанные":"Крест - вкл/выкл   Квадрат - включить кеш Alpha без подписи";
  switch(tab){
  case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
  case Tab::VR:return "Крест - открыть   Треугольник - шлем   Квадрат - фильтр загрузок   L2/R2 - листать";

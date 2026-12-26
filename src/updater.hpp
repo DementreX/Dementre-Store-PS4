@@ -9,6 +9,9 @@ struct ReleaseSelection {
 };
 ReleaseSelection selectReleases(const std::string&,const std::string&,const std::string&,bool copy=false);
 std::string update_channel(const std::filesystem::path& root);
+// The old "1" setting authorizes signed staging only.
+inline constexpr char alphaCacheMode[]="alpha-cache\n";
+bool alpha_cache_enabled(const std::filesystem::path& root);
 Result export_update(const std::filesystem::path& root,const std::string& firmware);
 enum class UpdateAction {Check,Stage,AutoStage,Copy,SavePreview,SaveCopy};
 Result github_update(const std::filesystem::path& root,const std::string& firmware,UpdateAction action,

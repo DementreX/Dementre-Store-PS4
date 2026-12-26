@@ -712,7 +712,7 @@ static void recover(DB& d,const fs::path& root){
 static void storage(const fs::path& root){auto s=fs::space(root);std::cout<<"capacity\t"<<s.capacity<<"\navailable\t"<<s.available<<"\n";}
 static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prototype)\n"
  "import FILE | import-signed FILE SIGNATURE | list [QUERY] | enqueue ID FW | queue | fetch ID | fetch-all | recover | remove ID | storage\n"
- "update-check FW | update-stage FW | update-verify TAG FW MANIFEST SIGNATURE [PACKAGE] | update-toggle | update-auto-download\n"
+ "update-check FW | update-stage FW | update-verify TAG FW MANIFEST SIGNATURE [PACKAGE] | update-toggle | update-auto-download | update-alpha-cache\n"
  "discover HTTPS_URL | discover-file HTML | discovered [QUERY]\n"
  "source-add NAME file|https LOCATION | source-import FILE | sources | source-enable NAME 0|1 | source-sync [NAME] | source-remove NAME\n";}
 namespace dementre {
@@ -991,14 +991,29 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     if(changes)changes->channel=next;
     return {true,"Канал "+next};
  }
- if(args.size()==1&&(cmd=="update-toggle"||cmd=="update-auto-download")){
-    bool check=cmd=="update-toggle";
-    auto path=root/(check?"updates.enabled":"updates.auto-download");
-    bool enable=!io::exists(path);
-    if(enable)io::replace(path,"1\n");
-    else{io::size(path);require(fs::remove(path),"Cannot remove update setting");}
-    if(changes)(check?changes->autoCheck:changes->autoDownload)=enable;
-    return {true,S(check?"Автопроверка ":"Автозагрузка ")+(enable?"включена":"отключена")};
+ if(args.size()==1&&(cmd=="update-toggle"||cmd=="update-auto-download"||cmd=="update-alpha-cache")){
+    const auto check=root/"updates.enabled",download=root/"updates.auto-download";
+    auto disable=[](const fs::path& path){
+        io::size(path);require(!::unlink(path.c_str()),"Не удалось сохранить настройку");
+    };
+    if(cmd=="update-toggle"){
+        const bool enable=!io::exists(check);
+        if(enable)io::replace(check,"1\n");else disable(check);
+        if(changes)changes->autoCheck=enable;
+        return {true,enable?"Автопроверка включена":"Автопроверка и автозагрузка на паузе"};
+    }
+    const bool cacheButton=cmd=="update-alpha-cache";
+    if(cacheButton)require(update_channel(root)=="alpha","Выберите канал Alpha");
+    const bool cache=cacheButton&&!alpha_cache_enabled(root);
+    const bool enable=cacheButton||!io::exists(download);
+    if(enable){
+        if(!io::exists(check))io::replace(check,"1\n");
+        if(changes)changes->autoCheck=true;
+        io::replace(download,cache?alphaCacheMode:"1\n");
+    }else disable(download);
+    if(changes){changes->autoDownload=enable;changes->alphaCache=cache;}
+    if(cache)return {true,"Без подписи Alpha попадёт только в кеш. Передача PKG вручную"};
+    return {true,enable?"Автозагрузка только подписанных выпусков":"Автозагрузка отключена"};
  }
  if(args.size()==2&&cmd=="update-export")return export_update(root,args[1]);
  if(args.size()==3&&(cmd=="preview-save"||cmd=="preview-save-copy"))
@@ -1186,6 +1201,7 @@ static std::vector<Source> readSources(DB& d,unsigned minutes){
 static Snapshot readCatalog(DB& d,const fs::path& root,Transfer* progress){
  if(progress)progress->trace("snapshot-begin");
  Snapshot v;v.projectDigest=knownProjectDigest(d);v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
+ v.alphaCache=alpha_cache_enabled(root);
  {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});

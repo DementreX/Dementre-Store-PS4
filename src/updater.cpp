@@ -197,6 +197,11 @@ void validate_file(const fs::path& p,const PackageSpec& m,const Transfer* progre
 }
 bool missing(const fs::path& p){return !platform::storage::exists(p);}
 void safe_directory(const fs::path& p){platform::storage::directory(p);}
+void discardPart(const fs::path& path){
+ if(missing(path))return;
+ platform::storage::size(path);
+ need(!::unlink(path.c_str()),"Не удалось очистить временный PKG");
+}
 void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manifest,const S& sig,Transfer& transfer){
  auto dir=root/"updates";safe_directory(dir);auto final=dir/m.tag;
  if(!missing(final)){
@@ -208,21 +213,30 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  }
  auto tmp=dir/(m.tag+".partial");
  safe_directory(tmp);
- for(auto name:{filename,"dementre-update.json","dementre-update.sig"}){
-    auto old=tmp/name;
-    if(!missing(old)){platform::storage::size(old);need(fs::remove(old),"Не удалось очистить загрузку");}
+ const auto p=tmp/filename,meta=tmp/"dementre-update.json",proof=tmp/"dementre-update.sig";
+ uint64_t offset=0;
+ // Only resume bytes bound to the exact authenticated manifest. Never use
+ // the unsigned Preview cache as a prefix for a signed update.
+ if(!missing(p)){
+    if(!missing(meta)&&!missing(proof)&&read(meta,65536)==manifest&&read(proof,64)==sig)
+        offset=platform::storage::size(p);
+    if(!offset||offset>m.size){discardPart(p);offset=0;}
  }
- if(auto space=platform::storage::space(tmp))need(*space>=m.size,"Insufficient space for update");
- auto p=tmp/filename;
+ if(auto space=platform::storage::space(tmp))need(*space>=m.size-offset,"Недостаточно места для обновления");
+ if(!offset){
+    platform::storage::replace(meta,manifest);
+    platform::storage::replace(proof,sig);
+ }else transfer.trace("update-resume",int(offset>>20));
  transfer.checkCancel();
- need(dementre::download(url,p,m.size,0,transfer)==DownloadResult::Complete,"Incomplete update download");
+ auto result=dementre::download(url,p,m.size,offset,transfer);
+ if(result==DownloadResult::Cancelled)discardPart(p);
+ need(result==DownloadResult::Complete,"Загрузка обновления прервана");
  transfer.phase(RequestPhase::Hash,"update-hash");
- validate_file(p,m,&transfer);
+ try{validate_file(p,m,&transfer);}
+ catch(...){transfer.checkCancel();discardPart(p);throw;}
  transfer.phase(RequestPhase::Commit,"update-save");
- platform::storage::replace(tmp/"dementre-update.json",manifest);
- platform::storage::replace(tmp/"dementre-update.sig",sig);
- need(missing(final),"Update destination already exists");
- fs::rename(tmp,final);
+ need(read(meta,65536)==manifest&&read(proof,64)==sig,"Staged metadata mismatch");
+ platform::storage::publishNew(tmp,final);
 }
 }
 Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig,const fs::path& package){
@@ -233,6 +247,10 @@ std::string update_channel(const fs::path& root){
  if(!platform::storage::exists(path))return "stable";
  auto value=read(path,12);need(value=="stable"||value=="beta"||value=="alpha","Неверный канал");
  return value;
+}
+bool alpha_cache_enabled(const fs::path& root){
+ auto path=root/"updates.auto-download";
+ return !missing(path)&&platform::storage::size(path)==sizeof(alphaCacheMode)-1&&read(path,32)==alphaCacheMode;
 }
 class InvalidReleaseList : public std::runtime_error { using std::runtime_error::runtime_error; };
 ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& current,bool copy){
@@ -333,19 +351,23 @@ bool canOffer(const ReleaseSelection& found,const S& selected,const S& floor){
     return selected=="alpha"&&found.update.empty()&&found.preview&&
            (floor.empty()||version(found.preview->tag)>version(floor));
 }
-// A user-initiated file transfer only. Never write into updates/, the signed
-// manifest cache, or the rollback floor. Do not call any installation API.
-Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& transfer){
+enum class PreviewDestination {Cache,ConfirmedExport};
+// A cached Preview has no authority to enter the installer directory. A
+// separate command must rediscover the exact offer and revalidate the file.
+Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& transfer,PreviewDestination destination){
     namespace io=platform::storage;
+    const bool cache=destination==PreviewDestination::Cache;
+    need(!cache||(!offer.copy&&alpha_cache_enabled(root)&&io::exists(root/"updates.enabled")),
+         "Автозагрузка Alpha отключена");
     const PackageSpec spec{offer.tag,offer.sha,offer.size};
     const S base=S(releases)+offer.tag+"/";
     transfer.phase(RequestPhase::Checksums,"preview-sums");
     need(matchesChecksums(offer,get(base+"SHA256SUMS",256,true,&transfer)),
          "SHA256SUMS не совпадает с данными GitHub");
     const auto dest=installerDirectory(root);
-    safe_directory(dest);
     const auto target=dest/("Dementre-Store-PS4-"+offer.tag+".pkg");
-    if(io::exists(target)){
+    if(!cache)safe_directory(dest);
+    if(io::exists(dest)&&io::exists(target)){
         transfer.phase(RequestPhase::Hash,"preview-existing");
         try{validate_file(target,spec,&transfer);}
         catch(const std::exception&){
@@ -354,19 +376,13 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
         }
         return {true,"PKG "+offer.tag+" уже в /data/pkg. SHA-256 совпадает"};
     }
-    const auto dir=root/"manual-preview";
+    const auto dir=root/(offer.copy?"manual-copy":"manual-preview");
     safe_directory(dir);
     const auto tmp=dir/"package.part",id=dir/"package.id";
-    auto discard=[&]{
-        if(io::exists(tmp)){
-            io::size(tmp);
-            need(!::unlink(tmp.c_str()),"Не удалось очистить временный PKG");
-        }
-    };
     uint64_t offset=0;
     if(io::exists(tmp)){
         if(io::exists(id)&&read(id,160)==offer.identity())offset=io::size(tmp);
-        if(!offset||offset>offer.size){discard();offset=0;}
+        if(!offset||offset>offer.size){discardPart(tmp);offset=0;}
     }
     if(!offset)io::replace(id,offer.identity());
     if(auto space=io::space(dir))need(*space>=offer.size-offset,"Недостаточно места для PKG");
@@ -374,7 +390,7 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
     if(offset)transfer.trace("preview-resume",int(offset>>20));
     try{
         const auto result=download(base+filename,tmp,offer.size,offset,transfer);
-        if(result==DownloadResult::Cancelled){discard();return {true,"Загрузка PKG отменена"};}
+        if(result==DownloadResult::Cancelled){discardPart(tmp);return {true,"Загрузка PKG отменена"};}
         if(result==DownloadResult::Paused)return {true,"Загрузка PKG приостановлена"};
         transfer.phase(RequestPhase::Hash,"preview-hash");
         validate_file(tmp,spec,&transfer);
@@ -382,7 +398,11 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
     }catch(const TransferInterrupted&){
         transfer.trace("preview-partial");
         throw;
-    }catch(...){discard();throw;}
+    }catch(...){transfer.checkCancel();discardPart(tmp);throw;}
+    if(cache){
+        transfer.trace("preview-cached");
+        return {true,offer.tag+" в кеше. Выберите Скачать обновление и подтвердите передачу"};
+    }
     io::publishNew(tmp,target);
     transfer.trace("preview-ready");
     return {true,"PKG "+offer.tag+" в /data/pkg. Закройте магазин и откройте Package Installer"};
@@ -561,12 +581,17 @@ Result github_update(const fs::path& root,const S& firmware,UpdateAction action,
       need(eligible&&found.preview->identity()==approval,"Выпуск изменился. Проверьте обновления заново");
       need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
       Transfer local;
-      return savePreview(root,*found.preview,progress?*progress:local);
+      return savePreview(root,*found.preview,progress?*progress:local,PreviewDestination::ConfirmedExport);
   }
   if(copy)need(eligible,"Копия этой Alpha недоступна на GitHub");
   if(tag.empty()&&!found.manual.empty()&&(floor.empty()||version(found.manual)>version(floor))){
       if(progress)progress->trace("update-manual");
       if(!eligible)return {true,"GitHub "+found.manual+". Только ручная установка с сайта выпуска",{},true};
+      if(action==UpdateAction::AutoStage&&alpha_cache_enabled(root)){
+          need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
+          Transfer local;
+          return savePreview(root,*found.preview,progress?*progress:local,PreviewDestination::Cache);
+      }
       if(action==UpdateAction::Stage||copy){
           need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
           if(progress)progress->trace("preview-offer");
