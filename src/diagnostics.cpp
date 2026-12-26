@@ -107,7 +107,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
-            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-cleanup",
+            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-recovery","queue-cleanup",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "http_headers","http_default","http-limit","http-template-rc","http-result","http-size",
             "http-hop","http-oversize","http-fallback","http-curl-hop",
@@ -122,6 +122,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-budget","peer-connect-wait","peer-data-wait","peer-handshake","peer-choked","peer-missing",
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
             "peer-retry-wait","peer-retry-stop","peer-retry",
+            "piece-begin","piece-resume","piece-verified","piece-io-error","piece-synced-mib",
+            "pkg-checked-mib","pkg-rename","fetch-memory","fetch-preserved",
+            "transfer-sdl","transfer-part-kib","transfer-draws",
             "peer_retry","retry-clock","retry-pause","retry-permanent","retry-ms",
             "peer_buffers","blocks-window","blocks-restart",
             "magnet_metadata","magnet-frame","magnet-hash","magnet-card",
@@ -166,7 +169,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             action=="descriptor-open"||action=="descriptor-sha256"||action=="descriptor-parse"||
             action=="descriptor-ready"||action=="rng-device"||action=="rng-module"||action=="rng-call"||
             action=="rng-ready"||action=="dht-first-send"||action=="dht-first-result"||
-            action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
+            action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify"||
+            action=="piece-resume"||action=="piece-synced-mib"||action=="pkg-checked-mib"||
+            action=="pkg-rename"||action=="peer-retry-wait"||action=="peer-retry-stop";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
         if(enabled)written+=size_t(n);
     }catch(...){enabled=false;}
@@ -414,7 +419,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #ifdef DEMENTRE_ORBIS
         checkQueueLaunch(directory,step,log);
         r.status="PASS";
-        r.detail="2834 записи. Задание, пауза и копия проверены без сети";
+        r.detail="Пауза, восстановление файла и проверка частей без сети";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

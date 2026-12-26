@@ -22,7 +22,7 @@ STEPS = {
     "github": {"http_init", "http_template", "http_connect", "http_send", "http_status", "http_read", "http_close"},
     "ca_bundle": {"ca_read", "ca_digest"},
     "tls_ca": {"ca_read", "ca_digest", "ca_parse", "ca_store", "ca_free"},
-    "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-descriptor", "queue-backup", "queue-cleanup"},
+    "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-descriptor", "queue-backup", "queue-recovery", "queue-cleanup"},
     "p2p_sockets": {"p2p-mode", "p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
     "entropy": {"rng-device", "rng-module", "rng-call"},

@@ -231,14 +231,26 @@ static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item&
  require(result.size==uint64_t(x.size),"Размер раздачи изменился");
  return result;
 }
-static void verify_download(const fs::path& path,const Item& x) {
+static void verify_download(const fs::path& path,const Item& x,dementre::Transfer* progress=nullptr) {
  require(io::size(path)==static_cast<uint64_t>(x.size),"size mismatch");
- if(x.kind=="descriptor")dementre::verifyTorrentPieces(path,load_descriptor(path.parent_path().parent_path(),x));
+ if(x.kind=="descriptor"){
+    if(progress){progress->checkedBytes=0;progress->verifying=true;}
+    uint64_t reported=0;
+    dementre::verifyTorrentPieces(path,load_descriptor(path.parent_path().parent_path(),x),[&](uint64_t bytes){
+        if(!progress)return;
+        if(progress->pause||progress->cancel)throw dementre::TransferInterrupted("Проверка остановлена");
+        progress->checkedBytes=bytes;
+        if(bytes-reported>=(512ull<<20)||bytes==uint64_t(x.size)){
+            progress->trace("pkg-checked-mib",int(bytes>>20));
+            reported=bytes;
+        }
+    });
+ }
  else require(sha256(path)==x.sha,"SHA-256 mismatch");
- std::ifstream f(path,std::ios::binary);
+ io::Reader f(path,uint64_t(x.size));
  char magic[4]{};
  f.read(magic,sizeof(magic));
- require(f.gcount()==4&&std::memcmp(magic,"\x7f" "CNT",4)==0,"not a PS4 PKG header");
+ require(std::memcmp(magic,"\x7f" "CNT",4)==0,"not a PS4 PKG header");
 }
 
 static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
@@ -322,13 +334,30 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
     }
     if(progress)progress->trace("pkg-verify");
     state(d,id,"verifying");
-    verify_download(tmp,x);
+    verify_download(tmp,x,progress);
+    if(progress)progress->trace("pkg-rename");
     fs::rename(tmp,dst);
     state(d,id,"verified");
     std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";
  }catch(const dementre::TransferInterrupted& e){
+    if(progress&&progress->verifying&&(progress->cancel||progress->pause)){
+        if(progress->cancel){fs::remove(tmp);state(d,id,"queued");}
+        else state(d,id,"paused");
+        return;
+    }
     state(d,id,"paused",e.what());throw;
+ }catch(const std::bad_alloc&){
+    if(progress)progress->trace("fetch-memory",-1);
+    state(d,id,"paused","Недостаточно памяти. Файл сохранён");
+    throw dementre::TransferInterrupted("Не хватает памяти. Загрузка приостановлена");
  }catch(const std::exception& e){
+    // Keep an incomplete or unverified torrent isolated in staging.
+    // Only the explicit discard action removes a partial download.
+    if(x.kind=="descriptor"){
+        if(progress)progress->trace("fetch-preserved",-1);
+        state(d,id,"paused",e.what());
+        throw;
+    }
     state(d,id,"failed",e.what());std::error_code ec;fs::remove(tmp,ec);throw;
  }
 }
@@ -669,7 +698,12 @@ static void recover(DB& d,const fs::path& root){
 #ifdef DEMENTRE_TORRENT
   if((x.kind=="torrent"||x.kind=="magnet"||x.kind=="descriptor")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
 #endif
-  if((x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
+  if(x.kind=="descriptor"){
+    const auto saved=io::exists(tmp)?io::size(tmp):0;
+    state(d,id,"paused",saved<=uint64_t(x.size)?"Загрузка прервана. Крест - продолжить":"Некорректный размер. Файл сохранён");
+    continue;
+  }
+  if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
   std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
   state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");
  }
@@ -1056,7 +1090,8 @@ Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progre
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
     S seed;
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}
-    if(seed==DEMENTRE_VERSION)return {true,"Каталог готов"};
+    // Same bundled index. Preserve a potentially newer synchronized snapshot.
+    if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.30")return {true,"Каталог готов"};
     auto updateIndex=[&]{
         importProject(d,io::read(resources/"ps4-games.jsonl",projectLimit),progress);
         St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");
@@ -1255,12 +1290,18 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
  const auto root=directory/("queue-"+std::to_string(sceKernelGetProcessTime()));
  const auto dbFile=root/"store.db",backup=root/"store.db.bak",cache=root/"torrents";
  const auto descriptor=cache/(digest+".torrent");
+ const auto partial=root/"packages"/("bt-"+digest+".part");
+ const auto prefix=root/"packages"/("bt-"+digest+".prefix");
+ const auto suffix=root/"packages"/("bt-"+digest+".suffix");
  step("queue-fixture");
  const int rc=sceKernelMkdir(root.c_str(),0700);
  if(rc)throw platform::NativeError("queue-fixture",rc);
  auto cleanup=[&]{
      // Never recurse, and never adopt a directory left over from another run.
      sceKernelUnlink(descriptor.c_str());
+     sceKernelUnlink(partial.c_str());
+     sceKernelUnlink(prefix.c_str());
+     sceKernelUnlink(suffix.c_str());
      sceKernelUnlink(dbFile.c_str());
      sceKernelUnlink(backup.c_str());
      sceKernelRmdir(cache.c_str());
@@ -1313,6 +1354,42 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
     }
     step("queue-backup");
     verify(backup,"queued");
+    step("queue-recovery");
+    {
+        io::directory(root/"packages");
+        S data(70000,'z');
+        for(size_t i=0;i<data.size();++i)data[i]=char(i%251);
+        io::replace(partial,data);
+        DB check(dbFile);
+        state(check,"bt-"+digest,"downloading");
+        recover(check,root);
+        auto jobs=readJobs(check,root);
+        require(jobs.size()==1&&jobs[0].state=="paused"&&jobs[0].saved==data.size(),"partial recovery");
+        auto tail=std::string_view(data).substr(42000);
+        checkPartialPiece(partial,data.size(),tail);
+        bool mismatch=false;
+        try{checkPartialPiece(partial,data.size(),"bad");}
+        catch(const std::runtime_error&){mismatch=true;}
+        require(mismatch&&io::read(partial,data.size())==data,"partial modified");
+        // Verify two pieces spanning the PKG and both adjacent files.
+        io::replace(prefix,"abc");io::replace(suffix,"12345");
+        TorrentPackage pkg;
+        pkg.size=data.size();pkg.pieceSize=65536;pkg.start=3;pkg.total=pkg.size+8;pkg.multi=true;
+        const S all="abc"+data+"12345";
+        for(size_t pos=0;pos<all.size();pos+=pkg.pieceSize){
+            unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
+            require(EVP_Digest(all.data()+pos,std::min<size_t>(all.size()-pos,pkg.pieceSize),
+                               hash,&n,EVP_sha1(),nullptr)==1&&n==20,"fixture hash");
+            pkg.pieces.append(reinterpret_cast<const char*>(hash),n);
+        }
+        uint64_t checked=0;
+        verifyTorrentPieces(partial,pkg,[&](uint64_t n){checked=n;});
+        require(checked==data.size(),"piece coverage");
+        io::replace(suffix,"12346");
+        mismatch=false;
+        try{verifyTorrentPieces(partial,pkg);}catch(const std::runtime_error&){mismatch=true;}
+        require(mismatch,"corrupt suffix");
+    }
     step("queue-cleanup");
  }catch(...){cleanup();throw;}
  const int removed=cleanup();

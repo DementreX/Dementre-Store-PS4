@@ -215,7 +215,7 @@ struct File {
         fd=-1;
     }
     ~File(){if(fd>=0)close();}
-    void readExact(const fs::path& path,char* data,size_t bytes) {
+    static void readFd(int fd,const fs::path& path,char* data,size_t bytes) {
         while(bytes){
 #ifdef DEMENTRE_ORBIS
             auto n=sceKernelRead(fd,data,bytes);
@@ -225,6 +225,9 @@ struct File {
             if(n<=0||size_t(n)>bytes)error(path,EIO);
             data+=n;bytes-=n;
         }
+    }
+    void readExact(const fs::path& path,char* data,size_t bytes) {
+        readFd(fd,path,data,bytes);
     }
     uint64_t length(const fs::path& path,bool rewind=true) {
 #ifdef DEMENTRE_ORBIS
@@ -434,6 +437,31 @@ std::string spaceLabel(const SpaceInfo& info){
     std::string label=stage=="space-user"||stage=="space-user-path"?"Свободно на PS4  ":"Свободно  ";
     if(bytes<(1ULL<<30))return label+std::to_string(bytes>>20)+" МиБ";
     return label+std::to_string(bytes>>30)+","+std::to_string(((bytes&((1ULL<<30)-1))*10)>>30)+" ГиБ";
+}
+Reader::Reader(const fs::path& path,uint64_t expected,uint64_t offset):file(path){
+    File f(path,O_RDONLY);
+    if(offset>expected||expected>INT64_MAX||f.length(path,false)!=expected)
+        throw std::runtime_error("Длина файла изменилась");
+#ifdef DEMENTRE_ORBIS
+    const auto at=sceKernelLseek(f.fd,off_t(offset),SEEK_SET);
+#else
+    const auto at=::lseek(f.fd,off_t(offset),SEEK_SET);
+#endif
+    if(at<0||uint64_t(at)!=offset)error(path,EIO);
+    remaining=expected-offset;
+    fd=f.fd;f.fd=-1;
+}
+Reader::~Reader(){
+#ifdef DEMENTRE_ORBIS
+    sceKernelClose(fd);
+#else
+    ::close(fd);
+#endif
+}
+void Reader::read(char* data,size_t n){
+    if(n>remaining)error(file,EIO);
+    File::readFd(fd,file,data,n);
+    remaining-=n;
 }
 Writer::Writer(const fs::path& path,std::optional<uint64_t> offset){
     File f(path,O_WRONLY|(offset?O_APPEND:O_CREAT|O_EXCL));

@@ -4,7 +4,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
+#include <array>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -144,34 +145,56 @@ public:
     }
 };
 
-inline void verifyTorrentPieces(const std::filesystem::path& path,const TorrentPackage& pkg){
-    std::ifstream in(path,std::ios::binary);
+// After abrupt termination, the last OS write can be shorter than a full
+// piece. Compare its on-disk bytes against the freshly verified piece before
+// appending anything. Only the PKG portion is stored in .part.
+inline void checkPartialPiece(const std::filesystem::path& path,uint64_t done,
+                              std::string_view saved){
+    if(saved.empty())return;
+    if(saved.size()>done)throw std::runtime_error("Ошибка смещения части");
+    platform::storage::Reader file(path,done,done-saved.size());
+    std::array<char,16384> buffer;
+    while(!saved.empty()){
+        auto n=std::min(saved.size(),buffer.size());
+        file.read(buffer.data(),n);
+        if(std::string_view(buffer.data(),n)!=saved.substr(0,n))
+            throw std::runtime_error("Сохранённая часть повреждена. Файл оставлен без изменений");
+        saved.remove_prefix(n);
+    }
+}
+inline void verifyTorrentPieces(const std::filesystem::path& path,const TorrentPackage& pkg,
+                               const std::function<void(uint64_t)>& progress={}){
+    platform::storage::Reader in(path,pkg.size);
     std::vector<char> buf(64*1024);
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
     uint64_t remaining=pkg.size;
     // Boundary pieces can include bytes from neighbouring files. Retain only
     // these fragments under internal names for re-verification on restart.
+    auto consume=[&](platform::storage::Reader& reader,uint64_t count){
+        while(count){
+            auto n=std::min<uint64_t>(count,buf.size());
+            reader.read(buf.data(),n);
+            if(EVP_DigestUpdate(ctx.get(),buf.data(),n)!=1)throw std::runtime_error("Ошибка проверки PKG");
+            count-=n;
+        }
+    };
     auto edge=[&](const char* side,size_t n){
         if(!n)return;
         auto file=path.parent_path()/(path.stem().string()+side);
-        auto data=platform::storage::read(file,n);
-        if(data.size()!=n||EVP_DigestUpdate(ctx.get(),data.data(),n)!=1)
-            throw std::runtime_error("Ошибка граничной части");
+        platform::storage::Reader part(file,n);
+        consume(part,n);
     };
     for(size_t index=pkg.first();index<=pkg.last();++index){
         auto left=std::min(remaining,pkg.pieceBytes(index)-(index==pkg.first()?pkg.prefix():0));remaining-=left;
         if(!ctx||EVP_DigestInit_ex(ctx.get(),EVP_sha1(),nullptr)!=1)throw std::runtime_error("Ошибка SHA-1");
         if(index==pkg.first())edge(".prefix",pkg.prefix());
-        while(left){
-            auto n=std::min<uint64_t>(left,buf.size());
-            if(!in.read(buf.data(),n)||EVP_DigestUpdate(ctx.get(),buf.data(),n)!=1)throw std::runtime_error("Ошибка чтения PKG");
-            left-=n;
-        }
+        consume(in,left);
         if(index==pkg.last())edge(".suffix",pkg.suffix());
         unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
         if(EVP_DigestFinal_ex(ctx.get(),digest,&n)!=1||n!=20||
            std::string_view(reinterpret_cast<char*>(digest),20)!=std::string_view(pkg.pieces).substr(index*20,20))
             throw std::runtime_error("PKG не совпадает с торрентом");
+        if(progress)progress(pkg.size-remaining);
     }
 }
 }

@@ -64,6 +64,19 @@ SpaceInfo displaySpace(const fs::path& path,const Checkpoint& step={});
 std::string spaceLabel(const SpaceInfo& info);
 inline std::optional<uint64_t> space(const fs::path& path){return querySpace(path).available;}
 bool capacityError(int code) noexcept;
+// Read from a single checked descriptor. Never size a memory allocation
+// from an untrusted file or depend on a 32-bit stream position.
+class Reader {
+    fs::path file;
+    int fd=-1;
+    uint64_t remaining=0;
+public:
+    Reader(const fs::path& path,uint64_t expected,uint64_t offset=0);
+    Reader(const Reader&)=delete;
+    Reader& operator=(const Reader&)=delete;
+    ~Reader();
+    void read(char* data,size_t n);
+};
 // Create exclusively, or append only to an existing file at its expected length.
 class Writer {
     int fd=-1;

@@ -699,6 +699,8 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         uint64_t done=offset;
         auto start=Clock::now();
         auto lastPiece=start;
+        auto lastSync=start;
+        uint64_t synced=offset;
         // Never create a new file at a nonzero offset after the retry delay.
         // Writer checks the length again on the opened descriptor.
         try{
@@ -722,16 +724,34 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                 p.trace("peer-ready",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));
                 while(done<pkg.size){
                     const size_t index=(pkg.start+done)/pkg.pieceSize;
+                    if(done==offset)p.trace("piece-begin",int(index));
                     auto piece=peer.piece(index,pkg,window);
                     auto skip=pkg.start+done-index*pkg.pieceSize;
+                    const size_t prefix=index==pkg.first()?pkg.prefix():0;
+                    expect(skip>=prefix&&skip<piece.size());
+                    if(skip>prefix){
+                        p.trace("piece-resume",int(skip-prefix));
+                        checkPartialPiece(path,done,piece.substr(prefix,skip-prefix));
+                    }
                     auto n=std::min<uint64_t>(piece.size()-skip,pkg.size-done);
                     auto side=[&](const char* ext){return path.parent_path()/(path.stem().string()+ext);};
-                    if(!done&&pkg.prefix())io::replace(side(".prefix"),piece.data(),pkg.prefix());
+                    check(p);
+                    if(done==offset)p.trace("piece-verified",int(piece.size()));
+                    if(prefix)io::replace(side(".prefix"),piece.data(),prefix);
                     if(index==pkg.last()&&pkg.suffix())io::replace(side(".suffix"),piece.data()+skip+n,pkg.suffix());
                     if(!output.write(piece.data()+skip,n)){
+                        p.trace("piece-io-error",output.errorCode());
                         throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
                     }
                     done+=n;p.bytes=done;p.pieceKiB=0;
+                    if(done<pkg.size&&(done-synced>=(128ull<<20)||Clock::now()-lastSync>=30s)){
+                        if(!output.sync()){
+                            p.trace("piece-io-error",-1);
+                            throw TransferInterrupted("Не удалось сохранить данные на диске");
+                        }
+                        synced=done;lastSync=Clock::now();
+                        p.trace("piece-synced-mib",int(done>>20));
+                    }
                     auto elapsed=[&]{return uint64_t(1+std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());};
                     while(p.limit&&(done-offset)*1000/p.limit>elapsed()){
                         check(p);std::this_thread::sleep_for(40ms);
@@ -757,6 +777,10 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         p.peers=0;
         if(!p.cancel)flush();
         return p.cancel?DownloadResult::Cancelled:DownloadResult::Paused;
+    }catch(...){
+        p.peers=0;
+        flush();
+        throw;
     }
 }
 #ifdef DEMENTRE_ORBIS

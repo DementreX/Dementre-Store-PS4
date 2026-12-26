@@ -38,11 +38,14 @@ struct Transfer {
     std::atomic<Transport> transport{Transport::None};
     std::atomic<uint64_t> bytes{0},total{0},speed{0},upload{0},peers{0};
     std::atomic<bool> pause{false},cancel{false};
+    std::atomic<bool> verifying{false};
+    std::atomic<uint64_t> checkedBytes{0};
     std::atomic<unsigned> peerAttempt{0},peerCount{0},pieceKiB{0};
     std::atomic<unsigned> retrySeconds{0};
     std::atomic<PeerIssue> retryIssue{PeerIssue::Offline};
     uint64_t limit=0,uploadLimit=0;
     void reset(){
+        verifying=false;checkedBytes=0;
         peerAttempt=0;peerCount=0;pieceKiB=0;retrySeconds=0;retryIssue=PeerIssue::Offline;
         request=RequestPhase::Idle;limit=uploadLimit=0;requests=0;sync=SyncPhase::Idle;sourceIndex=0;sourceCount=0;records=0;recordCount=0;transport=Transport::None;bytes=0;total=0;speed=0;peers=0;upload=0;pause=false;cancel=false;}
 };
