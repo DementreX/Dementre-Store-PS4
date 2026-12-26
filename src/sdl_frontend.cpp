@@ -66,6 +66,7 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
           const std::string& disk,const std::string& active,std::optional<bool> connected){
  const bool peerJob=m.busy&&!active.empty()&&transfer.transport==Transport::Peer;
+ const bool verifying=m.busy&&transfer.verifying.load();
  const auto retry=m.busy?transfer.retrySeconds.load():0u;
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
@@ -171,7 +172,10 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
             text(r,1163-width,y+29,row.sizeText,2,width,sel?10:128,sel?64:222,sel?76:211);
             subtitleWidth-=width+24;
         }
-        if(peerJob&&m.tab==Tab::Queue&&row.id==active){
+        if(verifying&&m.tab==Tab::Queue&&row.id==active){
+            text(r,358,y+29,"Проверка PKG  "+std::to_string(transfer.checkedBytes.load()>>20)+" МиБ",2,
+                 subtitleWidth,sel?23:255,sel?69:216,sel?81:139);
+        }else if(peerJob&&m.tab==Tab::Queue&&row.id==active){
             std::string label=retry?"Повтор через "+std::to_string(retry)+" с":"Загрузка";
             label+="  BitTorrent  Сохранено "+std::to_string(transfer.bytes.load()>>20)+" МиБ";
             text(r,358,y+29,label,2,subtitleWidth,sel?23:255,sel?69:216,sel?81:139);
@@ -182,7 +186,9 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     }
     if(m.selected<rows.size()){
         std::string_view details=rows[m.selected].details;
-        if(peerJob&&m.tab==Tab::Queue&&rows[m.selected].id==active)
+        if(verifying&&m.tab==Tab::Queue&&rows[m.selected].id==active)
+            details="Проверка частей файла. Крест - приостановить";
+        else if(peerJob&&m.tab==Tab::Queue&&rows[m.selected].id==active)
             details=retry?retryReason(transfer.retryIssue.load()):"Крест - приостановить загрузку";
         auto rest=details;
         for(int i=0;i<71&&!rest.empty();++i)nextCodepoint(rest);
@@ -195,7 +201,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  const auto total=transfer.total.load();
  const auto request=transfer.request.load();
  const bool loading=m.busy&&total&&(request==RequestPhase::Idle||request==RequestPhase::Package);
- if(loading)rect(r,45,586,int(1182.0*std::min(transfer.bytes.load(),total)/total),5,77,222,204);
+ const auto completed=verifying?transfer.checkedBytes.load():transfer.bytes.load();
+ if(loading)rect(r,45,586,int(1182.0*std::min(completed,total)/total),5,77,222,204);
  else if(m.busy&&request!=RequestPhase::Idle){
     const int tick=(SDL_GetTicks()/2)%2000;
     rect(r,45,583,1182,10,43,66,95);
@@ -389,7 +396,7 @@ int main(int argc,char** argv){try{
  log.event("sources",int(m.data.sources.size()));
  Poster poster;
  Transfer transfer;transfer.log=&log;std::string active;
- Uint32 started=0,lastSample=0;
+ Uint32 started=0,lastSample=0,lastProgress=0;
  int operation=0;
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
@@ -411,6 +418,7 @@ int main(int argc,char** argv){try{
     if(m.busy)return;
     try{
         started=lastSample=SDL_GetTicks();
+        lastProgress=started-250;
         repaint=true;
         resumesSchedule=args[0]=="catalog-sync"||(args[0]=="settings"&&args.size()>1&&
                           (args[1]=="sync_minutes"||args[1]=="defaults"));
@@ -567,25 +575,42 @@ int main(int argc,char** argv){try{
         if(transfer.total)log.event("transfer-mib",int(transfer.bytes.load()>>20));
     }
   }
-  if(m.busy&&transfer.total&&(request==RequestPhase::Idle||(request==RequestPhase::Package&&!transfer.cancel))){
+  // Keep the 16 ms input poll. Sample counters and format transfer labels
+  // independently so a static peer wait does not continually allocate text.
+  const auto transferSize=transfer.total.load();
+  const bool showingTransfer=m.busy&&transferSize&&(request==RequestPhase::Idle||(request==RequestPhase::Package&&!transfer.cancel));
+  if(showingTransfer&&(queueFrame||repaint||now-lastProgress>=250)){
+    lastProgress=now;
     if(close_requested)transfer.pause=true;
     auto b=transfer.bytes.load(),speed=transfer.speed.load();
     if(now-lastSample>=10000){
-        lastSample=now;log.detail("transfer-mib",int(b>>20));log.detail("speed-kib",int(speed>>10));
+        lastSample=now;
+        log.event("transfer-mib",int(b>>20));log.event("speed-kib",int(speed>>10));
+        if(transfer.transport==Transport::Peer){
+            log.event("transfer-part-kib",int(transfer.pieceKiB.load()));
+            log.event("transfer-draws",int(draws));
+            log.event("transfer-sdl",SDL_GetNumAllocations());
+        }
     }
-    auto total=transfer.total.load(),peers=transfer.peers.load();
-    auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
-    m.status=backend+(request==RequestPhase::Package?std::string("Обновление"):
-       transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
-       std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
-    if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
-    if(transfer.transport==Transport::Peer&&transfer.peerCount){
-        if(!peers)m.status="BitTorrent  Подключение к пиру "+std::to_string(transfer.peerAttempt.load())+
-            "/"+std::to_string(transfer.peerCount.load())+"   Сохранено "+std::to_string(b>>20)+" МиБ";
-        else if(auto partial=transfer.pieceKiB.load())
-            m.status+="  В части "+std::to_string(partial)+" КиБ";
-        else if(!speed)m.status="BitTorrent  Пир подключён. Ожидание данных   Сохранено "+std::to_string(b>>20)+" МиБ";
-    }else if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
+    auto total=transferSize,peers=transfer.peers.load();
+    if(transfer.verifying){
+        auto checked=std::min(transfer.checkedBytes.load(),total);
+        m.status="Проверка PKG  "+std::to_string(int(100.0*checked/total))+"%  "+
+                 std::to_string(checked>>20)+"/"+std::to_string(total>>20)+" МиБ";
+    }else{
+        auto backend=transfer.transport==Transport::Peer?"BitTorrent ":transfer.transport==Transport::Orbis?"SceHttp ":transfer.transport==Transport::Curl?"libcurl ":"";
+        m.status=backend+(request==RequestPhase::Package?std::string("Обновление"):
+           transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
+           std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
+        if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
+        if(transfer.transport==Transport::Peer&&transfer.peerCount){
+            if(!peers)m.status="BitTorrent  Подключение к пиру "+std::to_string(transfer.peerAttempt.load())+
+                "/"+std::to_string(transfer.peerCount.load())+"   Сохранено "+std::to_string(b>>20)+" МиБ";
+            else if(auto partial=transfer.pieceKiB.load())
+                m.status+="  В части "+std::to_string(partial)+" КиБ";
+            else if(!speed)m.status="BitTorrent  Пир подключён. Ожидание данных   Сохранено "+std::to_string(b>>20)+" МиБ";
+        }else if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
+    }
   }
   if(!nativeActive&&s.pad){
     auto axis=[&](auto key){return SDL_GameControllerGetAxis(s.pad,key);};
@@ -658,7 +683,7 @@ int main(int argc,char** argv){try{
   }
   // VideoOut retains the submitted frame. Keep polling ScePad and SDL
   // events, but do not rebuild thousands of glyph rectangles when idle.
-  if(smoke||repaint||queueFrame||(m.busy&&now-lastDraw>=66)){
+  if(smoke||repaint||queueFrame||(m.busy&&now-lastDraw>=(showingTransfer?250u:66u))){
       if(frames==1)bootMark("draw\n");
       draw(s.r,m,visibleRows,transfer,poster,disk,active,connected);
       ++draws;lastDraw=now;repaint=false;

@@ -29,6 +29,15 @@ namespace fs=std::filesystem;
 namespace io=platform::storage;
 namespace {
 constexpr size_t limit=512*1024;
+// Preserve the session identity and recent complete lines. Replace the log
+// atomically under its existing mutex, without rotating other sessions.
+bool compactSession(std::string& data){
+    auto header=data.find('\n');
+    auto cut=data.find('\n',data.size()/2);
+    if(header==data.npos||header>160||cut==data.npos||cut<=header)return false;
+    data.erase(header+1,cut-header);
+    return true;
+}
 std::string filename(int n){return n?"session."+std::to_string(n)+".log":"session.log";}
 std::string now(){return std::to_string(static_cast<long long>(std::time(nullptr)));}
 using Json=std::unique_ptr<json_object,decltype(&json_object_put)>;
@@ -155,7 +164,15 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         char line[96];
         int n=std::snprintf(line,sizeof(line),"%lld %s%s %d\n",
             static_cast<long long>(std::time(nullptr)),request?"request-":"",name,result);
-        if(n<=0||size_t(n)>=sizeof(line)||written+size_t(n)>limit)return;
+        if(n<=0||size_t(n)>=sizeof(line))return;
+        if(written+size_t(n)>limit){
+            auto recent=io::read(session,limit);
+            if(recent.size()!=written||!compactSession(recent))return;
+            recent.append(line,size_t(n));
+            io::replace(session,recent);
+            written=recent.size();
+            return;
+        }
         io::Writer out(session,written);
         // Preserve the last boundary reached even if a platform call aborts the process.
         const bool durable=request||result<0||action=="shutdown"||action=="idle-seconds"||action=="auto-hold"||
@@ -409,6 +426,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         ok=ok&&interruptedSchedule(cut)&&!interruptedSchedule(cut+"2 finish -1\n")&&
               !interruptedSchedule("0 catalog-sync 0\n")&&
               interruptedSchedule("0 auto 0\n0 catalog-auto 0\n");
+        std::string recent="1 start v sha\n2 connect 0\n3 connect 0\n4 connect 0\n5 shutdown 0\n";
+        ok=ok&&compactSession(recent)&&recent=="1 start v sha\n4 connect 0\n5 shutdown 0\n";
         r.status=ok?"PASS":"FAIL";
         r.detail=ok?"Проверены таймеры и восстановление. Без длительного прогона":"Ошибка таймера";
 #else

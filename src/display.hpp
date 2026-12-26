@@ -60,6 +60,29 @@ inline Glyph glyph(char32_t c){
 }
 inline void rect(SDL_Renderer* r,int x,int y,int w,int h,Uint8 red,Uint8 green,Uint8 blue){SDL_Rect b{x,y,w,h};SDL_SetRenderDrawColor(r,red,green,blue,255);SDL_RenderFillRect(r,&b);}
 inline void text(SDL_Renderer* r,int x,int y,std::string_view s,int scale,int width,Uint8 red=225,Uint8 green=232,Uint8 blue=244){
- int end=x+width;SDL_SetRenderDrawColor(r,red,green,blue,255);while(!s.empty()){if(x+5*scale>end)break;auto g=glyph(nextCodepoint(s));for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(g[row]&(1<<(4-col))){SDL_Rect p{x+col*scale,y+row*scale,scale,scale};SDL_RenderFillRect(r,&p);}x+=6*scale;}
+ const int end=x+width;
+ SDL_SetRenderDrawColor(r,red,green,blue,255);
+ // Group consecutive pixels of a glyph, then submit small bounded batches.
+ // The controller thread is also the renderer on Orbis.
+ std::array<SDL_Rect,96> batch;
+ size_t count=0;
+ auto flush=[&]{
+    if(count)SDL_RenderFillRects(r,batch.data(),int(count));
+    count=0;
+ };
+ while(!s.empty()&&x+5*scale<=end){
+    auto g=glyph(nextCodepoint(s));
+    for(int row=0;row<7;++row){
+        for(int col=0;col<5;){
+            if(!(g[row]&(1<<(4-col)))){++col;continue;}
+            int begin=col++;
+            while(col<5&&(g[row]&(1<<(4-col))))++col;
+            batch[count++]={x+begin*scale,y+row*scale,(col-begin)*scale,scale};
+            if(count==batch.size())flush();
+        }
+    }
+    x+=6*scale;
+ }
+ flush();
 }
 }
