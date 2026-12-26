@@ -15,6 +15,7 @@ TESTS = {
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
+    "peer_retry": {"retry-clock", "retry-pause", "retry-permanent"},
     "catalog_vr": {"vr-parser", "vr-sections", "vr-filter"},
     "github": {"http_init", "http_template", "http_connect", "http_send", "http_status", "http_read", "http_close"},
     "ca_bundle": {"ca_read", "ca_digest"},
@@ -99,6 +100,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("release_https")
     if not alpha or int(alpha[1]) >= 29:
         expected.add("catalog_vr")
+    if not alpha or int(alpha[1]) >= 30:
+        expected.add("peer_retry")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

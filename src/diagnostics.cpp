@@ -81,7 +81,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -122,6 +122,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-budget","peer-connect-wait","peer-data-wait","peer-handshake","peer-choked","peer-missing",
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
             "peer-retry-wait","peer-retry-stop","peer-retry",
+            "peer_retry","retry-clock","retry-pause","retry-permanent","retry-ms",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
             "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",
@@ -255,7 +256,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     };
     auto selected=[&](const std::string& id){
         return test=="all"||test==id||(test=="download_checks"&&
-            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="entropy"||id=="queue_launch"));
+            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="peer_retry"||id=="entropy"||id=="queue_launch"));
     };
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
@@ -645,6 +646,16 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #else
         (void)step;
         r.status="BLOCKED";r.detail="Требуется пакет PS4";
+#endif
+    });
+    run("peer_retry","Автоповтор торрента",os,[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        auto ms=checkPeerRetry(step);
+        if(log)log->event("retry-ms",int(ms));
+        r.status="PASS";
+        r.detail="Таймер "+std::to_string(ms)+" мс. Пауза и отмена проверены без сети";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
     run("p2p_sockets","Сокеты P2P",os,[&](auto& r){

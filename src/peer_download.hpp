@@ -7,6 +7,7 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
                              uint64_t offset,Transfer& progress);
 #ifdef DEMENTRE_ORBIS
 using SocketSample=std::function<void(bool udp,int status,uint32_t length,int32_t mode)>;
+unsigned checkPeerRetry(const platform::Checkpoint& step);
 void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample);
 #else
 // Test entry point only connects to a local test peer.

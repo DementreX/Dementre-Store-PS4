@@ -612,6 +612,9 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
     }
 }
 #ifdef DEMENTRE_ORBIS
+void waitRetry(uint32_t us){
+    if(sceKernelUsleep(us)!=0)throw TransferInterrupted("Таймер повтора P2P недоступен");
+}
 // The same worker keeps the job, not the sockets. receive() has already
 // synced and closed the last complete piece before we wait. There is no
 // detached timer that can outlive a pause or start a different queue item.
@@ -652,12 +655,69 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
 #ifdef DEMENTRE_ORBIS
     return retryPeers(p,offset,[&](uint64_t saved){
         return receive(pkg,path,saved,p,0);
-    },Clock::now,[](uint32_t us){sceKernelUsleep(us);});
+    },Clock::now,waitRetry);
 #else
     return receive(pkg,path,offset,p,0);
 #endif
 }
 #ifdef DEMENTRE_ORBIS
+unsigned checkPeerRetry(const platform::Checkpoint& step){
+    // Exercise the real Orbis timer once. All transfer attempts are local
+    // callbacks, with no files, database, network or real download involved.
+    auto verify=[](bool ok){if(!ok)throw std::runtime_error("peer retry policy");};
+    step("retry-clock");
+    Transfer local;
+    constexpr uint64_t saved=4ull<<20;
+    unsigned attempts=0;
+    auto start=Clock::now();
+    auto result=retryPeers(local,0,[&](uint64_t offset){
+        if(++attempts==1){
+            verify(!offset);
+            local.bytes=saved;local.peerCount=5;local.pieceKiB=16;
+            throw PeerUnavailable(PeerIssue::Exhausted,"fixture");
+        }
+        verify(offset==saved&&!local.retrySeconds&&!local.peerCount&&!local.pieceKiB);
+        return DownloadResult::Complete;
+    },Clock::now,waitRetry);
+    auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+    verify(result==DownloadResult::Complete&&attempts==2&&elapsed>=10000&&elapsed<11000);
+
+    // Drive the same loop with a deterministic clock at the deadline.
+    step("retry-pause");
+    for(bool cancel:{false,true}){
+        local.reset();attempts=0;
+        Clock::time_point tick{};
+        auto attempt=[&](uint64_t offset)->DownloadResult{
+            verify(++attempts<=2&&offset==saved);
+            local.bytes=offset;
+            throw PeerUnavailable(PeerIssue::Empty,"fixture");
+        };
+        auto advance=[&](uint32_t us){
+            verify(us>0&&us<=50000&&local.retrySeconds>0&&local.retrySeconds<=10);
+            tick+=std::chrono::microseconds(us);
+            if(tick.time_since_epoch()==20s){
+                verify(local.retrySeconds==1);
+                if(cancel)local.cancel=true;
+                else local.pause=true;
+            }
+        };
+        auto now=[&]{return tick;};
+        auto stopped=retryPeers(local,saved,attempt,now,advance);
+        verify(stopped==(cancel?DownloadResult::Cancelled:DownloadResult::Paused)&&
+               attempts==2&&!local.retrySeconds&&local.bytes==saved);
+        tick+=1min;
+        verify(retryPeers(local,saved,attempt,now,advance)==stopped&&attempts==2);
+    }
+    step("retry-permanent");
+    local.reset();
+    bool blocked=false;
+    try{
+        retryPeers(local,saved,[](uint64_t)->DownloadResult{throw TransferInterrupted("disk");},
+                   Clock::now,[](uint32_t){throw std::runtime_error("unexpected retry");});
+    }catch(const TransferInterrupted&){blocked=true;}
+    verify(blocked&&!local.retrySeconds);
+    return unsigned(elapsed);
+}
 void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample){
     if(int rc=platform::systemInfo().networkError)throw platform::NativeError("SceNet",rc);
     Transfer p;
