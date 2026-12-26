@@ -106,6 +106,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "space-sysmodule","space-mount","space-app-util","space-app-sys","space-common-util","space-common-sys",
             "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
+            "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
+            "dht-hosts","dht-sent","dht-replies",
             "dht-send","dht-recv","tcp-connect","tcp-error","tcp-send","tcp-recv",
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
@@ -471,7 +473,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #ifdef DEMENTRE_ORBIS
         checkPeerSockets(step,log);
         r.status="PASS";
-        r.detail="UDP и TCP без блокировки. Локальный пакет UDP получен";
+        r.detail="Локальный обмен UDP прошёл. Сокет TCP настроен";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

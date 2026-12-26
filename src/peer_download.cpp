@@ -65,6 +65,13 @@ bool same(Address a,Address b){
 // SceNet handles are not POSIX descriptors. Keep creation, I/O and close
 // entirely inside libSceNet. See docs/NATIVE-API.md for option/error ABI.
 constexpr int orbisNbio=0x1200;
+constexpr int orbisDontWait=0x80;
+constexpr int orbisConnectTimeout=0x1109;
+// BSD boolean options may report a flag mask rather than the integer 1.
+// The buffer starts at zero, including any bytes not filled by SceNet.
+bool modeEnabled(int rc,OrbisNetSocklen_t length,int32_t value){
+    return !rc&&(length==1||length==2||length==4)&&value>0;
+}
 static_assert(sizeof(OrbisNetSockaddr)==sizeof(Address)&&sizeof(Address)==16);
 static_assert(SOL_SOCKET==0xffff&&SO_ERROR==0x1007);
 OrbisNetSockaddr nativeAddress(Address addr){
@@ -101,9 +108,19 @@ struct Socket {
         if(!rc){
             mode=0;
             OrbisNetSocklen_t len=sizeof(mode);
-            rc=sceNetGetsockopt(fd,SOL_SOCKET,orbisNbio,&mode,&len);
-            if(!rc&&(len!=sizeof(mode)||mode!=1))rc=EINVAL;
-            progress.trace(udp?"udp-mode":"tcp-mode",rc);
+            int readback=sceNetGetsockopt(fd,SOL_SOCKET,orbisNbio,&mode,&len);
+            progress.trace(udp?"udp-mode":"tcp-mode",readback);
+            progress.trace(udp?"udp-length":"tcp-length",int(len));
+            progress.trace(udp?"udp-value":"tcp-value",mode);
+            if(!modeEnabled(readback,len,mode)){
+                // Every send/receive also uses SceNet MSG_DONTWAIT. connect()
+                // has no flags argument, so require a native deadline here.
+                if(!udp){
+                    const int32_t timeoutUs=1500000;
+                    rc=sceNetSetsockopt(fd,SOL_SOCKET,orbisConnectTimeout,&timeoutUs,sizeof(timeoutUs));
+                    progress.trace("tcp-timeout",rc);
+                }else progress.trace("udp-dontwait");
+            }
         }
         if(rc){
             sceNetSocketClose(fd);
@@ -114,13 +131,13 @@ struct Socket {
     ~Socket(){sceNetSocketClose(fd);}
     int sendPacket(View data,Address to)const{
         auto raw=nativeAddress(to);
-        return sceNetSendto(fd,data.data(),data.size(),0,&raw,sizeof(raw));
+        return sceNetSendto(fd,data.data(),data.size(),orbisDontWait,&raw,sizeof(raw));
     }
     int packet(char* data,size_t size,Address& from)const{
         OrbisNetSockaddr raw{};
         OrbisNetSocklen_t len=sizeof(raw);
         errno=0;
-        auto n=sceNetRecvfrom(fd,data,size,0,&raw,&len);
+        auto n=sceNetRecvfrom(fd,data,size,orbisDontWait,&raw,&len);
         if(n>0&&!readAddress(raw,len,from))return 0;
         return n;
     }
@@ -226,14 +243,14 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
     for(auto host:{"router.bittorrent.com","router.utorrent.com","dht.transmissionbt.com"}){
         check(progress);progress.trace("dht-dns");add(address(resolve(host),htons(6881)),{});
     }
+    progress.trace("dht-hosts",int(todo.size()));
     if(todo.empty())throw TransferInterrupted("DHT: ошибка DNS");
     progress.trace("dht-nonce");
     const auto query="d1:ad2:id20:"+nonce(20)+"9:info_hash20:"+hash+"e1:q9:get_peers1:t4:";
     const auto end=Clock::now()+18s;
-    unsigned sent=0;
+    unsigned sent=0,delivered=0,replies=0;
 #ifdef DEMENTRE_ORBIS
     int sendError=0;
-    bool sentAny=false;
 #endif
     while(Clock::now()<end&&peers.size()<16){
         check(progress);
@@ -251,15 +268,16 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
                 sendError=sentBytes;
                 progress.trace("dht-send",sentBytes);
             }
-            if(sentBytes==int(data.size()))sentAny=true;
 #else
             const auto sentBytes=sendto(udp.fd,data.data(),data.size(),0,reinterpret_cast<sockaddr*>(&node),sizeof(node));
 #endif
-            if(sentBytes==int(data.size()))
+            if(sentBytes==int(data.size())){
+                ++delivered;
                 pending.emplace(tx,std::make_pair(node,now+1800ms));
+            }
         }
 #ifdef DEMENTRE_ORBIS
-        if(!sentAny&&sendError)throw SocketFailure("Ошибка отправки UDP",sendError);
+        if(!delivered&&sendError)throw SocketFailure("Ошибка отправки UDP",sendError);
 #endif
         if(pending.empty())break;
         Address from{};
@@ -289,6 +307,7 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
             auto it=pending.find(S(r.tx));
             if(!r.data.empty()||it==pending.end()||!same(it->second.first,from))continue;
             pending.erase(it);
+            ++replies;
             if(r.type!="r")continue;
             for(auto p:r.peers)if(allowed(p)&&std::none_of(peers.begin(),peers.end(),[&](Address a){return same(a,p);}))
                 peers.push_back(p);
@@ -298,6 +317,9 @@ std::vector<Address> discover(const S& hash,const Transfer& progress,uint16_t lo
             }
         }catch(const BadPeer&){}
     }
+    progress.trace("dht-sent",int(delivered));
+    progress.trace("dht-replies",int(replies));
+    if(delivered&&!replies)throw TransferInterrupted("DHT не ответил. Проверьте доступ к UDP");
     return peers;
 }
 
@@ -331,7 +353,7 @@ class Peer {
             ready(POLLOUT);
 #ifdef DEMENTRE_ORBIS
             errno=0;
-            auto count=sceNetSend(tcp.fd,bytes.data(),bytes.size(),0);
+            auto count=sceNetSend(tcp.fd,bytes.data(),bytes.size(),orbisDontWait);
             if(temporary(count)){std::this_thread::sleep_for(4ms);continue;}
             if(count<0)progress.trace("tcp-send",count);
 #else
@@ -347,7 +369,7 @@ class Peer {
             ready(POLLIN);
 #ifdef DEMENTRE_ORBIS
             errno=0;
-            auto got=sceNetRecv(tcp.fd,bytes.data()+pos,n-pos,0);
+            auto got=sceNetRecv(tcp.fd,bytes.data()+pos,n-pos,orbisDontWait);
             if(temporary(got)){std::this_thread::sleep_for(4ms);continue;}
             if(got<0)progress.trace("tcp-recv",got);
 #else
@@ -518,8 +540,10 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log){
     Transfer p;
     p.log=log;
     try{
-        step("p2p-tcp");
-        Socket tcp(SOCK_STREAM,p);
+        step("p2p-mode");
+        if(!modeEnabled(0,4,1)||!modeEnabled(0,4,4)||!modeEnabled(0,1,1)||
+           modeEnabled(0,4,0)||modeEnabled(0,0,1)||modeEnabled(-1,4,1))
+            throw platform::NativeError("Проверка SO_NBIO",EINVAL);
         step("p2p-udp");
         Socket udp(SOCK_DGRAM,p);
         step("p2p-bind");
@@ -542,7 +566,12 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log){
         auto until=Clock::now()+1s;
         do{
             rc=udp.packet(bytes,sizeof(bytes),from);
-            if(rc>0&&same(target,from)&&View(bytes,size_t(rc))==data)return;
+            if(rc>0&&same(target,from)&&View(bytes,size_t(rc))==data){
+                p.trace("udp-loop-ok",rc);
+                step("p2p-tcp");
+                Socket tcp(SOCK_STREAM,p);
+                return;
+            }
             if(rc<0&&!temporary(rc))throw platform::NativeError("UDP приём",rc);
             std::this_thread::sleep_for(5ms);
         }while(Clock::now()<until);
