@@ -23,7 +23,7 @@ struct Inventory {
     std::vector<std::string> present;
     int64_t unixTime=0;
 };
-struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
+struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;std::string projectDigest;};
 // A transient choice on the controller. Never treated as a signed manifest.
 struct PreviewOffer {
     std::string tag,sha;

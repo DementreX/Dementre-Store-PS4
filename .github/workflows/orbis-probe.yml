@@ -19,6 +19,7 @@ jobs:
       - name: Repository validation
         run: |
           git rev-parse HEAD | tee COMMIT
+          sha256sum catalog/ps4-games.jsonl | cut -d " " -f1 | cmp - catalog/ps4-games.sha256
           test -s ps4/update-trust.pem
           test ! -f update-private.pem
           for script in tools/*.sh; do bash -n "$script"; done

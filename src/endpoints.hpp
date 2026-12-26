@@ -4,6 +4,7 @@
 namespace dementre::platform::endpoints {
 inline constexpr char repository[] = "https://api.github.com/repos/DementreX/Dementre-Store-PS4";
 inline constexpr char releases[] = "https://api.github.com/repos/DementreX/Dementre-Store-PS4/releases?per_page=20";
+inline constexpr char indexDigest[] = "https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/ps4-games.sha256";
 inline constexpr char index[] = "https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/ps4-games.jsonl";
 inline constexpr char config[] = "https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/sources.json";
 inline constexpr char signature[] = "https://raw.githubusercontent.com/DementreX/Dementre-Store-PS4/development/orbis-first/catalog/sources.sig";
@@ -18,6 +19,6 @@ inline bool homebrewTorrent(std::string_view url){
     return url=="JZEP01994.torrent"||url=="OTYR00001.torrent"||url=="PSYD00001.torrent";
 }
 inline bool allowed(std::string_view url) {
-    return url==repository || url==releases || url==index || url==config || url==signature || url==probe;
+    return url==repository || url==releases || url==index || url==indexDigest || url==config || url==signature || url==probe;
 }
 }

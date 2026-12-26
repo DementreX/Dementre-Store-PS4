@@ -460,7 +460,7 @@ std::optional<Command> UiModel::scheduled(uint32_t now){
     // One operation per turn. Leave the UI available between sources and
     // never start a second worker during an existing transfer.
     Command result;
-    if(!syncCursor)result={"catalog-sync"};
+    if(!syncCursor)result={"catalog-auto",data.projectDigest};
     else if(syncCursor<=data.sources.size()&&data.sources[syncCursor-1].enabled)result={"source-sync",data.sources[syncCursor-1].name};
     ++syncCursor;
     while(syncCursor<=data.sources.size()&&!data.sources[syncCursor-1].enabled)++syncCursor;

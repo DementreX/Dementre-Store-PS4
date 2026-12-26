@@ -394,7 +394,7 @@ int main(int argc,char** argv){try{
         if(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage"||args[0].rfind("preview-",0)==0)
             transfer.request=RequestPhase::Update;
         if(args[0]=="torrent-pkg"||args[0]=="torrent-file")transfer.request=RequestPhase::Torrent;
-        if(args[0]=="catalog-sync")transfer.sync=SyncPhase::Index;
+        if(args[0]=="catalog-sync"||args[0]=="catalog-auto")transfer.sync=SyncPhase::Index;
         if(args[0]=="source-sync")transfer.sync=SyncPhase::Source;
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;

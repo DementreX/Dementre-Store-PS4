@@ -97,6 +97,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
+            "catalog-auto","index-probe","index-hit","index-miss","sync-probe",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",

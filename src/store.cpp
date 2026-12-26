@@ -406,28 +406,40 @@ static void writeMetadata(DB& d,const S& location,dementre::Transfer* progress,
 static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries,dementre::Transfer* progress=nullptr){
  writeMetadata(d,location,progress,{},[&](auto put){for(const auto& x:entries)put(x,entries.size());});
 }
-static bool sameProject(DB& d,const S& digest){
+static S knownProjectDigest(DB& d){
  St counts(d,"SELECT (SELECT count(*) FROM discovered WHERE source=?1),"
              "(SELECT count(*) FROM torrent_choices WHERE source=?1)");
  counts.set(1,projectCatalog);
- if(!counts.step()||!counts.num(0))return false;
+ if(!counts.step()||!counts.num(0))return {};
  St stamp(d,"SELECT value FROM app_settings WHERE key='project_stamp_v1'");
- if(stamp.step())return stamp.str(0)==indexStamp(digest,counts.num(0),counts.num(1));
- // The original packaged feed was identical in Alpha 13 through 25.
- // Restrict the legacy shortcut to those seeds and that exact published
- // SHA-256, with both row counts intact. Never infer identity from length.
- if(digest!="741b1602dbe65794437e22bf7551b349b71598896eaa0a45f8349dcb6ec941c7"||
-    counts.num(0)!=2834||counts.num(1)!=2812)return false;
+ if(stamp.step()){
+    const S saved=stamp.str(0),digest=saved.substr(0,64);
+    if(validDigest(digest)&&saved==indexStamp(digest,counts.num(0),counts.num(1)))return digest;
+    return {};
+ }
+ // Legacy packaged seeds shared the same index. Do not infer identity
+ // from row count alone, or apply this shortcut to a different seed.
+ if(counts.num(0)!=2834||counts.num(1)!=2812)return {};
  St seed(d,"SELECT value FROM app_settings WHERE key='seed'");
- if(!seed.step())return false;
+ if(!seed.step())return {};
  const auto version=seed.str(0);
- for(int i=13;i<=25;++i)if(version=="0.7.0-alpha."+std::to_string(i))return true;
- return false;
+ for(int i=13;i<=26;++i)if(version=="0.7.0-alpha."+std::to_string(i))
+    return "741b1602dbe65794437e22bf7551b349b71598896eaa0a45f8349dcb6ec941c7";
+ return {};
 }
-static void importProject(DB& d,const S& bytes,dementre::Transfer* progress){
+static bool sameProject(DB& d,const S& digest){
+ return validDigest(digest)&&knownProjectDigest(d)==digest;
+}
+static S parseIndexDigest(S bytes){
+ if(bytes.size()==65&&bytes.back()=='\n')bytes.pop_back();
+ require(validDigest(bytes),"Недопустимая контрольная сумма индекса");
+ return bytes;
+}
+static void importProject(DB& d,const S& bytes,dementre::Transfer* progress,const S& expected={}){
  syncCheck(progress);
  if(progress)progress->trace("index-hash");
  const auto digest=descriptorDigest(bytes);
+ require(expected.empty()||expected==digest,"Индекс изменился во время синхронизации");
  syncCheck(progress);
  if(progress)progress->trace("index-compare");
  if(sameProject(d,digest)){
@@ -720,7 +732,7 @@ void changeSetting(DB& db,const S& key){
 static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer* progress,S& queued){
  require(!a.empty(),"missing command");const auto& cmd=a[0];auto n=a.size();
  if(cmd=="settings"&&n==2)changeSetting(d,a[1]);
- else if(cmd=="catalog-sync"&&n==1){
+ else if((cmd=="catalog-sync"&&n==1)||(cmd=="catalog-auto"&&n==2&&validDigest(a[1]))){
     const S url=platform::endpoints::index;
 #ifdef DEMENTRE_ORBIS
     auto bytes=platform::nativeMetadata(url,projectLimit,[&](const char* stage){
@@ -730,7 +742,7 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     auto bytes=fetch_metadata(url,"").bytes;
 #endif
     if(progress){progress->trace("index-bytes",int(bytes.size()));progress->sync=dementre::SyncPhase::Parse;}
-    importProject(d,bytes,progress);
+    importProject(d,bytes,progress,n==2?a[1]:S{});
  }
  else if(cmd=="discover"&&n==2)discover(d,a[1],true);
  else if(cmd=="discover-file"&&n==2)discover(d,a[1],false);
@@ -944,6 +956,30 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     return r;
  }
  if((args.size()==5||args.size()==6)&&cmd=="update-verify"){auto r=verify_local_update(root,args[1],args[2],args[3],args[4],args.size()==6?fs::path(args[5]):fs::path{});if(r.ok)std::cout<<r.message<<'\n';return r;}
+ // The renderer passes the stamp of the visible catalog. An unchanged
+ // scheduled check never opens or copies the SQLite image. Manual sync
+ // always reads the index itself, even if the sidecar is missing or stale.
+ std::vector<S> scheduled;
+ if(cmd=="catalog-auto"){
+    require(args.size()==2,"Некорректная проверка индекса");
+    if(progress)progress->trace("index-probe");
+    const S url=platform::endpoints::indexDigest;
+#ifdef DEMENTRE_ORBIS
+    auto bytes=platform::nativeMetadata(url,65,[&](const char* stage){
+        if(progress)progress->trace(stage);
+    },progress?&progress->cancel:nullptr);
+#else
+    auto bytes=fetch_metadata(url,"").bytes;
+#endif
+    const auto expected=parseIndexDigest(std::move(bytes));
+    syncCheck(progress);
+    if(expected==args[1]){
+        if(progress)progress->trace("index-hit");
+        return {true,"Каталог уже актуален"};
+    }
+    if(progress)progress->trace("index-miss");
+    scheduled={cmd,expected};
+ }
  if(progress)progress->trace("db-open");
  DB d(root/"store.db",nullptr,false,progress);
  if(progress)progress->trace("db-check");
@@ -958,14 +994,14 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     if(changes)collectChanges(d,root,cmd,*changes,progress);
  };
  int rc;S queued;
- try{rc=dispatch(d,root,args,progress,queued);}
+ try{rc=dispatch(d,root,scheduled.empty()?args:scheduled,progress,queued);}
  catch(...){
     // sqlite3_total_changes includes writes rolled back by an interrupted import.
-    if(cmd!="catalog-sync")persist();
+    if(cmd!="catalog-sync"&&cmd!="catalog-auto")persist();
     throw;
  }
  persist();
- if(cmd=="catalog-sync"&&!d.catalogWritten)return {true,"Каталог уже актуален"};
+ if((cmd=="catalog-sync"||cmd=="catalog-auto")&&!d.catalogWritten)return {true,"Каталог уже актуален"};
  if(rc==0&&onQueued&&(cmd=="enqueue"||cmd=="torrent-pkg")){
     if(cmd=="enqueue")queued=args.at(1);
     require(!queued.empty()&&progress&&changes,"Не удалось подготовить задание");
@@ -1089,7 +1125,7 @@ static std::vector<Source> readSources(DB& d,unsigned minutes){
 }
 static Snapshot readCatalog(DB& d,const fs::path& root,Transfer* progress){
  if(progress)progress->trace("snapshot-begin");
- Snapshot v;v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
+ Snapshot v;v.projectDigest=knownProjectDigest(d);v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
  {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});
@@ -1157,6 +1193,17 @@ void checkIndexSync(const platform::Checkpoint& step){
         St q(test,"SELECT count(*) FROM discovered WHERE description=''");
         require(q.step()&&q.num(0)==2,"partial catalog write");
     }
+    step("sync-probe");
+    const auto digest=descriptorDigest(source);
+    require(knownProjectDigest(test)==parseIndexDigest(digest+"\n"),"index stamp");
+    for(const S& damaged:{digest+" ",digest.substr(1),digest+"\n\n"}){
+        bool rejected=false;
+        try{parseIndexDigest(damaged);}catch(const std::runtime_error&){rejected=true;}
+        require(rejected,"invalid index digest");
+    }
+    bool stale=false;
+    try{importProject(test,head+changed+second,nullptr,digest);}catch(const std::runtime_error&){stale=true;}
+    require(stale&&!test.catalogWritten&&sameProject(test,digest),"index changed in transit");
     step("sync-changed");
     const S updated=head+changed+second;
     importProject(test,updated,nullptr);
