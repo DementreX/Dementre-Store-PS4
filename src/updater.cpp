@@ -2,6 +2,7 @@
 #include "platform.hpp"
 #include "network_runtime.hpp"
 #include "native_http.hpp"
+#include "release_get.hpp"
 #include "trust.hpp"
 #include "updater.hpp"
 #include "json_text.hpp"
@@ -107,13 +108,12 @@ PackageSpec verify(const fs::path& key,const S& tag,const S& firmware,const S& b
 }
 
 using Curl=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>;
-Curl connect(const S& url,long timeout,bool follow){
+Curl connect(const S& url,long timeout){
  Curl c(curl_easy_init(),curl_easy_cleanup);need(bool(c),"Network handle initialization failed");
  curl_easy_setopt(c.get(),CURLOPT_URL,url.c_str());
  curl_easy_setopt(c.get(),CURLOPT_PROTOCOLS_STR,"https");
  curl_easy_setopt(c.get(),CURLOPT_REDIR_PROTOCOLS_STR,"https");
- curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,follow?1L:0L);
- curl_easy_setopt(c.get(),CURLOPT_MAXREDIRS,4L);
+ curl_easy_setopt(c.get(),CURLOPT_FOLLOWLOCATION,0L);
     dementre::platform::tls::configure(c.get());
  curl_easy_setopt(c.get(),CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c.get(),CURLOPT_CONNECTTIMEOUT,5L);
@@ -124,40 +124,58 @@ Curl connect(const S& url,long timeout,bool follow){
  curl_easy_setopt(c.get(),CURLOPT_LOW_SPEED_TIME,15L);
  return c;
 }
-void perform(CURL* c){auto rc=curl_easy_perform(c);long status=0;curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);if(status==404)throw std::runtime_error("GitHub release unavailable: repository is private or has no release");need(rc==CURLE_OK,curl_easy_strerror(rc));need(status==200,"Expected HTTP 200");}
 struct Buffer{S bytes;size_t limit;};
 size_t append(char* p,size_t a,size_t b,void* arg){auto& x=*static_cast<Buffer*>(arg);if(a&&b>SIZE_MAX/a)return 0;auto n=a*b;if(n>x.limit-x.bytes.size())return 0;try{x.bytes.append(p,n);return n;}catch(...){return 0;}}
-S get(const S& url,size_t limit,bool follow,Transfer* progress,bool native=true){
+S get(const S& url,size_t limit,bool release,Transfer* progress,bool native=true,
+      const platform::Checkpoint& checkpoint={},const platform::HttpTrace& observe={}){
  if(progress)progress->checkCancel();
-#ifdef DEMENTRE_ORBIS
- auto step=[progress](const char* name){
+ auto step=[&](const char* name){
     if(progress){progress->checkCancel();progress->trace(name);}
+    if(checkpoint)checkpoint(name);
  };
+ auto trace=[&](const char* name,int code){
+    if(progress)progress->trace(name,code);
+    if(observe)observe(name,code);
+ };
+#ifdef DEMENTRE_ORBIS
  auto* cancel=progress?&progress->cancel:nullptr;
- if(native&&!follow)return platform::nativeMetadata(url,limit,step,cancel);
- if(native)if(auto r=platform::http::open(url,{},0,step)){
-    if(r->status!=200)throw platform::NativeError("GitHub HTTP",r->status);
-    step("http_read");
-    auto bytes=r->body(limit,cancel);
-    step("http_close");
-    return bytes;
+ if(native)try{
+    if(!release)return platform::nativeMetadata(url,limit,step,cancel,trace);
+    if(auto r=platform::http::open(url,{},0,step,false,trace)){
+        if(r->status!=200)throw platform::NativeError("GitHub HTTP",r->status);
+        step("http_read");
+        auto bytes=r->body(limit,cancel);
+        step("http_close");
+        return bytes;
+    }
+ }catch(const platform::http::OversizedHeaders& e){
+    // SendRequest failed before the body. The next GET starts at the
+    // repository URL, never at an unverified redirect or on a TLS error.
+    trace("http-fallback",e.code);
  }
 #endif
  (void)native;
+ step("curl-request");
  initialize_network();
- Buffer b{{},limit};auto c=connect(url,12,follow);
+ Buffer b{{},limit};auto c=connect(url,12);
  curl_easy_setopt(c.get(),CURLOPT_WRITEFUNCTION,append);
  curl_easy_setopt(c.get(),CURLOPT_WRITEDATA,&b);
  if(progress){
-    progress->trace("curl-request");
     curl_easy_setopt(c.get(),CURLOPT_NOPROGRESS,0L);
     curl_easy_setopt(c.get(),CURLOPT_XFERINFOFUNCTION,+[](void* arg,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{
         return static_cast<Transfer*>(arg)->cancel.load()?1:0;
     });
     curl_easy_setopt(c.get(),CURLOPT_XFERINFODATA,progress);
  }
- perform(c.get());
+ auto rc=release?platform::http::releaseGet(c.get(),url,append,nullptr,&b,trace)
+                :curl_easy_perform(c.get());
  if(progress)progress->checkCancel();
+ long status=0;
+ curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
+ if(rc!=CURLE_OK)trace("curl-code",-int(rc));
+ if(status>=400)throw platform::NativeError("GitHub HTTP",int(status));
+ need(rc==CURLE_OK,curl_easy_strerror(rc));
+ need(status==200,"Ожидался ответ HTTP 200");
  return std::move(b.bytes);
 }
 void validate_file(const fs::path& p,const PackageSpec& m,const Transfer* progress=nullptr){

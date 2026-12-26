@@ -1,4 +1,5 @@
 #include "stream_download.hpp"
+#include "release_get.hpp"
 #include "network_runtime.hpp"
 #include "trust.hpp"
 #include <chrono>
@@ -130,12 +131,16 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
     if(url.rfind("https://",0)!=0||offset>size)throw std::runtime_error("Недопустимый адрес или размер");
     progress.total=size;progress.bytes=offset;
     if(offset==size)return DownloadResult::Complete;
+    const bool release=platform::http::isReleaseFile(url);
+    auto trace=[&](const char* name,int code){progress.trace(name,code);};
 #ifdef DEMENTRE_ORBIS
-    if(platform::http::isReleaseFile(url)){
+    if(release){
         for(unsigned attempt=0;attempt<3;++attempt){
             try{
                 progress.trace("attempt",attempt+1);
-                auto response=platform::http::open(url,{},offset,[&](const char* stage){progress.trace(stage);});
+                auto response=platform::http::open(url,{},offset,[&](const char* stage){
+                    progress.trace(stage);
+                },false,trace);
                 if(!response){
                     if(!attempt)break; // no request sent, safe to select libcurl
                     throw TransferInterrupted("Продолжение через SceHttp недоступно");
@@ -149,6 +154,14 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
                 if(progress.cancel)return DownloadResult::Cancelled;
                 if(progress.pause)return DownloadResult::Paused;
                 std::this_thread::sleep_for(std::chrono::milliseconds(300*(attempt+1)));
+            }catch(const platform::http::OversizedHeaders& e){
+                // Before receivePackage() the existing prefix is untouched.
+                // Never switch after a body read or an in-flight retry.
+                if(attempt)throw TransferInterrupted("Заголовки HTTPS слишком велики. Можно продолжить");
+                if(progress.cancel)return DownloadResult::Cancelled;
+                if(progress.pause)return DownloadResult::Paused;
+                progress.trace("http-fallback",e.code);
+                break;
             }catch(const platform::NativeError& e){
                 progress.trace("http-code",e.code);
                 if(offset)throw TransferInterrupted("Сбой SceHttp. Можно продолжить загрузку");
@@ -169,7 +182,7 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         };
         set(CURLOPT_URL,url.c_str());set(CURLOPT_NOSIGNAL,1L);
         set(CURLOPT_PROTOCOLS_STR,"https");set(CURLOPT_REDIR_PROTOCOLS_STR,"https");
-        set(CURLOPT_FOLLOWLOCATION,1L);set(CURLOPT_MAXREDIRS,5L);
+        set(CURLOPT_FOLLOWLOCATION,release?0L:1L);set(CURLOPT_MAXREDIRS,5L);
         set(CURLOPT_FAILONERROR,1L);set(CURLOPT_CONNECTTIMEOUT,15L);
         set(CURLOPT_LOW_SPEED_LIMIT,128L);set(CURLOPT_LOW_SPEED_TIME,45L);
         set(CURLOPT_USERAGENT,"DementreStore/" DEMENTRE_VERSION);
@@ -180,7 +193,8 @@ DownloadResult download(const std::string& url,const std::filesystem::path& path
         Output sink(progress,path,size,offset);
         set(CURLOPT_HEADERFUNCTION,checkHeader);set(CURLOPT_HEADERDATA,&sink);
         set(CURLOPT_WRITEFUNCTION,writeChunk);set(CURLOPT_WRITEDATA,&sink);
-        auto code=curl_easy_perform(c.get());
+        auto code=release?platform::http::releaseGet(c.get(),url,writeChunk,checkHeader,&sink,trace)
+                         :curl_easy_perform(c.get());
         sink.checkCapacity(path);
         long status=0;
         curl_easy_getinfo(c.get(),CURLINFO_RESPONSE_CODE,&status);
