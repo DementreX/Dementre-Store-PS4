@@ -105,6 +105,43 @@ Address address(uint32_t ip,uint16_t port){
 bool same(Address a,Address b){
     return a.sin_addr.s_addr==b.sin_addr.s_addr&&a.sin_port==b.sin_port;
 }
+// A reply supplies up to 64 peers and discovery stops after reaching 16.
+// Retain only the latest attempts of this one job, never in the log or DB.
+constexpr size_t maxCandidates=80;
+class PeerHistory {
+    std::array<Address,maxCandidates> recent{};
+    size_t count=0;
+    size_t rank(Address peer)const{
+        for(size_t i=count;i>0;--i)if(same(recent[i-1],peer))return i;
+        return 0;
+    }
+public:
+    void tried(Address peer){
+        if(count==recent.size()){
+            std::move(recent.begin()+1,recent.end(),recent.begin());
+            --count;
+        }
+        recent[count++]=peer;
+    }
+    // Keep DHT order for new addresses, then try least recently used first.
+    // Don't filter out the only peer when a small swarm is rediscovered.
+    size_t prioritize(std::vector<Address>& peers)const{
+        if(peers.size()>maxCandidates)throw TransferInterrupted("Слишком много адресов P2P");
+        std::array<size_t,maxCandidates> ranks{};
+        size_t known=0;
+        for(size_t i=0;i<peers.size();++i){
+            const auto addr=peers[i];
+            const auto r=rank(addr);
+            if(r)++known;
+            size_t j=i;
+            while(j&&ranks[j-1]>r){
+                peers[j]=peers[j-1];ranks[j]=ranks[j-1];--j;
+            }
+            peers[j]=addr;ranks[j]=r;
+        }
+        return known;
+    }
+};
 #ifdef DEMENTRE_ORBIS
 // SceNet handles are not POSIX descriptors. Keep creation, I/O and close
 // entirely inside libSceNet. See docs/NATIVE-API.md for option/error ABI.
@@ -492,6 +529,71 @@ public:
     }
 };
 
+// A new connection starts choked and has no access to the prior peer's
+// window. Exercise this same state machine with in-memory frames on Orbis.
+class PeerStream {
+    bool choked=true,firstFrame=true,firstBlock=true,firstPiece=true;
+public:
+    template<class Send,class Read>
+    View next(size_t index,const TorrentPackage& pkg,PieceWindow& window,Transfer& progress,
+              Clock::time_point& deadline,const char*& timeout,Send send,Read read){
+        expect(index<pkg.pieces.size()/20);
+        progress.pieceKiB=0;
+        timeout=choked?"peer-choked":"peer-data-wait";
+        deadline=Clock::now()+12s;
+        bool active=false;
+        unsigned control=0;
+        while(!active||!window.complete()){
+            check(progress);
+            if(!choked&&!active){
+                const auto length=pkg.pieceBytes(index);
+                if(firstBlock)progress.trace("peer-window",int(length));
+                window.start(length);
+                active=true;
+                deadline=Clock::now()+12s;
+            }
+            size_t offset,n;
+            // Do not fill the 16 slots until this peer has returned a
+            // correctly framed first block. Reconnects restart with one.
+            while(!choked&&(!firstBlock||!window.outstanding())&&window.request(offset,n)){
+                char req[17]={0,0,0,13,6};
+                const uint32_t fields[]={htonl(uint32_t(index)),htonl(uint32_t(offset)),htonl(uint32_t(n))};
+                std::memcpy(req+5,fields,sizeof(fields));
+                send(View(req,sizeof(req)));
+                if(firstBlock)progress.trace("peer-request",int(n));
+            }
+            const View msg=read();
+            if(++control>4096)throw BadPeer{"peer-control-limit"};
+            if(msg.empty())continue;
+            const auto type=uint8_t(msg[0]);
+            if(firstFrame){progress.trace("peer-frame",type);firstFrame=false;}
+            if(type==0||type==1){
+                expect(msg.size()==1);
+                if(type==0&&active&&window.outstanding())throw BadPeer{"peer-choked"};
+                choked=type==0;
+                timeout=choked?"peer-choked":"peer-data-wait";
+                continue;
+            }
+            if(type==5){
+                if(1+index/8>=msg.size()||!(uint8_t(msg[1+index/8])&(0x80>>(index%8))))
+                    throw BadPeer{"peer-missing"};
+                continue;
+            }
+            if(type!=7)continue;
+            expect(active&&!choked&&msg.size()>9&&msg.size()<=9+16384&&integer(msg.substr(1))==index);
+            const auto received=window.put(integer(msg.substr(5)),msg.substr(9));
+            if(firstBlock){progress.trace("peer-block",int(received));firstBlock=false;}
+            control=0;
+            progress.pieceKiB=unsigned(received>>10);
+            deadline=Clock::now()+12s;
+        }
+        if(firstPiece)progress.trace("peer-hash",int(index));
+        auto bytes=window.verified(View(pkg.pieces).substr(index*20,20));
+        firstPiece=false;
+        return bytes;
+    }
+};
+
 class Peer {
     Socket tcp;
     Transfer& progress;
@@ -552,14 +654,19 @@ class Peer {
     }
     View message(){
         const auto n=integer(read(4));
+        if(n>frame.size())throw BadPeer{"peer-oversize"};
         return read(n);
     }
-    bool choked=true;
+    PeerStream stream;
 public:
     Peer(Address addr,const S& hash,const S& id,Transfer& p,bool metadataOnly=false):tcp(SOCK_STREAM,p),progress(p){
         deadline=Clock::now()+6s;
 #ifdef DEMENTRE_ORBIS
         auto target=nativeAddress(addr);
+        // Bound time lost to stale DHT entries. A successful connect gets
+        // a separate handshake deadline, even when it took the full budget.
+        deadline=Clock::now()+3s;
+        uint32_t pollUs=15000;
         errno=0;
         int rc=sceNetConnect(tcp.fd,&target,sizeof(target));
         while(rc){
@@ -568,7 +675,9 @@ public:
                 throw BadPeer{"peer-refused"};
             }
             ready(POLLOUT);
-            std::this_thread::sleep_for(15ms);
+            if(sceKernelUsleep(pollUs)!=0)throw TransferInterrupted("Таймер подключения P2P недоступен");
+            pollUs=std::min(60000u,pollUs*2);
+            ready(POLLOUT);
             // SO_ERROR can be zero while a nonblocking connection is pending.
             int32_t error=0;
             OrbisNetSocklen_t size=sizeof(error);
@@ -592,6 +701,7 @@ public:
             expect(getsockopt(tcp.fd,SOL_SOCKET,SO_ERROR,&err,&len)==0&&err==0);
         }
 #endif
+        deadline=Clock::now()+6s;
         timeout="peer-handshake";
         const S header="\x13" "BitTorrent protocol";
         // BEP 10 bit 20. Our local ut_metadata ID is 1, independent of the
@@ -635,43 +745,12 @@ public:
         return checkedMetadata(info,hash);
     }
     View piece(size_t index,const TorrentPackage& pkg,PieceWindow& window){
-        expect(index<pkg.pieces.size()/20);
-        window.start(pkg.pieceBytes(index));
-        progress.pieceKiB=0;
-        timeout=choked?"peer-choked":"peer-data-wait";
-        deadline=Clock::now()+12s;
-        while(!window.complete()){
-            size_t offset,n;
-            while(!choked&&window.request(offset,n)){
-                char req[17]={0,0,0,13,6};
-                const uint32_t fields[]={htonl(uint32_t(index)),htonl(uint32_t(offset)),htonl(uint32_t(n))};
-                std::memcpy(req+5,fields,sizeof(fields));
-                sendAll(View(req,sizeof(req)));
-            }
-            auto msg=message();
-            if(msg.empty())continue;
-            if(msg[0]==0){
-                if(window.outstanding())throw BadPeer{"peer-choked"};
-                choked=true;timeout="peer-choked";continue;
-            }
-            if(msg[0]==1){choked=false;timeout="peer-data-wait";continue;}
-            if(msg[0]==5){
-                if(1+index/8>=msg.size()||!(uint8_t(msg[1+index/8])&(0x80>>(index%8))))
-                    throw BadPeer{"peer-missing"};
-                continue;
-            }
-            if(msg[0]!=7)continue;
-            expect(msg.size()>9&&integer(View(msg).substr(1))==index);
-            size_t pos=integer(View(msg).substr(5));
-            const auto received=window.put(pos,msg.substr(9));
-            progress.pieceKiB=unsigned(received>>10);
-            deadline=Clock::now()+12s;
-        }
-        return window.verified(View(pkg.pieces).substr(index*20,20));
+        return stream.next(index,pkg,window,progress,deadline,timeout,
+            [&](View request){sendAll(request);},[&]{return message();});
     }
 };
 DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& path,
-                       uint64_t offset,Transfer& p,uint16_t localPort,PieceWindow& window){
+                       uint64_t offset,Transfer& p,uint16_t localPort,PieceWindow& window,PeerHistory& history){
     if(pkg.privateTorrent)throw std::runtime_error("Для закрытой раздачи нужен трекер");
     if(pkg.pieceSize>16*1024*1024)throw std::runtime_error("Часть торрента больше 16 МиБ");
     p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
@@ -695,6 +774,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         p.trace("dht-found",int(candidates.size()));
         p.peerCount=unsigned(candidates.size());
         if(candidates.empty())throw PeerUnavailable(PeerIssue::Empty,"DHT не нашёл пиров");
+        p.trace("peer-seen",int(history.prioritize(candidates)));
         auto peerId="-DS0700-"+ids.take(12);
         uint64_t done=offset;
         auto start=Clock::now();
@@ -717,14 +797,16 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                 throw PeerUnavailable(PeerIssue::Stalled,"Нет прогресса от пиров");
             }
             ++p.peerAttempt;
+            history.tried(remote);
             auto attempt=Clock::now();
             try{
                 p.trace("peer-connect",int(p.peerAttempt.load()));
                 Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;
                 p.trace("peer-ready",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));
+                const auto peerStart=done;
                 while(done<pkg.size){
                     const size_t index=(pkg.start+done)/pkg.pieceSize;
-                    if(done==offset)p.trace("piece-begin",int(index));
+                    if(done==peerStart)p.trace("piece-begin",int(index));
                     auto piece=peer.piece(index,pkg,window);
                     auto skip=pkg.start+done-index*pkg.pieceSize;
                     const size_t prefix=index==pkg.first()?pkg.prefix():0;
@@ -736,13 +818,14 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                     auto n=std::min<uint64_t>(piece.size()-skip,pkg.size-done);
                     auto side=[&](const char* ext){return path.parent_path()/(path.stem().string()+ext);};
                     check(p);
-                    if(done==offset)p.trace("piece-verified",int(piece.size()));
+                    if(done==peerStart)p.trace("piece-verified",int(piece.size()));
                     if(prefix)io::replace(side(".prefix"),piece.data(),prefix);
                     if(index==pkg.last()&&pkg.suffix())io::replace(side(".suffix"),piece.data()+skip+n,pkg.suffix());
                     if(!output.write(piece.data()+skip,n)){
                         p.trace("piece-io-error",output.errorCode());
                         throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
                     }
+                    if(done==peerStart)p.trace("piece-written",int(n));
                     done+=n;p.bytes=done;p.pieceKiB=0;
                     if(done<pkg.size&&(done-synced>=(128ull<<20)||Clock::now()-lastSync>=30s)){
                         if(!output.sync()){
@@ -828,6 +911,7 @@ S resolveCatalogMagnet(const S& location,Transfer& p){
     const auto hash=rawInfoHash(location);
     if(platform::systemInfo().networkError)throw TransferInterrupted("Не удалось запустить сетевую службу");
     S descriptor;
+    PeerHistory history;
     try{
         auto result=retryPeers(p,0,[&](uint64_t)->DownloadResult{
             check(p);
@@ -836,11 +920,13 @@ S resolveCatalogMagnet(const S& location,Transfer& p){
             auto candidates=discover(hash,p,0,ids);
             p.trace("magnet-peers",int(candidates.size()));
             if(candidates.empty())throw PeerUnavailable(PeerIssue::Empty,"DHT не нашёл пиров");
+            p.trace("peer-seen",int(history.prioritize(candidates)));
             auto peerId="-DS0700-"+ids.take(12);
             const auto end=Clock::now()+60s;
             for(auto remote:candidates){
                 check(p);
                 if(Clock::now()>=end)break;
+                history.tried(remote);
                 try{
                     Peer peer(remote,hash,peerId,p,true);
                     descriptor=peer.metadata(hash);
@@ -860,12 +946,13 @@ S resolveCatalogMagnet(const S& location,Transfer& p){
 }
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
     PieceWindow window;
+    PeerHistory history;
 #ifdef DEMENTRE_ORBIS
     return retryPeers(p,offset,[&](uint64_t saved){
-        return receive(pkg,path,saved,p,0,window);
+        return receive(pkg,path,saved,p,0,window,history);
     },Clock::now,waitRetry);
 #else
-    return receive(pkg,path,offset,p,0,window);
+    return receive(pkg,path,offset,p,0,window,history);
 #endif
 }
 #ifdef DEMENTRE_ORBIS
@@ -1055,7 +1142,8 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSamp
 DownloadResult downloadLoopback(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p,uint16_t port){
     if(!port)throw std::runtime_error("Missing test peer");
     PieceWindow window;
-    return receive(pkg,path,offset,p,port,window);
+    PeerHistory history;
+    return receive(pkg,path,offset,p,port,window,history);
 }
 #endif
 }

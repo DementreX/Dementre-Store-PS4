@@ -130,6 +130,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "vr-parser","vr-sections","vr-filter",
             "peer-budget","peer-connect-wait","peer-data-wait","peer-handshake","peer-choked","peer-missing",
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
+            "peer-seen","peer-frame","peer-window","peer-request","peer-block","peer-hash",
+            "peer-control-limit","peer-oversize","piece-written",
             "peer-retry-wait","peer-retry-stop","peer-retry",
             "piece-begin","piece-resume","piece-verified","piece-io-error","piece-synced-mib",
             "pkg-checked-mib","pkg-rename","fetch-memory","fetch-preserved",
@@ -187,6 +189,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             action=="descriptor-ready"||action=="rng-device"||action=="rng-module"||action=="rng-call"||
             action=="rng-ready"||action=="dht-first-send"||action=="dht-first-result"||
             action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify"||
+            action=="peer-ready"||action=="peer-window"||action=="peer-request"||action=="peer-block"||
+            action=="peer-hash"||action=="piece-written"||
             action=="piece-resume"||action=="piece-synced-mib"||action=="pkg-checked-mib"||
             action=="pkg-rename"||action=="peer-retry-wait"||action=="peer-retry-stop";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
