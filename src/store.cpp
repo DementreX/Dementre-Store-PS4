@@ -413,7 +413,7 @@ static bool sameProject(DB& d,const S& digest){
  if(!counts.step()||!counts.num(0))return false;
  St stamp(d,"SELECT value FROM app_settings WHERE key='project_stamp_v1'");
  if(stamp.step())return stamp.str(0)==indexStamp(digest,counts.num(0),counts.num(1));
- // The original packaged feed was identical in Alpha 13 through 24.
+ // The original packaged feed was identical in Alpha 13 through 25.
  // Restrict the legacy shortcut to those seeds and that exact published
  // SHA-256, with both row counts intact. Never infer identity from length.
  if(digest!="741b1602dbe65794437e22bf7551b349b71598896eaa0a45f8349dcb6ec941c7"||
@@ -421,7 +421,7 @@ static bool sameProject(DB& d,const S& digest){
  St seed(d,"SELECT value FROM app_settings WHERE key='seed'");
  if(!seed.step())return false;
  const auto version=seed.str(0);
- for(int i=13;i<=24;++i)if(version=="0.7.0-alpha."+std::to_string(i))return true;
+ for(int i=13;i<=25;++i)if(version=="0.7.0-alpha."+std::to_string(i))return true;
  return false;
 }
 static void importProject(DB& d,const S& bytes,dementre::Transfer* progress){
@@ -1003,7 +1003,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         if(seed==DEMENTRE_VERSION||seed=="0.7.0-alpha.13"||seed=="0.7.0-alpha.14"||
            seed=="0.7.0-alpha.15"||seed=="0.7.0-alpha.16"||seed=="0.7.0-alpha.17"||
            seed=="0.7.0-alpha.18"||seed=="0.7.0-alpha.19"||seed=="0.7.0-alpha.20"||
-           seed=="0.7.0-alpha.21"||seed=="0.7.0-alpha.22"||seed=="0.7.0-alpha.23"||seed=="0.7.0-alpha.24")return {true,"Каталог готов"};
+           seed=="0.7.0-alpha.21"||seed=="0.7.0-alpha.22"||seed=="0.7.0-alpha.23"||seed=="0.7.0-alpha.24"||seed=="0.7.0-alpha.25")return {true,"Каталог готов"};
     }}
     // Provision once so deleting or disabling the source survives an upgrade.
     if(!St(d,"SELECT 1 FROM app_settings WHERE key='archive_tracker_seed'").step()){
