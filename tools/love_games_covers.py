@@ -11,14 +11,18 @@ from love_games_pages import NoRedirect, ORIGIN
 LIMIT = 4 * 1024 * 1024
 
 
-def collect(index, cache):
+def collect(index, cache, source=None):
     cache.mkdir(exist_ok=True, parents=True)
     opener = urllib.request.build_opener(NoRedirect)
     count = 0
     with index.open(encoding="utf-8") as rows:
         for line in rows:
             url = json.loads(line).get("cover", "")
-            if not url.startswith(ORIGIN) or not re.fullmatch(
+            if source:
+                from tracker_catalog import COVER
+                if not COVER.fullmatch(url) or (source=="ptg")!=url.startswith("https://playtogames.net/"):
+                    continue
+            elif not url.startswith(ORIGIN) or not re.fullmatch(
                     r"/_ld/[0-9]+/[a-zA-Z0-9_.-]+\.(?:png|jpe?g|webp)", url[len(ORIGIN):], re.I):
                 continue
             path = cache / hashlib.sha256(url.encode()).hexdigest()
@@ -46,4 +50,4 @@ def collect(index, cache):
 
 
 if __name__ == "__main__":
-    collect(Path(sys.argv[1]), Path(sys.argv[2]))
+    collect(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv)>3 else None)
