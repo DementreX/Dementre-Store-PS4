@@ -15,6 +15,7 @@
 #include <thread>
 #ifdef DEMENTRE_ORBIS
 #include <orbis/Net.h>
+#include <orbis/libkernel.h>
 #else
 #include <netdb.h>
 #endif
@@ -24,9 +25,21 @@ namespace {
 namespace io=platform::storage;
 using S=std::string;
 using View=std::string_view;
+#ifdef DEMENTRE_ORBIS
+// Use libkernel elapsed microseconds for peer deadlines and throughput.
+struct Clock {
+    using duration=std::chrono::microseconds;
+    using time_point=std::chrono::time_point<Clock,duration>;
+    using rep=duration::rep;
+    using period=duration::period;
+    static constexpr bool is_steady=true;
+    static time_point now() noexcept {return time_point(duration(sceKernelGetProcessTime()));}
+};
+#else
 using Clock=std::chrono::steady_clock;
+#endif
 using namespace std::chrono_literals;
-struct BadPeer{};
+struct BadPeer{const char* reason="peer-protocol";};
 struct Stopped{};
 void expect(bool ok){if(!ok)throw BadPeer{};}
 void check(const Transfer& p){if(p.pause||p.cancel)throw Stopped{};}
@@ -139,15 +152,15 @@ struct Socket {
                 try{sample(udp,readback,len,mode);}
                 catch(...){sceNetSocketClose(fd);throw;}
             }
-            if(!modeEnabled(readback,len,mode)){
-                // Every send/receive also uses SceNet MSG_DONTWAIT. connect()
-                // has no flags argument, so require a native deadline here.
-                if(!udp){
-                    const int32_t timeoutUs=1500000;
-                    rc=sceNetSetsockopt(fd,SOL_SOCKET,orbisConnectTimeout,&timeoutUs,sizeof(timeoutUs));
-                    progress.trace("tcp-timeout",rc);
-                }else progress.trace("udp-dontwait");
-            }
+            const bool nonblocking=modeEnabled(readback,len,mode);
+            if(!udp){
+                // Bound native connect even on consoles reporting a positive
+                // NBIO mask. Never rely on an unconfirmed blocking socket.
+                const int32_t timeoutUs=1500000;
+                int timeout=sceNetSetsockopt(fd,SOL_SOCKET,orbisConnectTimeout,&timeoutUs,sizeof(timeoutUs));
+                progress.trace("tcp-timeout",timeout);
+                if(!nonblocking)rc=timeout;
+            }else if(!nonblocking)progress.trace("udp-dontwait");
         }
         if(rc){
             sceNetSocketClose(fd);
@@ -358,13 +371,14 @@ S number(uint32_t n){n=htonl(n);return S(reinterpret_cast<const char*>(&n),4);}
 
 class Peer {
     Socket tcp;
-    const Transfer& progress;
+    Transfer& progress;
     Clock::time_point deadline;
+    const char* timeout="peer-connect-wait";
     void ready(short events){
 #ifdef DEMENTRE_ORBIS
         (void)events;
         check(progress);
-        expect(Clock::now()<deadline);
+        if(Clock::now()>=deadline)throw BadPeer{timeout};
 #else
         while(Clock::now()<deadline){
             check(progress);
@@ -404,7 +418,8 @@ class Peer {
             auto got=recv(tcp.fd,bytes.data()+pos,n-pos,0);
             if(got<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
 #endif
-            expect(got>0);pos+=size_t(got);
+            if(got<=0)throw BadPeer{got?"peer-recv":"peer-eof"};
+            pos+=size_t(got);
         }
         return bytes;
     }
@@ -415,7 +430,7 @@ class Peer {
     }
     bool choked=true;
 public:
-    Peer(Address addr,const S& hash,const S& id,const Transfer& p):tcp(SOCK_STREAM,p),progress(p){
+    Peer(Address addr,const S& hash,const S& id,Transfer& p):tcp(SOCK_STREAM,p),progress(p){
         deadline=Clock::now()+6s;
 #ifdef DEMENTRE_ORBIS
         auto target=nativeAddress(addr);
@@ -424,7 +439,7 @@ public:
         while(rc){
             if(!netError(rc,EINPROGRESS)&&!netError(rc,EALREADY)&&!netError(rc,ENOTCONN)&&!temporary(rc)){
                 p.trace("tcp-connect",rc);
-                throw BadPeer{};
+                throw BadPeer{"peer-refused"};
             }
             ready(POLLOUT);
             std::this_thread::sleep_for(15ms);
@@ -434,7 +449,7 @@ public:
             int status=sceNetGetsockopt(tcp.fd,SOL_SOCKET,SO_ERROR,&error,&size);
             if(status||size!=sizeof(error)||error){
                 p.trace("tcp-error",status?status:error);
-                throw BadPeer{};
+                throw BadPeer{"peer-refused"};
             }
             OrbisNetSockaddr raw{};
             size=sizeof(raw);
@@ -451,6 +466,7 @@ public:
             expect(getsockopt(tcp.fd,SOL_SOCKET,SO_ERROR,&err,&len)==0&&err==0);
         }
 #endif
+        timeout="peer-handshake";
         const S header="\x13" "BitTorrent protocol";
         sendAll(header+S(8,0)+hash+id);
         auto answer=read(68);
@@ -463,6 +479,8 @@ public:
         S bytes(length,0);
         std::set<size_t> waiting;
         size_t requested=0,received=0;
+        progress.pieceKiB=0;
+        timeout=choked?"peer-choked":"peer-data-wait";
         deadline=Clock::now()+12s;
         while(received<length){
             while(!choked&&requested<length&&waiting.size()<16){
@@ -473,10 +491,14 @@ public:
             }
             auto msg=message();
             if(msg.empty())continue;
-            if(msg[0]==0){expect(waiting.empty());choked=true;continue;}
-            if(msg[0]==1){choked=false;continue;}
+            if(msg[0]==0){
+                if(!waiting.empty())throw BadPeer{"peer-choked"};
+                choked=true;timeout="peer-choked";continue;
+            }
+            if(msg[0]==1){choked=false;timeout="peer-data-wait";continue;}
             if(msg[0]==5){
-                expect(1+index/8<msg.size()&&(uint8_t(msg[1+index/8])&(0x80>>(index%8))));
+                if(1+index/8>=msg.size()||!(uint8_t(msg[1+index/8])&(0x80>>(index%8))))
+                    throw BadPeer{"peer-missing"};
                 continue;
             }
             if(msg[0]!=7)continue;
@@ -485,11 +507,12 @@ public:
             expect(waiting.erase(pos)==1&&msg.size()-9==std::min(block,length-pos));
             std::memcpy(bytes.data()+pos,msg.data()+9,msg.size()-9);
             received+=msg.size()-9;
+            progress.pieceKiB=unsigned(received>>10);
             deadline=Clock::now()+12s;
         }
         unsigned char digest[20];unsigned n=0;
-        expect(EVP_Digest(bytes.data(),bytes.size(),digest,&n,EVP_sha1(),nullptr)==1&&n==20&&
-               std::memcmp(digest,pkg.pieces.data()+20*index,20)==0);
+        if(EVP_Digest(bytes.data(),bytes.size(),digest,&n,EVP_sha1(),nullptr)!=1||n!=20||
+           std::memcmp(digest,pkg.pieces.data()+20*index,20)!=0)throw BadPeer{"peer-bad-piece"};
         return bytes;
     }
 };
@@ -515,16 +538,26 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
         PeerIds ids(p);
         auto candidates=discover(pkg.infoHash,p,localPort,ids);
         p.trace("dht-found",int(candidates.size()));
+        p.peerCount=unsigned(candidates.size());
         if(candidates.empty())throw TransferInterrupted("DHT не нашёл пиров. Повторите позже");
         auto peerId="-DS0700-"+ids.take(12);
         uint64_t done=offset;
         auto start=Clock::now();
+        auto lastPiece=start;
         auto fileOffset=io::exists(path)?std::optional<uint64_t>(offset):std::nullopt;
         auto& output=writer.emplace(path,fileOffset);
         for(auto remote:candidates){
             check(p);
+            if(Clock::now()-lastPiece>=90s){
+                p.trace("peer-budget");
+                throw TransferInterrupted("Нет прогресса от пиров. Продолжите загрузку позже");
+            }
+            ++p.peerAttempt;
+            auto attempt=Clock::now();
             try{
-                p.trace("peer-connect");Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;p.trace("peer-ready");
+                p.trace("peer-connect",int(p.peerAttempt.load()));
+                Peer peer(remote,pkg.infoHash,peerId,p);p.peers=1;
+                p.trace("peer-ready",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));
                 while(done<pkg.size){
                     const size_t index=(pkg.start+done)/pkg.pieceSize;
                     auto piece=peer.piece(index,pkg);
@@ -536,17 +569,22 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                     if(!output.write(piece.data()+skip,n)){
                         throw TransferInterrupted("Ошибка записи PKG. Проверьте свободное место");
                     }
-                    done+=n;p.bytes=done;
+                    done+=n;p.bytes=done;p.pieceKiB=0;
                     auto elapsed=[&]{return uint64_t(1+std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count());};
                     while(p.limit&&(done-offset)*1000/p.limit>elapsed()){
                         check(p);std::this_thread::sleep_for(40ms);
                     }
+                    lastPiece=Clock::now();
                     p.speed=(done-offset)*1000/elapsed();
                 }
                 p.peers=0;
                 flush();
                 return DownloadResult::Complete;
-            }catch(const BadPeer&){p.trace("peer-drop",-1);p.peers=0;}
+            }catch(const BadPeer& failure){
+                p.trace(failure.reason,int(p.pieceKiB.load()));
+                p.trace("peer-drop",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));
+                p.peers=0;p.speed=0;p.pieceKiB=0;
+            }
         }
         throw TransferInterrupted("Пиры недоступны или нет нужной части. Повторите загрузку");
     }catch(const TransferInterrupted&){

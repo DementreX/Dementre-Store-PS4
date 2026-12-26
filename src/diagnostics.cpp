@@ -71,7 +71,7 @@ void Log::error(std::string_view message) noexcept {
         {"JSON","error-json"},{"json","error-json"},{"SQLite","error-db"},{"sqlite","error-db"},
         {"signature","error-signature"},{"подпис","error-signature"},{"SHA","error-hash"},
         {"хеш","error-hash"},{"мест","error-space"},{"space","error-space"},{"пир","error-peer"},
-        {"энтропии","error-peer"},{"DHT","error-peer"},{"UDP","error-peer"},{"TCP","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
+        {"Пиры","error-peer"},{"энтропии","error-peer"},{"DHT","error-peer"},{"UDP","error-peer"},{"TCP","error-peer"},{"торрент","error-torrent"},{"torrent","error-torrent"},
         {"PKG","error-pkg"},{"файл","error-file"},{"file","error-file"},{"тайм","error-timeout"}};
     for(auto rule:rules)if(message.find(rule.key)!=message.npos){event(rule.event,-1);return;}
     event("error-other",-1);
@@ -119,6 +119,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "space-sysmodule","space-mount","space-app-util","space-app-sys","space-common-util","space-common-sys",
             "p2p_sockets","p2p-tcp","p2p-udp","p2p-bind","p2p-empty","p2p-loop","catalog_sizes","catalog_vr",
             "vr-parser","vr-sections","vr-filter",
+            "peer-budget","peer-connect-wait","peer-data-wait","peer-handshake","peer-choked","peer-missing",
+            "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
             "p2p-mode","udp-length","udp-value","udp-dontwait","udp-loop-ok","tcp-length","tcp-value","tcp-timeout",
             "dht-hosts","dht-sent","dht-replies","dht-first-send","dht-first-result","queue-descriptor",

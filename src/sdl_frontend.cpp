@@ -552,7 +552,13 @@ int main(int argc,char** argv){try{
        transfer.transport==Transport::Peer?std::string(peers?"передача":"поиск пиров"):active)+" "+std::to_string(int(100.0*b/total))+"%  "+
        std::to_string(b/1048576)+"/"+std::to_string(total/1048576)+" МиБ  "+std::to_string(speed/1024)+" КиБ/с";
     if(speed&&b<total)m.status+="  Осталось "+std::to_string((total-b+speed-1)/speed)+" с";
-    if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
+    if(transfer.transport==Transport::Peer&&transfer.peerCount){
+        if(!peers)m.status="BitTorrent  Подключение к пиру "+std::to_string(transfer.peerAttempt.load())+
+            "/"+std::to_string(transfer.peerCount.load())+"   Сохранено "+std::to_string(b>>20)+" МиБ";
+        else if(auto partial=transfer.pieceKiB.load())
+            m.status+="  В части "+std::to_string(partial)+" КиБ";
+        else if(!speed)m.status="BitTorrent  Пир подключён. Ожидание данных   Сохранено "+std::to_string(b>>20)+" МиБ";
+    }else if(peers)m.status+="  Пиров "+std::to_string(peers)+"  Отдача "+std::to_string(transfer.upload.load()/1024)+" КиБ/с";
   }
   if(!nativeActive&&s.pad){
     auto axis=[&](auto key){return SDL_GameControllerGetAxis(s.pad,key);};
