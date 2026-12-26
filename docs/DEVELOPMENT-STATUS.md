@@ -6,6 +6,10 @@
 
 В Alpha 25 изменены [режим сокетов](TORRENT.md) и [импорт индекса](CATALOG.md). Добавлена единая [проверка загрузок](DIAGNOSTICS.md). Получение свободного места на этой Slim остаётся BLOCKED. Тесты новой сборки на PS4 — NOT TESTED.
 
+[Тестовый выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.25) · [Коммит 2e471d4](https://github.com/DementreX/Dementre-Store-PS4/commit/2e471d4398122d48d25d60faf749dfcadb7e5903) · [Сборка](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51914768675)
+
+**BUILD ONLY.** Опубликованный PKG занимает 75 366 400 байт. SHA-256 `6bf1c7c1efe0a10fc2777dda60f710223d3a74c60440d31d9b834f0635e52191` совпал с SHA256SUMS и данными GitHub. После извлечения проверены SFO 01.24, версия и коммит в eboot.bin, ключ обновлений, каталог и 32 файла обложек. [Неподписанный черновик манифеста](audit/updates/v0.7.0-alpha.25/dementre-update.json) совпал с артефактом CI. Установка вручную. [Порядок проверки на PS4](PS4-TESTING.md).
+
 ## Alpha 24 · DMTR00700 · 01.23
 
 В [списки каталога](CATALOG.md) и результаты поиска добавлен размер. Во встроенном индексе 2834 строки. У 2734 записей по одному варианту, у 39 по два, ещё у 61 нет вариантов. Числа получены из исходных данных индекса. Фактическое отображение на PS4 и новая проверка catalog_sizes — NOT TESTED. Сохранены изменения Alpha 23 для SceNet и хранилища.
