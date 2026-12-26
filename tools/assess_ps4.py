@@ -15,6 +15,7 @@ TESTS = {
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
+    "pad_reconnect": {"pad-sleep", "pad-rebind", "pad-buttons"},
     "peer_session": {"session-order", "session-frames", "session-switch"},
     "peer_buffers": {"blocks-window", "blocks-restart"},
     "peer_retry": {"retry-clock", "retry-pause", "retry-permanent"},
@@ -109,6 +110,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("peer_buffers")
     if not alpha or int(alpha[1]) >= 32:
         expected.add("peer_session")
+    if not alpha or int(alpha[1]) >= 36:
+        expected.add("pad_reconnect")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

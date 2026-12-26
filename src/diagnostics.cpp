@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "idle.hpp"
+#include "controller.hpp"
 #include "endpoints.hpp"
 #include "native_http.hpp"
 #include "diagnostics.hpp"
@@ -91,7 +92,7 @@ void Log::error(std::string_view message) noexcept {
 void Log::requested(std::string_view id) noexcept {
     // Log the selection from the UI thread, before creating the worker.
     // Never persist arbitrary command arguments.
-    constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
+    constexpr std::string_view tests[]={"all","firmware","graphics","pad","pad_reconnect","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
         "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","peer_buffers","peer_session","magnet_metadata","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
@@ -155,6 +156,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "error-http","error-tls","error-dns","error-json","error-db","error-signature","error-hash","error-space","error-peer","error-torrent","error-pkg","error-file","error-timeout","error-other",
             "previous-incomplete","previous-read","attempt","curl-code","http-code","curl-request","torrent-parse","poster-local","poster-web","op","elapsed-ms","cards","queue-size","sources","free-mib","source-index","source-request","source-result","db-write","db-commit","db-save","index-bytes","torrent-read","torrent-bytes","pkg-mib","resume-mib","pkg-verify","dht-socket","dht-dns","dht-nonce","dht-start","dht-found","peer-connect","peer-drop","peer-ready","transfer-mib","speed-kib","pause","cancel","auto","card-open","card-close","variant","page","filter","search-open","menu","poster-start","poster-end","usb-export","release-list","manifest","verify-update","stage-update","@refresh","sync_minutes","log_level","download_kib","upload_kib","reset",
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
+            "pad-error","pad-sdl","pad-shared","pad-return","pad-input","pad_reconnect",
+            "pad-sleep","pad-rebind","pad-buttons",
             "export-pkg","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-auto-stage","command-result","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
@@ -184,6 +187,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         io::Writer out(session,written);
         // Preserve the last boundary reached even if a platform call aborts the process.
         const bool durable=request||result<0||action=="shutdown"||action=="idle-seconds"||action=="auto-hold"||
+            action=="disconnect"||action=="pad-return"||action=="pad-input"||
             action=="catalog-auto"||action=="index-hit"||action=="index-miss"||action=="torrent-read"||
             action=="torrent-parse"||action=="http_headers"||action=="http_send"||action=="dht-socket"||
             action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
@@ -277,6 +281,8 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     field(doc.get(),"firmware",sys.firmware.empty()?"unknown":sys.firmware);
     field(doc.get(),"phase","running");
     field(doc.get(),"requested_test",test);
+    json_object_object_add(doc.get(),"pad_returns",json_object_new_int64(device.padReturns));
+    json_object_object_add(doc.get(),"pad_input_returns",json_object_new_int64(device.padInputs));
     json_object_object_add(doc.get(),"started_at",json_object_new_int64(std::time(nullptr)));
     auto save=[&]{
         const char* json=json_object_to_json_string_ext(doc.get(),JSON_C_TO_STRING_PLAIN);
@@ -349,6 +355,67 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     run("pad","Контроллер",device.pad?"NATIVE":device.sdlPad?"FALLBACK":"UNAVAILABLE",[&](auto& r){
         r.status=device.pad||device.sdlPad?"PASS":"BLOCKED";r.code=device.padError;
         r.detail=device.pad?"ScePad":device.sdlPad?"SDL2":"Нет данных контроллера";
+        r.detail+="  Возвратов "+std::to_string(device.padReturns)+"  С вводом "+std::to_string(device.padInputs);
+    });
+    run("pad_reconnect","Переподключение DS4","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        // Use the production state machine with isolated samples. The worker
+        // must never read or close the UI thread's physical controller.
+        struct Samples {
+            int openResult=17,readResult=0,opens=0,closes=0,lookups=0;
+            bool connected=true;
+            int open(){++opens;return openResult;}
+            int existing(){++lookups;return 23;}
+            int read(int,OrbisPadData& state){
+                state.connected=connected;
+                state.buttons=ORBIS_PAD_BUTTON_CROSS;
+                state.leftStick.x=state.leftStick.y=128;
+                return readResult;
+            }
+            void close(int){++closes;}
+            void resetInit(){}
+        } sample;
+        auto expect=[](bool ok){if(!ok)throw std::runtime_error("Pad state");};
+        platform::Buttons keys{};
+        constexpr uint32_t t=0xffffffc0u;
+        step("pad-sleep");
+        {
+            platform::PadSession<Samples&> pad(sample);
+            expect(pad.read(keys,t)&&keys[4]);
+            sample.connected=false;
+            expect(!pad.read(keys,t+1)&&!keys[4]&&!pad.fallbackAllowed());
+            sample.connected=true;
+            expect(!pad.read(keys,t+100)&&pad.read(keys,t+101)&&sample.opens==1&&!sample.closes);
+            sample.readResult=int32_t(ORBIS_PAD_ERROR_DEVICE_NOT_CONNECTED);
+            expect(!pad.read(keys,t+102)&&!pad.read(keys,t+5102)&&sample.closes==1);
+            expect(!pad.read(keys,t+5202)&&!pad.read(keys,t+10502)&&sample.closes==1);
+            sample.readResult=0;
+            pad.wake();
+            expect(pad.read(keys,t+10503)&&sample.opens==2);
+            step("pad-rebind");
+            sample.readResult=int32_t(ORBIS_PAD_ERROR_INVALID_HANDLE);
+            expect(!pad.read(keys,t+10504)&&sample.closes==2&&!pad.fallbackAllowed());
+            sample.readResult=0;
+            sample.openResult=int32_t(ORBIS_PAD_ERROR_ALREADY_OPENED);
+            expect(pad.read(keys,t+11004)&&pad.borrowed()&&sample.lookups==1);
+        }
+        expect(sample.closes==2);
+        sample.openResult=int32_t(ORBIS_PAD_ERROR_NOT_PERMITTED);
+        platform::PadSession<Samples&> unavailable(sample);
+        expect(!unavailable.read(keys,0)&&!unavailable.read(keys,500)&&!unavailable.fallbackAllowed());
+        expect(!unavailable.read(keys,1000)&&unavailable.fallbackAllowed());
+        step("pad-buttons");
+        platform::Edges edges;
+        keys[2]=keys[4]=keys[5]=true;
+        edges.reset(keys);
+        expect(!edges.pressed(2,true,1000)&&!edges.pressed(4,true,1000)&&!edges.pressed(5,true,1000));
+        expect(!edges.pressed(4,false,1100)&&edges.pressed(4,true,1200)&&!edges.pressed(4,true,1201));
+        expect(!edges.pressed(2,true,2000)&&!edges.pressed(2,false,2100)&&edges.pressed(2,true,2200));
+        expect(!edges.pressed(2,true,2589)&&edges.pressed(2,true,2590));
+        r.status="PASS";r.detail="Модель порта и кнопок. Физический ввод показан в Контроллер";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
     });
     run("storage","Запись и чтение",os,[&](auto& r){
         auto path=root/"diagnostics"/"check.bin";
