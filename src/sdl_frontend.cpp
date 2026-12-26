@@ -5,6 +5,7 @@
 #include "display.hpp"
 #include "poster.hpp"
 #include "screen.hpp"
+#include "idle.hpp"
 #include "access.hpp"
 // Native SDL2 frontend with ScePad and an optional host smoke harness.
 #include "ui_model.hpp"
@@ -50,7 +51,7 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
-          const std::string& disk,const std::string& active){
+          const std::string& disk,const std::string& active,std::optional<bool> connected){
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
  rect(r,46,23,42,42,90,232,204);
@@ -204,12 +205,6 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     text(r,50,641,label,2,1180,128,222,211);
  }else text(r,50,641,m.status,2,1180,243,216,139);
  std::string link="Неизвестно";
- static std::optional<bool> connected;
- static Uint32 nextLink=0;
- if(!m.busy&&SDL_TICKS_PASSED(SDL_GetTicks(),nextLink)){
-    connected=platform::currentNetwork().link;
-    nextLink=SDL_GetTicks()+5000;
- }
  if(connected)link=*connected?"Есть связь":"Нет связи";
  text(r,50,675,"FW "+(m.firmware.empty()?"?":m.firmware)+"   "+disk+"   Сеть  "+link+"   Журнал  "+(m.logActive?"Вкл":"Недоступен"),2,1180,144,167,197);
  SDL_RenderPresent(r);
@@ -373,12 +368,23 @@ int main(int argc,char** argv){try{
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  platform::Worker<platform::storage::SpaceInfo> diskProbe;
  std::string disk=m.data.spaceKnown?platform::storage::spaceLabel({m.data.available,0}):"Диск  проверка";
- Uint32 nextDisk=SDL_GetTicks()+2000;
- bool spaceBlocked=false;
+ // No periodic probe on a static screen. Refresh only after a relevant
+ // operation or an explicit diagnostic, and never spin on a denied path.
+ std::optional<Uint32> nextDisk=SDL_GetTicks()+2000;
+ bool spaceBlocked=false,resumesSchedule=false;
+ std::optional<bool> connected;
+ Uint32 nextLink=SDL_GetTicks();
+ IdleClock idle(nextLink);
+ unsigned draws=0;
+ bool repaint=true;
+ Uint32 lastDraw=0;
  auto start=[&](const Command& args){
     if(m.busy)return;
     try{
         started=lastSample=SDL_GetTicks();
+        repaint=true;
+        resumesSchedule=args[0]=="catalog-sync"||(args[0]=="settings"&&args.size()>1&&
+                          (args[1]=="sync_minutes"||args[1]=="defaults"));
         log.event("op",++operation);
         log.event(args.front());
         if(m.reuseUpdateCheck(args,started)){
@@ -414,16 +420,28 @@ int main(int argc,char** argv){try{
  const std::array<SDL_GameControllerButton,8> buttons={SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_B};
  auto visibleRows=m.rows();
  bool dirty=false;
- while(!m.exit){SDL_PumpEvents();if(SDL_HasEvent(SDL_QUIT))close_requested=true;SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
+ while(!m.exit){
+  SDL_PumpEvents();
+  if(SDL_HasEvent(SDL_QUIT))close_requested=true;
+  if(SDL_HasEvent(SDL_WINDOWEVENT)||SDL_HasEvent(SDL_RENDER_TARGETS_RESET)||
+     SDL_HasEvent(SDL_RENDER_DEVICE_RESET)||SDL_HasEvent(SDL_APP_DIDENTERFOREGROUND))repaint=true;
+  SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
   if(s.pad&&!SDL_GameControllerGetAttached(s.pad)){SDL_GameControllerClose(s.pad);s.pad=nullptr;}
   platform::Buttons input{};
   auto now=SDL_GetTicks();
-  m.updateCooldown(now);
+  if(m.busy)idle.active(now);
+  if(m.updateCooldown(now))repaint=true;
   auto prior=nativeActive;
   nativeActive=native.read(input,now);
-  if(prior!=nativeActive||frames==0)log.event(nativeActive?"pad":"disconnect",native.error);
+  if(prior!=nativeActive||frames==0){
+      repaint=true;
+      log.event(nativeActive?"pad":"disconnect",native.error);
+  }
   ++frames;
-  if(!nativeActive&&!fallback&&SDL_TICKS_PASSED(now,next_scan))fallback=SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
+  if(!nativeActive&&!fallback&&SDL_TICKS_PASSED(now,next_scan)){
+      fallback=SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
+      if(!fallback)next_scan=now+2000;
+  }
   if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
   // Sample completion first. A fast error must not leave a late publication
   // that could overwrite the final state on the following frame.
@@ -438,9 +456,15 @@ int main(int argc,char** argv){try{
     dirty=true;
   }
   if(finished){
+    repaint=true;
     try{
         auto w=work.get();
-        if(!spaceBlocked&&(transfer.total||w.changes.catalog||!w.tests.empty()))nextDisk=now+1000;
+        if(!spaceBlocked&&(transfer.total||w.changes.catalog||w.changes.jobs))nextDisk=now+1000;
+        if(m.holdSchedule&&resumesSchedule&&w.result.ok&&!transfer.cancel){
+            m.resumeSchedule();
+            log.event("auto-resume");
+            dirty=true;
+        }
         dirty=m.apply(std::move(w.changes))||dirty;
         log.setLevel(m.data.prefs.logLevel);
         if(!w.tests.empty()){
@@ -465,15 +489,16 @@ int main(int argc,char** argv){try{
   }
   if(close_requested&&!m.busy)break;
   if(diskProbe.ready()){
+    repaint=true;
     try{
         auto info=diskProbe.get();
         disk=platform::storage::spaceLabel(info);
         spaceBlocked=!info.available&&info.pathCode==EPERM;
-        if(spaceBlocked)nextDisk=now+300000;
+        if(spaceBlocked){nextDisk.reset();log.event("space-idle-stop");}
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }
-  if(!close_requested&&!smoke&&(!m.busy||transfer.total)&&!diskProbe.valid()&&SDL_TICKS_PASSED(now,nextDisk)){
-    nextDisk=now+60000;
+  if(!close_requested&&!smoke&&!m.busy&&!diskProbe.valid()&&nextDisk&&SDL_TICKS_PASSED(now,*nextDisk)){
+    nextDisk.reset();
     try{
         diskProbe.start([root,&log](bool,int){
             auto info=platform::storage::displaySpace(root);
@@ -552,6 +577,9 @@ int main(int argc,char** argv){try{
         if(i==6&&m.busy&&(canStopSync(transfer.sync)||canCancel(transfer.request))&&!m.keyboard){
             transfer.cancel=true;log.event("cancel");break;
         }
+        repaint=true;
+        if(idle.quiet(now))log.event("idle-wake",int(idle.seconds(now)));
+        idle.active(now);
         const auto section=m.tab;
         bool card=bool(m.card),keyboard=m.keyboard,filters=m.filters;
         auto a=m.input(static_cast<Input>(i),dirty?nullptr:&visibleRows);
@@ -572,28 +600,52 @@ int main(int argc,char** argv){try{
         break;
     }
   }
-  m.logActive=log.active();
+  if(m.logActive!=log.active()){m.logActive=log.active();repaint=true;}
   if(dirty){
+      repaint=true;
       visibleRows=m.rows();
       m.selected=visibleRows.empty()?0:std::min(m.selected,visibleRows.size()-1);
       dirty=false;
   }
-  poster.update(s.r,m.card?m.card->cover:"",&log);
+  // Poll the poster worker without copying the URL or rebuilding a frame.
+  const std::string emptyCover;
+  if(m.card||posterPending||repaint)poster.update(s.r,m.card?m.card->cover:emptyCover,&log);
   if(posterPending!=poster.loading()){
+      repaint=true;
       posterPending=poster.loading();
       if(posterPending)log.detail("poster-start");
       else if(m.card&&!m.card->cover.empty())log.event("poster-end",poster.available(m.card->cover)?0:-1);
   }
-  if(frames==1)bootMark("draw\n");
-  draw(s.r,m,visibleRows,transfer,poster,disk,active);
-  if(queueFrame&&m.tab==Tab::Queue)log.event("queue-shown",int(m.data.jobs.size()));
-  if(frames==1){
-      bootMark("ready\n");
-      log.previousExit();
-      bootMark("running\n");
+  if(!m.busy&&!idle.quiet(now)&&SDL_TICKS_PASSED(now,nextLink)){
+      auto link=platform::currentNetwork().link;
+      if(link!=connected){connected=link;repaint=true;}
+      nextLink=now+5000;
+  }
+  // VideoOut retains the submitted frame. Keep polling ScePad and SDL
+  // events, but do not rebuild thousands of glyph rectangles when idle.
+  if(smoke||repaint||queueFrame||(m.busy&&now-lastDraw>=66)){
+      if(frames==1)bootMark("draw\n");
+      draw(s.r,m,visibleRows,transfer,poster,disk,active,connected);
+      ++draws;lastDraw=now;repaint=false;
+      if(queueFrame&&m.tab==Tab::Queue)log.event("queue-shown",int(m.data.jobs.size()));
+      if(frames==1){
+          bootMark("ready\n");
+          if(log.previousExit()&&m.data.prefs.syncMinutes){
+              m.holdSchedule=true;
+              m.status="Автосинхронизация на паузе. Обновите индекс в Источниках";
+              dirty=true;
+              log.event("auto-hold");
+          }
+          bootMark("running\n");
+      }
+  }
+  if(!m.busy&&idle.checkpoint(now)){
+      log.event("idle-draws",int(draws));
+      log.event("idle-sdl",SDL_GetNumAllocations());
+      log.event("idle-seconds",int(idle.seconds(now)));
   }
   if(smoke&&frames>=3)break;
-  SDL_Delay(16);
+  SDL_Delay(!m.busy&&idle.quiet(now)?32:16);
  }
  log.event("quit");
  if(work.valid())work.wait();

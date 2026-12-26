@@ -21,6 +21,7 @@ STEPS = {
     "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-backup", "queue-cleanup"},
     "p2p_sockets": {"p2p-mode", "p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
+    "idle_policy": {"idle-clock", "idle-schedule", "idle-recover"},
     "preview_policy": {"preview-fixture", "preview-integrity", "preview-boundary", "preview-controls"},
     "index_sync": {"sync-fixture", "sync-import", "sync-hit", "sync-probe", "sync-rollback", "sync-changed"},
     "space": {"space-packages", "space-db", "space-root", "space-user-path", "space-list",
@@ -86,6 +87,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("index_sync")
     if not alpha or int(alpha[1]) >= 26:
         expected.add("preview_policy")
+    if not alpha or int(alpha[1]) >= 27:
+        expected.add("idle_policy")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

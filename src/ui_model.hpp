@@ -38,6 +38,7 @@ struct UiModel {
  std::optional<size_t> cardJob()const;
  std::optional<uint64_t> queueRemaining(std::string_view active,uint64_t received)const;
  std::string exportId,repository,removeSource;
+ bool holdSchedule=false;
  bool editingCrawl=false,editingRepo=false,confirmRestore=false;
  Snapshot data;
  std::vector<ReportRow> report;
@@ -49,7 +50,8 @@ struct UiModel {
  void replace(Snapshot next);
  bool apply(ViewChanges changes);
  bool reuseUpdateCheck(const Command& args,uint32_t now);
- void updateCooldown(uint32_t now);
+ bool updateCooldown(uint32_t now);
+ void resumeSchedule(){holdSchedule=false;interval=0;syncCursor=0;}
  uint32_t apiWait(uint32_t now) const;
  void finish(Result r,uint32_t now=0);
  std::string actions() const;

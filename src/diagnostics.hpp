@@ -28,7 +28,7 @@ class Log {
 public:
     explicit Log(const std::filesystem::path& root) noexcept;
     void event(std::string_view action,int result=0) noexcept;
-    void previousExit() noexcept;
+    bool previousExit() noexcept;
     void error(std::string_view message) noexcept;
     void detail(std::string_view name,int value=0) noexcept {if(level>=2)event(name,value);}
     void requested(std::string_view id) noexcept;

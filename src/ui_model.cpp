@@ -331,7 +331,7 @@ std::vector<Row> UiModel::rows() const {
     {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
     {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"},
-    {"Синхронизация каталога",data.prefs.syncMinutes?std::to_string(data.prefs.syncMinutes)+" мин":"Только вручную","Индекс и включённые источники, пока открыт магазин"},
+    {"Синхронизация каталога",holdSchedule?"Пауза до ручной синхронизации":data.prefs.syncMinutes?std::to_string(data.prefs.syncMinutes)+" мин":"Только вручную","Индекс и включённые источники, пока открыт магазин"},
     {"Скорость загрузки",speed(data.prefs.downloadKiB),"Для следующих загрузок из очереди"},
     {"Скорость отдачи P2P",speed(data.prefs.uploadKiB),"Только для доступного торрент-клиента"},
     {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"},
@@ -341,6 +341,7 @@ std::vector<Row> UiModel::rows() const {
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
          {"Проверить загрузки","Диск, размеры игр, индекс и сокеты P2P","Четыре проверки в одном отчёте. Без обращения к внешним пирам","download_checks"},
+         {"Простой и таймеры","Расписание и восстановление","Модель таймеров. Длительный простой проверяется отдельно","idle_policy"},
          {"Запуск загрузки из карточки","Тестовая очередь  2834 записи","Отдельная база, пауза и повторное чтение. Без сети","queue_launch"},
          {"Ручная загрузка Alpha","Выбор выпуска и подтверждение","Локальная проверка правил. Без скачивания PKG","preview_policy"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
@@ -384,15 +385,16 @@ uint32_t UiModel::apiWait(uint32_t now)const{
     const auto elapsed=uint32_t(now-limitedAt)/1000;
     return elapsed>=waitSeconds?0:waitSeconds-elapsed;
 }
-void UiModel::updateCooldown(uint32_t now){
-    if(!waitSeconds)return;
+bool UiModel::updateCooldown(uint32_t now){
+    if(!waitSeconds)return false;
     const auto remaining=apiWait(now);
     if(!remaining){waitSeconds=0;blockedStage.clear();}
-    if(busy||status!=waitLabel||lastWait==remaining)return;
+    if(busy||status!=waitLabel||lastWait==remaining)return false;
     lastWait=remaining;
     waitLabel=remaining?"Лимит GitHub. Повтор через "+std::to_string(remaining)+" с":
                         "Можно снова проверить обновления";
     status=waitLabel;
+    return true;
 }
 bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     const auto& cmd=args.at(0);
@@ -455,7 +457,7 @@ std::optional<Command> UiModel::scheduled(uint32_t now){
         due=now+interval*60000u;
         syncCursor=0;
     }
-    if(!interval||busy||menu||keyboard||card||preview||filters||logs||confirmRestore||exit||
+    if(holdSchedule||!interval||busy||menu||keyboard||card||preview||filters||logs||confirmRestore||exit||
        !removeSource.empty()||!exportId.empty()||static_cast<int32_t>(now-due)<0)return {};
     // One operation per turn. Leave the UI available between sources and
     // never start a second worker during an existing transfer.

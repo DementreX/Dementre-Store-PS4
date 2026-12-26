@@ -1,3 +1,4 @@
+#include "idle.hpp"
 #include "endpoints.hpp"
 #include "native_http.hpp"
 #include "diagnostics.hpp"
@@ -49,16 +50,17 @@ Log::Log(const fs::path& root) noexcept {
         enabled=true;
     } catch(...) { enabled=false; }
 }
-void Log::previousExit() noexcept {
-    if(!enabled)return;
+bool Log::previousExit() noexcept {
+    if(!enabled)return false;
     try{
         auto path=dir/filename(1);
-        if(!io::exists(path))return;
+        if(!io::exists(path))return false;
         auto previous=io::read(path,limit);
         constexpr std::string_view end=" shutdown 0\n";
         if(previous.size()<end.size()||previous.compare(previous.size()-end.size(),end.size(),end)!=0)
             event("previous-incomplete",-1);
-    }catch(...){event("previous-read",-1);}
+        return interruptedSchedule(previous);
+    }catch(...){event("previous-read",-1);return false;}
 }
 void Log::error(std::string_view message) noexcept {
     // Match fixed categories only. Never copy exception text or command arguments.
@@ -78,7 +80,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy","idle_policy"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -97,6 +99,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
+            "idle_policy","idle-clock","idle-schedule","idle-recover","idle-seconds","idle-draws","idle-sdl","idle-wake","auto-hold","auto-resume","space-idle-stop",
             "catalog-auto","index-probe","index-hit","index-miss","sync-probe",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
@@ -138,7 +141,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         if(n<=0||size_t(n)>=sizeof(line)||written+size_t(n)>limit)return;
         io::Writer out(session,written);
         // Preserve the last boundary reached even if a platform call aborts the process.
-        const bool durable=request||result<0||action=="shutdown"||action=="torrent-read"||
+        const bool durable=request||result<0||action=="shutdown"||action=="idle-seconds"||action=="auto-hold"||
+            action=="catalog-auto"||action=="index-hit"||action=="index-miss"||action=="torrent-read"||
             action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
             action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
             action=="index-hash"||action=="index-compare"||action=="index-parse"||
@@ -355,6 +359,39 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(!code&&(sqlite3_step(q)!=SQLITE_ROW||sqlite3_column_int(q,0)!=7))code=SQLITE_ERROR;
         sqlite3_finalize(q);sqlite3_close(db);
         r.code=code;r.status=code?"FAIL":"PASS";
+    });
+    run("idle_policy","Простой и таймеры","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        step("idle-clock");
+        const uint32_t base=UINT32_MAX-4000u;
+        IdleClock clock(base);
+        bool ok=!clock.quiet(base+9999)&&clock.quiet(base+10000)&&
+                !clock.checkpoint(base+59999)&&clock.checkpoint(base+60000)&&
+                !clock.checkpoint(base+60001);
+        clock.active(base+60005);
+        ok=ok&&!clock.quiet(base+60006);
+        step("idle-schedule");
+        UiModel screen({},"12.00");
+        screen.data.prefs.syncMinutes=15;
+        screen.data.projectDigest=std::string(64,'a');
+        ok=ok&&!screen.scheduled(base)&&!screen.scheduled(base+899999);
+        auto cmd=screen.scheduled(base+900000);
+        ok=ok&&cmd&&*cmd==Command{"catalog-auto",screen.data.projectDigest}&&
+              !screen.scheduled(base+900001);
+        screen.holdSchedule=true;
+        ok=ok&&!screen.scheduled(base+1800000);
+        screen.resumeSchedule();
+        ok=ok&&!screen.scheduled(base+1800001)&&bool(screen.scheduled(base+2700001));
+        step("idle-recover");
+        const std::string cut="0 auto 0\n0 op 1\n0 catalog-sync 0\n1 index-bytes 1684476\n";
+        ok=ok&&interruptedSchedule(cut)&&!interruptedSchedule(cut+"2 finish -1\n")&&
+              !interruptedSchedule("0 catalog-sync 0\n")&&
+              interruptedSchedule("0 auto 0\n0 catalog-auto 0\n");
+        r.status=ok?"PASS":"FAIL";
+        r.detail=ok?"Проверены таймеры и восстановление. Без длительного прогона":"Ошибка таймера";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
     });
     run("queue_launch","Запуск загрузки из карточки","FALLBACK",[&](auto& r){
 #ifdef DEMENTRE_ORBIS
