@@ -1,5 +1,21 @@
 # Журналы и диагностика
 
+## Alpha 26
+
+Первые отметки запуска находятся в `/data/Dementre-boot26.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`. Папка экспорта на USB содержит версию работающего магазина. Сверяйте version и commit в `/data/DementreStore/preview/diagnostics/diagnostics.json` с началом session.log. До запуска проверки на новой версии там может остаться старый отчёт.
+
+«Диагностика → Ручная загрузка Alpha» запускает локальную проверку preview_policy на Orbis. В неё входят выбор версии из примера ответа GitHub, сверка SHA256SUMS, отказ при изменении адреса, проверка правил канала и подписи, выбор текущей копии и подтверждение контроллером через модель интерфейса. Результат не доказывает работу внешней сети, запись PKG или установку.
+
+| Событие | Значение |
+|---|---|
+| release-retry, http-code | Повтор после временной ошибки и её код |
+| preview-offer | Подготовлен экран ручного подтверждения |
+| preview-save, preview-save-copy | Выбрано сохранение нового выпуска или копии текущего |
+| preview-sums, preview-existing | Сверка файла контрольных сумм и проверка найденного PKG |
+| preview-download, preview-resume | Начало передачи и ранее полученный объём в МиБ |
+| preview-partial | Передача прервана, возможно продолжение |
+| preview-hash, preview-save-file, preview-ready | Проверка файла, передача в /data/pkg, завершение |
+
 ## Alpha 25
 
 Первичные отметки запуска находятся в `/data/Dementre-boot25.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.

@@ -326,7 +326,8 @@ std::vector<Row> UiModel::rows() const {
     break;
  case Tab::Settings:
     out={{"Журнал и экспорт","10 последних запусков"},{"Проверить обновления","GitHub Releases  Канал "+data.channel},
-    {"Скачать обновление","Только с подписью Ed25519  Проверка SHA-256"},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
+    {"Скачать обновление",data.channel=="alpha"?"Подписанный выпуск или ручное сохранение Alpha":"Только с подписью Ed25519  Проверка SHA-256",
+        data.channel=="alpha"?"Ручной PKG сохраняется в /data/pkg после подтверждения":""},{"Автопроверка",data.autoCheck?"Включена":"Отключена"},
     {"Автозагрузка",data.autoDownload?"Включена":"Отключена"},{"Импорт с подписью","catalog-inbox.json + catalog-inbox.sig"},
     {"Импорт источников","sources-inbox.json"},{"Восстановить очередь","Проверить прерванные задания"},
     {"Обновить список","Локальная база"},{"Канал обновлений",data.channel},{"Закрыть магазин","Завершить работу"},{"Восстановить базу","Из store.db.bak","Текущая база будет сохранена отдельно"},
@@ -334,13 +335,14 @@ std::vector<Row> UiModel::rows() const {
     {"Скорость загрузки",speed(data.prefs.downloadKiB),"Для следующих загрузок из очереди"},
     {"Скорость отдачи P2P",speed(data.prefs.uploadKiB),"Только для доступного торрент-клиента"},
     {"Сброс параметров","Интервал, скорость и уровень журнала","Каталог, очередь и канал обновлений сохранятся"},
-    {"Передать обновление в /data/pkg","Повторная проверка подписи и файла","После передачи закройте магазин и откройте установщик"},
+    {"Передать подписанное обновление в /data/pkg","Повторная проверка подписи и файла","Ручной PKG уже находится в /data/pkg"},
     {"Обновить список источников","Требуется публикация подписанного списка","Добавит отключённые проекты, не меняет ваши источники"}};
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
          {"Проверить загрузки","Диск, размеры игр, индекс и сокеты P2P","Четыре проверки в одном отчёте. Без обращения к внешним пирам","download_checks"},
          {"Запуск загрузки из карточки","Тестовая очередь  2834 записи","Отдельная база, пауза и повторное чтение. Без сети","queue_launch"},
+         {"Ручная загрузка Alpha","Выбор выпуска и подтверждение","Локальная проверка правил. Без скачивания PKG","preview_policy"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
          {"Размеры игр","Каталог и поиск","Проверка вариантов, единиц и сортировки без сети","catalog_sizes"},
          {"Синхронизация индекса","Повтор и откат","Отдельная база в памяти. Без изменения каталога","index_sync"},
@@ -397,7 +399,7 @@ bool UiModel::reuseUpdateCheck(const Command& args,uint32_t now){
     checkingCache=cmd=="update-stage";
     // Let a manual download try the locally verified manifest once. Even
     // during a quota pause a cached release may still be staged over HTTPS.
-    if(apiWait(now)&&(cmd=="update-check"||cmd=="update-auto-stage"||
+    if(apiWait(now)&&(cmd=="update-check"||cmd=="update-auto-stage"||cmd.rfind("preview-",0)==0||
                       (checkingCache&&blockedStage==data.channel))){
         lastWait=0;status=waitLabel;updateCooldown(now);
         return true;
@@ -423,6 +425,10 @@ void UiModel::finish(Result r,uint32_t now){
         return;
     }
     if(r.message=="Completed")r.message="Готово";
+    if(r.ok&&r.preview){
+        if(tab==Tab::Settings&&selected==2&&!logs&&!menu)preview=std::move(r.preview);
+        else r.message="Для подтверждения вернитесь к пункту Скачать обновление";
+    }
     status=(r.ok?"":"Ошибка  ")+r.message;
 }
 void UiModel::open(Tab next){
@@ -449,7 +455,7 @@ std::optional<Command> UiModel::scheduled(uint32_t now){
         due=now+interval*60000u;
         syncCursor=0;
     }
-    if(!interval||busy||menu||keyboard||card||filters||logs||confirmRestore||exit||
+    if(!interval||busy||menu||keyboard||card||preview||filters||logs||confirmRestore||exit||
        !removeSource.empty()||!exportId.empty()||static_cast<int32_t>(now-due)<0)return {};
     // One operation per turn. Leave the UI available between sources and
     // never start a second worker during an existing transfer.
@@ -482,6 +488,15 @@ void UiModel::changeFilter(){
     if(selected==6){filter=sort=0;region.clear();source.clear();packagesOnly=compatible=false;}
 }
 std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
+ if(preview){
+    if(k==Input::Back){preview.reset();status="Загрузка не начата";}
+    else if(k==Input::Secondary&&!busy){
+        Command action{preview->copy?"preview-save-copy":"preview-save",firmware,preview->identity()};
+        preview.reset();
+        return action;
+    }
+    return {};
+ }
  if(menu){
     auto& cursor=*menu;
     if(k==Input::Up||k==Input::Previous)cursor=(cursor+sections.size()-1)%sections.size();
@@ -641,6 +656,8 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
     if(k==Input::Confirm&&x.enabled)return Command{"source-sync",x.name};
     if(k==Input::Secondary)return Command{"source-enable",x.name,x.enabled?"0":"1"};
  }
+ if(tab==Tab::Settings&&selected==2&&data.channel=="alpha"&&k==Input::Secondary)
+    return Command{"preview-copy",firmware};
  if(tab==Tab::Settings&&k==Input::Confirm)switch(selected){
     case 0:logs=true;selected=0;break;
     case 1:return Command{"update-check",firmware};
@@ -668,6 +685,7 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
  return {};
 }
 S UiModel::actions()const{
+ if(preview)return "Квадрат - сохранить PKG    Круг - отменить";
  if(menu)return "Вверх/вниз - раздел   Крест - открыть   Круг - отмена";
  if(filters)return "Крест - изменить   Круг - к результатам";
  if(confirmRestore)return "Квадрат - восстановить базу   Круг - отменить";
@@ -682,6 +700,8 @@ S UiModel::actions()const{
  }
  if(busy)return "Влево - меню   L1/R1 - сменить раздел";
  if(logs)return "Крест - выбрать   Круг - назад";
+ if(tab==Tab::Settings&&selected==2&&data.channel=="alpha")
+    return "Крест - новая версия   Квадрат - копия текущей Alpha   Круг - назад";
  switch(tab){
  case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
  case Tab::Games:case Tab::VR:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";

@@ -78,7 +78,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks","preview_policy"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -94,6 +94,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
+            "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
+            "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
+            "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
@@ -138,6 +141,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
             action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
             action=="index-hash"||action=="index-compare"||action=="index-parse"||
+            action=="preview-download"||action=="preview-hash"||action=="preview-save-file"||
+            action=="preview-ready"||action=="preview-partial"||action=="release-retry"||
             action=="index-rows"||action=="db-rollback"||action=="db-commit"||
             action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
@@ -146,7 +151,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
 }
 void Log::exportTo(const fs::path& usb)const {
     if(!enabled)throw std::runtime_error("Журнал недоступен");
-    const auto target=usb/("Dementre-"+now());
+    const auto target=usb/("Dementre-" DEMENTRE_VERSION "-"+now());
     if(!io::exists(usb)||io::exists(target))throw std::runtime_error("Проверьте USB");
     io::directory(target);
     for(int i=0;i<10;++i) {
@@ -440,6 +445,26 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         platform::resolveGithub();r.status="PASS";
 #else
         r.status="BLOCKED";r.detail="Требуется SceNet";
+#endif
+    });
+    run("preview_policy","Ручная загрузка Alpha","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        checkPreviewPolicy(step);
+        step("preview-controls");
+        UiModel screen({},"12.00");
+        screen.data.channel="alpha";screen.tab=Tab::Settings;screen.selected=2;
+        const PreviewOffer offer{"v0.7.0-alpha.25",std::string(64,'a'),75366400,false};
+        auto show=[&]{screen.finish({true,"",{},false,0,offer});};
+        show();
+        if(!screen.preview||screen.input(Input::Confirm)||!screen.preview||
+           screen.input(Input::Back)||screen.preview)throw std::runtime_error("Cancel");
+        show();
+        auto cmd=screen.input(Input::Secondary);
+        if(screen.preview||!cmd||*cmd!=Command{"preview-save","12.00",offer.identity()})
+            throw std::runtime_error("Confirm");
+        r.status="PASS";r.detail="Выпуски, контрольные суммы и подтверждение. Без сети";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
     run("update_key","Ключ обновления","FALLBACK",[&](auto& r){

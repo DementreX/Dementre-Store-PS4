@@ -30,6 +30,8 @@ const char* requestTitle(RequestPhase phase){
  switch(phase){
  case RequestPhase::Update:return "Проверка канала обновлений";
  case RequestPhase::Releases:return "Получение списка релизов GitHub";
+ case RequestPhase::Retry:return "GitHub временно недоступен. Повтор запроса";
+ case RequestPhase::Checksums:return "Сверка SHA-256 с GitHub";
  case RequestPhase::Manifest:return "Загрузка манифеста и подписи";
  case RequestPhase::Signature:return "Проверка подписи обновления";
  case RequestPhase::Package:return "Загрузка обновления";
@@ -69,7 +71,21 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  }
  auto title=m.filters?"Фильтры и сортировка":m.logs?"Журнал и экспорт":sections[static_cast<size_t>(m.tab)];
  text(r,338,119,title,3,720,230,240,255);
- if(m.keyboard){
+ if(m.preview){
+    const auto& offer=*m.preview;
+    rect(r,338,159,888,415,19,41,70);
+    rect(r,338,159,5,415,90,232,204);
+    text(r,369,187,offer.copy?"Копия текущей Alpha":"Ручная загрузка Alpha",3,827);
+    text(r,369,235,offer.tag+"    "+std::to_string(offer.size/1048576)+","+
+         std::to_string(offer.size*10/1048576%10)+" МиБ    GitHub Releases",2,827,128,222,211);
+    text(r,369,280,"У выпуска нет подписи обновления Ed25519",2,827,255,203,115);
+    text(r,369,309,"SHA-256 проверяет целостность файла. Установка вручную",2,827,197,217,238);
+    text(r,369,354,"SHA-256  "+offer.sha.substr(0,32),2,827,156,190,224);
+    text(r,369,381,"         "+offer.sha.substr(32),2,827,156,190,224);
+    text(r,369,429,"/data/pkg/Dementre-Store-PS4-"+offer.tag+".pkg",2,827);
+    rect(r,367,480,828,59,90,232,204);
+    text(r,387,502,"Квадрат  Сохранить PKG       Круг  Отмена",2,790,8,35,48);
+ }else if(m.keyboard){
     text(r,341,167,(m.editingRepo?m.repository:m.query)+"_",2,850);
     for(size_t i=0;i<50;++i){
         int x=340+(i%10)*88,y=207+(i/10)*68;
@@ -375,7 +391,7 @@ int main(int argc,char** argv){try{
             log.exportTo("/mnt/usb0");log.event("usb-export");m.status="Экспорт завершён";return;
         }
         transfer.reset();active=args[0]=="fetch"?args.at(1):"";
-        if(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage")
+        if(args[0]=="update-check"||args[0]=="update-stage"||args[0]=="update-auto-stage"||args[0].rfind("preview-",0)==0)
             transfer.request=RequestPhase::Update;
         if(args[0]=="torrent-pkg"||args[0]=="torrent-file")transfer.request=RequestPhase::Torrent;
         if(args[0]=="catalog-sync")transfer.sync=SyncPhase::Index;
@@ -474,7 +490,7 @@ int main(int argc,char** argv){try{
         });
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }
-  if(!close_requested&&!smoke&&SDL_TICKS_PASSED(now,autoAfter)){
+  if(!close_requested&&!smoke&&!m.preview&&SDL_TICKS_PASSED(now,autoAfter)){
     if(!checkedUpdates&&!m.busy){
         checkedUpdates=true;
         try{

@@ -34,6 +34,7 @@ struct UiModel {
  bool busy=false,exit=false,keyboard=false,logs=false,latin=false,logActive=false;
  std::string status="Готово",firmware,query;
  std::optional<Card> card;
+ std::optional<PreviewOffer> preview;
  std::optional<size_t> cardJob()const;
  std::optional<uint64_t> queueRemaining(std::string_view active,uint64_t received)const;
  std::string exportId,repository,removeSource;

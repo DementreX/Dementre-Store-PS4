@@ -370,6 +370,49 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
     return {true,"PKG "+offer.tag+" в /data/pkg. Закройте магазин и откройте Package Installer"};
 }
 }
+#ifdef DEMENTRE_ORBIS
+void checkPreviewPolicy(const platform::Checkpoint& step){
+    step("preview-fixture");
+    const S tag="v0.7.0-alpha.25",current="0.7.0-alpha.24";
+    const S digest="6bf1c7c1efe0a10fc2777dda60f710223d3a74c60440d31d9b834f0635e52191";
+    const S base=S(releases)+tag+"/";
+    auto asset=[&](const S& name){
+        return R"({"name":")"+name+R"(","state":"uploaded","size":75366400,"digest":"sha256:)"+
+            digest+R"(","browser_download_url":")"+base+name+R"("})";
+    };
+    auto feed=[&](const S& extra){
+        return R"([{"tag_name":")"+tag+R"(","draft":false,"prerelease":true,"assets":[)"+
+            asset(filename)+","+asset("SHA256SUMS")+extra+"]}]";
+    };
+    auto select=[&](const S& bytes){return selectReleases(bytes,"alpha",current);};
+    auto bytes=feed("");
+    auto found=select(bytes);
+    need(canOffer(found,"alpha","")&&found.preview->size==75366400&&found.preview->sha==digest&&
+         !found.preview->copy&&found.preview->tag==tag,"Alpha release");
+    step("preview-integrity");
+    const S sums=digest+"  "+filename+"\n";
+    need(matchesChecksums(*found.preview,sums)&&!matchesChecksums(*found.preview,sums+sums)&&
+         !matchesChecksums(*found.preview,"0"+sums.substr(1)),"SHA256SUMS");
+    auto changed=bytes;
+    changed[changed.find(digest)]='0';
+    auto other=select(changed);
+    need(other.preview&&other.preview->identity()!=found.preview->identity(),"Changed digest");
+    changed=bytes;
+    changed[changed.find(base)]='x';
+    need(!select(changed).preview,"Wrong URL");
+    step("preview-boundary");
+    need(!canOffer(found,"alpha",tag)&&!canOffer(found,"stable","")&&
+         !selectReleases(bytes,"alpha",tag.substr(1)).preview&&
+         !selectReleases(bytes,"alpha","0.7.0-alpha.26",true).preview,"Version or channel");
+    auto copy=selectReleases(bytes,"alpha",tag.substr(1),true);
+    need(copy.preview&&copy.preview->copy,"Current Alpha");
+    const S manifest=","+asset("dementre-update.json"),sig=","+asset("dementre-update.sig");
+    need(!select(feed(manifest)).preview&&!select(feed(sig)).preview,"Incomplete update");
+    auto complete=select(feed(manifest+sig));
+    need(!complete.preview&&complete.update==tag,"Signed route");
+    need(retryDiscovery(504)&&retryDiscovery(502)&&!retryDiscovery(403)&&!retryDiscovery(429),"Retry policy");
+}
+#endif
 Result export_update(const fs::path& root,const S& firmware){
  try{
     namespace io=platform::storage;
