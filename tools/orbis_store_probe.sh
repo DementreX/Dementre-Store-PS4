@@ -15,7 +15,7 @@ for lib in "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libj
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.26"
+version="$version-alpha.27"
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
