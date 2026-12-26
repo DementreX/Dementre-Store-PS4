@@ -10,8 +10,13 @@ import urllib.request
 from lxml import html
 
 ORIGIN = "https://love-games1.net"
-BASE = "/load/igry_dlja_konsolej/igry_dlja_playstation_4/"
-DETAIL = re.compile(BASE + r"[A-Za-z0-9_-]+/42-1-0-([0-9]+)")
+SECTIONS = {
+    "page": "/load/igry_dlja_konsolej/igry_dlja_playstation_4/42",
+    "vr-page": "/load/igry_dlja_konsolej/playstation_4_vr/43",
+}
+# The same PS4 page can also be listed under PS VR (and vice versa).
+DETAIL = [re.compile(re.escape(base[:-2])+r"[A-Za-z0-9_-]+/"+base[-2:]+r"-1-0-([0-9]+)")
+          for base in SECTIONS.values()]
 LIMIT = 2 * 1024 * 1024
 
 
@@ -27,14 +32,19 @@ def parse(data):
 def entries(page):
     for entry in page.xpath("//div[starts-with(@id, 'entryID')]"):
         for anchor in entry.xpath(".//div[@class='titl']/a[@href]"):
-            match = DETAIL.fullmatch(anchor.get("href"))
-            if match and match[1] == entry.get("id")[7:]:
-                yield match[1], anchor.get("href"), entry
+            for pattern in DETAIL:
+                match = pattern.fullmatch(anchor.get("href"))
+                if match and match[1] == entry.get("id")[7:]:
+                    yield match[1], anchor.get("href"), entry
+                    break
 
 
-def last_page(page):
+def last_page(page, base):
     pages = page.xpath("//span[@class='pagesBlockuz1']/a/@href")
-    return max(int(p.split("-")[-1]) for p in pages if re.fullmatch(BASE + r"42-[0-9]+", p))
+    count = max(int(p.split("-")[-1]) for p in pages if re.fullmatch(re.escape(base) + r"-[0-9]+", p))
+    if not 1<=count<=500:
+        raise ValueError("unexpected pagination")
+    return count
 
 
 def collect(root):
@@ -76,17 +86,17 @@ def collect(root):
                     return None
                 time.sleep(2)
 
-    first = parse(request(("page1",BASE+"42")))
-    count = last_page(first)
-    if not 1<=count<=500:
-        raise ValueError("unexpected pagination")
     with futures.ThreadPoolExecutor(max_workers=4) as pool:
-        items = [("page"+str(i), BASE+"42"+("-"+str(i) if i>1 else "")) for i in range(1,count+1)]
         cards = {}
-        for data in pool.map(request, items):
-            if data:
-                cards.update({i:p for i,p,_ in entries(parse(data)) if i!="13678"})
-        print("Pages",count,"unique game entries",len(cards),flush=True)
+        for prefix,base in SECTIONS.items():
+            count = last_page(parse(request((prefix+"1",base))),base)
+            items = [(prefix+str(i),base+("-"+str(i) if i>1 else "")) for i in range(1,count+1)]
+            section = {}
+            for data in pool.map(request,items):
+                if data:
+                    section.update({i:p for i,p,_ in entries(parse(data)) if i!="13678"})
+            cards.update(section)
+            print(prefix,count,"entries",len(section),"total unique",len(cards),flush=True)
         for i,_ in enumerate(pool.map(request,cards.items()),1):
             if i%100==0:
                 print("Processed",i,flush=True)

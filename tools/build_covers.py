@@ -28,7 +28,8 @@ def thumbnail(url):
     return url, data
 
 if __name__ == "__main__":
-    cache, thumbs, output = map(Path, sys.argv[1:])
+    extend = sys.argv[1:2] == ["--extend"]
+    cache, thumbs, output = map(Path, sys.argv[2 if extend else 1:])
     thumbs.mkdir(exist_ok=True)
     output.mkdir(exist_ok=True)
     urls = sorted({json.loads(line).get("cover","") for line in Path("catalog/ps4-games.jsonl").read_text().splitlines()} - {""})
@@ -37,8 +38,16 @@ if __name__ == "__main__":
     for i in range(32):
         file = output / f"covers{i}.db"
         db = sqlite3.connect(":memory:")
-        db.execute("CREATE TABLE covers(url TEXT PRIMARY KEY, jpeg BLOB NOT NULL)")
-        db.executemany("INSERT INTO covers VALUES(?,?)",(r for r in records if shard(r[0])==i))
+        if extend and file.exists():
+            # Keep unchanged image pages in place across incremental releases.
+            db.deserialize(file.read_bytes())
+            valid = {url for url in urls if shard(url)==i}
+            old = {row[0] for row in db.execute("SELECT url FROM covers")}
+            if old - valid:
+                raise ValueError("Cover URLs removed. Rebuild without --extend")
+        else:
+            db.execute("CREATE TABLE covers(url TEXT PRIMARY KEY, jpeg BLOB NOT NULL)")
+        db.executemany("INSERT OR IGNORE INTO covers VALUES(?,?)",(r for r in records if shard(r[0])==i))
         db.commit()
         assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
         data = db.serialize()
