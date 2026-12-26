@@ -456,6 +456,10 @@ static void publish(const fs::path& tmp,const fs::path& p){
     fs::rename(tmp,p);
 #endif
 }
+void publishNew(const fs::path& tmp,const fs::path& target){
+    if(storage::exists(target))throw std::runtime_error("Целевой файл уже есть");
+    publish(tmp,target);
+}
 void backup(const fs::path& source,const fs::path& dest,size_t limit){
     // Keep the previous backup intact until a bounded, synced copy is ready.
     const auto length=size(source);

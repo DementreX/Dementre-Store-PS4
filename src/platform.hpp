@@ -38,6 +38,7 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);
 bool exists(const fs::path& path);
+void publishNew(const fs::path& tmp,const fs::path& target);
 struct SpaceAttempt {const char* stage;int code;};
 struct SpaceInfo {
     std::optional<uint64_t> available;

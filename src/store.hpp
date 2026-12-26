@@ -24,11 +24,19 @@ struct Inventory {
     int64_t unixTime=0;
 };
 struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; std::vector<Discovery> discovered; std::vector<Job> jobs; std::vector<Source> sources; unsigned long long available=0;bool spaceKnown=false,autoCheck=false,autoDownload=false;std::string channel="stable";std::shared_ptr<SearchIndex> search;};
+// A transient choice on the controller. Never treated as a signed manifest.
+struct PreviewOffer {
+    std::string tag,sha;
+    uint64_t size=0;
+    bool copy=false;
+    std::string identity()const{return tag+"/"+sha+"/"+std::to_string(size);}
+};
 struct Result {
     bool ok=false;
     std::string message,queued{};
     bool noUpdate=false;
     uint32_t apiWaitSeconds=0;
+    std::optional<PreviewOffer> preview{};
 };
 // Produced by the worker from the same committed database as the command.
 // Empty means the visible model, including its FTS index, is still current.

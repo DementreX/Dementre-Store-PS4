@@ -21,6 +21,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <chrono>
+#include <thread>
 namespace fs=std::filesystem;
 namespace dementre {
 fs::path update_key(const fs::path& root){
@@ -84,8 +86,8 @@ void signature(const fs::path& keyfile,const S& bytes,const S& sig){
  need(ctx&&EVP_DigestVerifyInit(ctx.get(),nullptr,nullptr,nullptr,key.get())==1,"Signature initialization failed");
  need(EVP_DigestVerify(ctx.get(),reinterpret_cast<const unsigned char*>(sig.data()),sig.size(),reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size())==1,"Update signature invalid");
 }
-struct Manifest{S tag,sha;uint64_t size;};
-Manifest verify(const fs::path& key,const S& tag,const S& firmware,const S& bytes,const S& sig){
+struct PackageSpec{S tag,sha;uint64_t size;};
+PackageSpec verify(const fs::path& key,const S& tag,const S& firmware,const S& bytes,const S& sig){
  signature(key,bytes,sig);auto j=parse(bytes);
  need(json_object_get_int64(field(j.get(),"schema",json_type_int))==1,"Unknown update schema");
  need(str(j.get(),"app")=="Dementre-Store-PS4"&&str(j.get(),"platform")=="ps4","Wrong update application or platform");
@@ -158,7 +160,7 @@ S get(const S& url,size_t limit,bool follow,Transfer* progress,bool native=true)
  if(progress)progress->checkCancel();
  return std::move(b.bytes);
 }
-void validate_file(const fs::path& p,const Manifest& m){
+void validate_file(const fs::path& p,const PackageSpec& m,const Transfer* progress=nullptr){
  need(platform::storage::size(p)==m.size,"Update file size mismatch");
  std::ifstream f(p,std::ios::binary);need(bool(f),"Cannot open update package");char magic[4]{};f.read(magic,4);need(f.gcount()==4&&magic[0]==0x7f&&magic[1]=='C'&&magic[2]=='N'&&magic[3]=='T',"Not a PS4 PKG header");
  char cid[36]{};
@@ -166,16 +168,22 @@ void validate_file(const fs::path& p,const Manifest& m){
  need(f.gcount()==sizeof(cid)&&std::memcmp(cid,contentId,sizeof(cid))==0,"Wrong update Content ID");
  f.seekg(0);
  auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
- need(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"Hash initialization failed");std::vector<char> b(65536);while(f.read(b.data(),b.size())||f.gcount())need(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"Hash update failed");need(f.eof()&&!f.bad(),"Package read failed");
+ need(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"Hash initialization failed");
+ std::vector<char> b(65536);
+ while(f.read(b.data(),b.size())||f.gcount()){
+    if(progress)progress->checkCancel();
+    need(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"Hash update failed");
+ }
+ need(f.eof()&&!f.bad(),"Package read failed");
  unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;need(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"Hash finalization failed");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);need(s.str()==m.sha,"Update SHA-256 mismatch");
 }
 bool missing(const fs::path& p){return !platform::storage::exists(p);}
 void safe_directory(const fs::path& p){platform::storage::directory(p);}
-void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest,const S& sig,Transfer& transfer){
+void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manifest,const S& sig,Transfer& transfer){
  auto dir=root/"updates";safe_directory(dir);auto final=dir/m.tag;
  if(!missing(final)){
     transfer.phase(RequestPhase::Hash,"update-hash");
-    safe_directory(final);validate_file(final/filename,m);
+    safe_directory(final);validate_file(final/filename,m,&transfer);
     need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");
     transfer.checkCancel();
     return;
@@ -191,7 +199,7 @@ void stage(const fs::path& root,const Manifest& m,const S& url,const S& manifest
  transfer.checkCancel();
  need(dementre::download(url,p,m.size,0,transfer)==DownloadResult::Complete,"Incomplete update download");
  transfer.phase(RequestPhase::Hash,"update-hash");
- validate_file(p,m);
+ validate_file(p,m,&transfer);
  transfer.phase(RequestPhase::Commit,"update-save");
  platform::storage::replace(tmp/"dementre-update.json",manifest);
  platform::storage::replace(tmp/"dementre-update.sig",sig);
@@ -209,7 +217,7 @@ std::string update_channel(const fs::path& root){
  return value;
 }
 class InvalidReleaseList : public std::runtime_error { using std::runtime_error::runtime_error; };
-ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& current){
+ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& current,bool copy){
  // The release API includes long descriptions, uploader objects and large
  // numeric IDs. Project only the fields used for discovery in SQLite JSON1.
  need(!bytes.empty()&&bytes.size()<=1024*1024&&bytes.find('\0')==S::npos,"Некорректный размер списка релизов");
@@ -234,12 +242,22 @@ ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& curren
        WHEN 'dementre-update.sig' THEN 4 WHEN 'SHA256SUMS' THEN 8 ELSE 0 END)
     FROM json_each(r.value,'$.assets') a
     WHERE CASE WHEN a.type='object' THEN
-      coalesce(a.value ->> '$.state','uploaded')='uploaded' END)
+      coalesce(a.value ->> '$.state','uploaded')='uploaded' END),
+   json_array_length(r.value,'$.assets'),
+   (SELECT a.value ->> '$.size' FROM json_each(r.value,'$.assets') a
+    WHERE CASE WHEN a.type='object' THEN a.value ->> '$.name'='Dementre-Store-PS4.pkg'
+       AND json_type(a.value,'$.size')='integer' AND a.value ->> '$.state'='uploaded' END),
+   (SELECT a.value ->> '$.digest' FROM json_each(r.value,'$.assets') a
+    WHERE CASE WHEN a.type='object' THEN a.value ->> '$.name'='Dementre-Store-PS4.pkg' END),
+   (SELECT count(*) FROM json_each(r.value,'$.assets') a
+    WHERE CASE WHEN a.type='object' THEN a.value ->> '$.state'='uploaded'
+       AND a.value ->> '$.browser_download_url'=(?2 || (r.value ->> '$.tag_name') || '/' || (a.value ->> '$.name')) END)
  FROM json_each(?1) r
  WHERE CASE WHEN r.type='object' THEN
    json_type(r.value,'$.tag_name')='text' AND json_type(r.value,'$.draft')='false'
    AND json_type(r.value,'$.assets')='array'
  END)SQL");
+ need(sqlite3_bind_text(rows.get(),2,releases,-1,SQLITE_STATIC)==SQLITE_OK,"Ошибка адреса GitHub");
  ReleaseSelection found;
  constexpr int pkg=1,manifest=2,signature=4,checksums=8,complete=pkg|manifest|signature;
  const auto installedVersion=version(current);
@@ -250,18 +268,107 @@ ReleaseSelection selectReleases(const S& bytes,const S& selected,const S& curren
      if(!text||sqlite3_column_bytes(rows.get(),0)>32)continue;
      S tag(reinterpret_cast<const char*>(text),sqlite3_column_bytes(rows.get(),0));
      try{
-         if(tag.empty()||tag.front()!='v'||channel(tag)!=selected||version(tag)<=installedVersion)continue;
+         if(tag.empty()||tag.front()!='v'||channel(tag)!=selected)continue;
+         if(copy?tag!="v"+current:version(tag)<=installedVersion)continue;
          const int assets=sqlite3_column_int(rows.get(),2);
          // Never route an incomplete or failed signature check to a manual install.
          if((assets&complete)==complete){
              if(found.update.empty()||version(tag)>version(found.update))found.update=tag;
          }else if(assets==(pkg|checksums)){
-             if(found.manual.empty()||version(tag)>version(found.manual))found.manual=tag;
+             if(!found.manual.empty()&&version(tag)<version(found.manual))continue;
+             const bool duplicate=tag==found.manual;
+             found.manual=tag;
+             found.preview.reset();
+             // Only the dedicated two-file Alpha publication is eligible.
+             // Partial signing, drafts, extra assets and missing GitHub digests
+             // must not enter this path, even if SHA256SUMS exists.
+             if(duplicate||selected!="alpha"||sqlite3_column_int(rows.get(),3)!=2||
+                sqlite3_column_int(rows.get(),6)!=2||sqlite3_column_type(rows.get(),4)!=SQLITE_INTEGER)continue;
+             const auto size=sqlite3_column_int64(rows.get(),4);
+             const auto digest=sqlite3_column_text(rows.get(),5);
+             if(size<4096||uint64_t(size)>max_package||!digest||sqlite3_column_bytes(rows.get(),5)!=71)continue;
+             const S value(reinterpret_cast<const char*>(digest),71);
+             if(value.compare(0,7,"sha256:")||value.find_first_not_of("0123456789abcdef",7)!=S::npos)continue;
+             found.preview=PreviewOffer{tag,value.substr(7),uint64_t(size),copy};
          }
      }catch(const std::runtime_error&){continue;}
  }
  need(rc==SQLITE_DONE,"Ошибка чтения списка релизов GitHub");
  return found;
+}
+namespace {
+fs::path installerDirectory(const fs::path& root){
+#ifdef DEMENTRE_ORBIS
+    (void)root;
+    return "/data/pkg";
+#else
+    return root/"pkg";
+#endif
+}
+bool retryDiscovery(int status){
+    return status==502||status==504;
+}
+bool matchesChecksums(const PreviewOffer& offer,const S& bytes){
+    return bytes==offer.sha+"  "+filename+"\n";
+}
+bool canOffer(const ReleaseSelection& found,const S& selected,const S& floor){
+    return selected=="alpha"&&found.update.empty()&&found.preview&&
+           (floor.empty()||version(found.preview->tag)>version(floor));
+}
+// A user-initiated file transfer only. Never write into updates/, the signed
+// manifest cache, or the rollback floor. Do not call any installation API.
+Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& transfer){
+    namespace io=platform::storage;
+    const PackageSpec spec{offer.tag,offer.sha,offer.size};
+    const S base=S(releases)+offer.tag+"/";
+    transfer.phase(RequestPhase::Checksums,"preview-sums");
+    need(matchesChecksums(offer,get(base+"SHA256SUMS",256,true,&transfer)),
+         "SHA256SUMS не совпадает с данными GitHub");
+    const auto dest=installerDirectory(root);
+    safe_directory(dest);
+    const auto target=dest/("Dementre-Store-PS4-"+offer.tag+".pkg");
+    if(io::exists(target)){
+        transfer.phase(RequestPhase::Hash,"preview-existing");
+        try{validate_file(target,spec,&transfer);}
+        catch(const std::exception&){
+            transfer.checkCancel();
+            throw std::runtime_error("Другой файл с этим именем в /data/pkg. Файл сохранён без изменений");
+        }
+        return {true,"PKG "+offer.tag+" уже в /data/pkg. SHA-256 совпадает"};
+    }
+    const auto dir=root/"manual-preview";
+    safe_directory(dir);
+    const auto tmp=dir/"package.part",id=dir/"package.id";
+    auto discard=[&]{
+        if(io::exists(tmp)){
+            io::size(tmp);
+            need(!::unlink(tmp.c_str()),"Не удалось очистить временный PKG");
+        }
+    };
+    uint64_t offset=0;
+    if(io::exists(tmp)){
+        if(io::exists(id)&&read(id,160)==offer.identity())offset=io::size(tmp);
+        if(!offset||offset>offer.size){discard();offset=0;}
+    }
+    if(!offset)io::replace(id,offer.identity());
+    if(auto space=io::space(dir))need(*space>=offer.size-offset,"Недостаточно места для PKG");
+    transfer.phase(RequestPhase::Package,"preview-download");
+    if(offset)transfer.trace("preview-resume",int(offset>>20));
+    try{
+        const auto result=download(base+filename,tmp,offer.size,offset,transfer);
+        if(result==DownloadResult::Cancelled){discard();return {true,"Загрузка PKG отменена"};}
+        if(result==DownloadResult::Paused)return {true,"Загрузка PKG приостановлена"};
+        transfer.phase(RequestPhase::Hash,"preview-hash");
+        validate_file(tmp,spec,&transfer);
+        transfer.phase(RequestPhase::Commit,"preview-save-file");
+    }catch(const TransferInterrupted&){
+        transfer.trace("preview-partial");
+        throw;
+    }catch(...){discard();throw;}
+    io::publishNew(tmp,target);
+    transfer.trace("preview-ready");
+    return {true,"PKG "+offer.tag+" в /data/pkg. Закройте магазин и откройте Package Installer"};
+}
 }
 Result export_update(const fs::path& root,const S& firmware){
  try{
@@ -275,11 +382,7 @@ Result export_update(const fs::path& root,const S& firmware){
     auto m=verify(update_key(root),tag,firmware,manifest,read(dir/"dementre-update.sig",64));
     const auto src=dir/filename;
     validate_file(src,m);
-#ifdef DEMENTRE_ORBIS
-    const fs::path dest="/data/pkg";
-#else
-    const auto dest=root/"pkg";
-#endif
+    const auto dest=installerDirectory(root);
     safe_directory(dest);
     const auto target=dest/("Dementre-Store-PS4-"+tag+".pkg");
     if(io::exists(target))validate_file(target,m);
@@ -291,29 +394,31 @@ Result export_update(const fs::path& root,const S& firmware){
         io::copyNew(src,tmp,m.size);
         try{
             validate_file(tmp,m);
-            need(missing(target),"Целевой файл уже есть");
-            fs::rename(tmp,target);
+            io::publishNew(tmp,target);
         }catch(...){::unlink(tmp.c_str());throw;}
     }
     return {true,"PKG "+tag+" в /data/pkg. Закройте магазин и откройте установщик"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
-Result github_update(const fs::path& root,const S& firmware,bool download,bool reuseChecked,Transfer* progress){
+Result github_update(const fs::path& root,const S& firmware,UpdateAction action,Transfer* progress,const S& approval){
  try{
+  const bool download=action==UpdateAction::Stage||action==UpdateAction::AutoStage;
+  const bool copy=action==UpdateAction::Copy||action==UpdateAction::SaveCopy;
+  const bool approved=action==UpdateAction::SavePreview||action==UpdateAction::SaveCopy;
   if(progress)progress->phase(RequestPhase::Update,"update-start");
   need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
   fw(firmware);
   auto selected=update_channel(root);
   auto highest=root/"updates.highest";
   auto checked=root/"updates.checked";
-  auto stageChecked=[&](const Manifest& m,const S& manifest,const S& sig){
+  auto stageChecked=[&](const PackageSpec& m,const S& manifest,const S& sig){
       Transfer local;
       auto& transfer=progress?*progress:local;
       transfer.phase(RequestPhase::Package,"stage-update");
       stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig,transfer);
       return Result{true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
   };
-  if(download&&reuseChecked&&!missing(highest)&&!missing(checked)){
+  if(action==UpdateAction::Stage&&!missing(highest)&&!missing(checked)){
       auto tag=read(highest,64);
       auto bytes=read(checked,64+65536);
       // The tag is also inside the signed manifest. A partial cache commit
@@ -333,9 +438,20 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   auto discover=[&](bool native){
       auto bytes=get(api,1024*1024,false,progress,native);
       if(progress){progress->checkCancel();progress->trace("release-bytes",int(bytes.size()));}
-      return selectReleases(bytes,selected,installed());
+      return selectReleases(bytes,selected,installed(),copy);
   };
   try{found=discover(true);}
+  catch(const platform::NativeError& e){
+      if(!retryDiscovery(e.code))throw;
+      if(progress)progress->phase(RequestPhase::Retry,"release-retry");
+      if(progress)progress->trace("http-code",e.code);
+      for(int i=0;i<20;++i){
+          if(progress)progress->checkCancel();
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      if(progress)progress->phase(RequestPhase::Releases,"release-list");
+      found=discover(true);
+  }
   catch(const InvalidReleaseList&){
 #ifdef DEMENTRE_ORBIS
       // Only retry discovery after a completed but unparsable system response.
@@ -346,13 +462,29 @@ Result github_update(const fs::path& root,const S& firmware,bool download,bool r
   }
   const auto& tag=found.update;
   if(progress){progress->checkCancel();progress->trace("update-found",tag.empty()?0:1);}
-  if(tag.empty()&&!found.manual.empty()&&
-     (missing(highest)||version(found.manual)>=version(read(highest,64)))){
+  const auto floor=missing(highest)?S{}:read(highest,64);
+  const bool eligible=canOffer(found,selected,floor);
+  if(approved){
+      need(eligible&&found.preview->identity()==approval,"Выпуск изменился. Проверьте обновления заново");
+      need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
+      Transfer local;
+      return savePreview(root,*found.preview,progress?*progress:local);
+  }
+  if(copy)need(eligible,"Копия этой Alpha недоступна на GitHub");
+  if(tag.empty()&&!found.manual.empty()&&(floor.empty()||version(found.manual)>version(floor))){
       if(progress)progress->trace("update-manual");
-      return {true,"GitHub "+found.manual+". Только ручная установка PKG. Нет подписи обновления",{},true};
+      if(!eligible)return {true,"GitHub "+found.manual+". Только ручная установка с сайта выпуска",{},true};
+      if(action==UpdateAction::Stage||copy){
+          need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
+          if(progress)progress->trace("preview-offer");
+          return {true,"Подтвердите ручное сохранение PKG",{},false,0,found.preview};
+      }
+      // Do not cache this as "no update": the next explicit press must open
+      // confirmation. Checks and unattended staging cannot authorize a Preview.
+      return {true,"GitHub "+found.manual+". Для ручного PKG выберите Скачать обновление"};
   }
   if(tag.empty())return {true,"Канал "+selected+". Новых подписанных обновлений нет"+(download?". PKG не скачан":""),{},true};
-  if(!missing(highest))need(version(tag)>=version(read(highest,64)),"Откат версии запрещён");
+  if(!floor.empty())need(version(tag)>=version(floor),"Откат версии запрещён");
   if(progress)progress->phase(RequestPhase::Manifest,"manifest");
   auto base=S(releases)+tag+"/";
   auto manifest=get(base+"dementre-update.json",65536,true,progress);

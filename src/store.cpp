@@ -934,8 +934,12 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     return {true,S(check?"Автопроверка ":"Автозагрузка ")+(enable?"включена":"отключена")};
  }
  if(args.size()==2&&cmd=="update-export")return export_update(root,args[1]);
- if(args.size()==2&&(cmd=="update-check"||cmd=="update-stage"||cmd=="update-auto-stage")){
-    auto r=github_update(root,args[1],cmd!="update-check",cmd=="update-stage",progress);
+ if(args.size()==3&&(cmd=="preview-save"||cmd=="preview-save-copy"))
+    return github_update(root,args[1],cmd=="preview-save"?UpdateAction::SavePreview:UpdateAction::SaveCopy,progress,args[2]);
+ if(args.size()==2&&(cmd=="update-check"||cmd=="update-stage"||cmd=="update-auto-stage"||cmd=="preview-copy")){
+    auto action=cmd=="update-check"?UpdateAction::Check:cmd=="update-stage"?UpdateAction::Stage:
+                cmd=="preview-copy"?UpdateAction::Copy:UpdateAction::AutoStage;
+    auto r=github_update(root,args[1],action,progress);
     if(r.ok&&!changes)std::cout<<r.message<<'\n';
     return r;
  }
