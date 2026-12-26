@@ -30,6 +30,7 @@ STEPS = {
 }
 
 
+STEPS["github"].update({"http_headers", "http_default"})
 STEPS["https"] = STEPS["github"]
 STEPS["torrent"] = STEPS["https"] | {"torrent-read", "http_redirect", "http_manual", "http_redirect_denied",
                                     "http_timeout_denied", "torrent-redirect", "curl-request", "torrent-parse"}

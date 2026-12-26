@@ -108,6 +108,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
             "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-cleanup",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
+            "http_headers","http_default","http-limit","http-template-rc","http-result","http-size",
+            "http-hop","http-oversize","http-fallback","http-curl-hop",
             "store-dir","store-lock","db-open","db-check","db-ready","snapshot-begin","snapshot-index","snapshot-space","catalog-kept","torrent-lookup","torrent-cache",
             "ui-wait","release-bytes","update-recent","update-start","update-found","update-manual","update-save","update-hash","torrent-save","torrent-wait","dht-poll","peer-flush",
             "space-module","space-symbol","space-call","space-values","space-user","space-path-code","space-total-mib",
@@ -146,7 +148,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Preserve the last boundary reached even if a platform call aborts the process.
         const bool durable=request||result<0||action=="shutdown"||action=="idle-seconds"||action=="auto-hold"||
             action=="catalog-auto"||action=="index-hit"||action=="index-miss"||action=="torrent-read"||
-            action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
+            action=="torrent-parse"||action=="http_headers"||action=="http_send"||action=="dht-socket"||
             action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
             action=="index-hash"||action=="index-compare"||action=="index-parse"||
             action=="preview-download"||action=="preview-hash"||action=="preview-save-file"||

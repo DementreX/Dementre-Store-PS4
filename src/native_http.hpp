@@ -4,6 +4,24 @@
 #include <string_view>
 
 namespace dementre::platform::http {
+inline constexpr size_t headerLimit=64*1024;
+inline constexpr int headerTooLarge=-2143088525; // SCE_HTTP_ERROR_TOO_LARGE_RESPONSE_HEADER
+static_assert(uint32_t(headerTooLarge)==0x80431073u);
+struct OversizedHeaders final : NativeError {
+    OversizedHeaders():NativeError("Слишком большие заголовки HTTPS",headerTooLarge){}
+};
+// If the template was configured, don't override it with a lower limit.
+template<class Setter>
+int responseLimit(int32_t id,Setter set,bool inherited){
+    for(uint64_t size=headerLimit;;size/=2){
+        const auto rc=set(id,size);
+        if(rc>=0)return int(size);
+        if(inherited||size==8192)return rc;
+    }
+}
+inline bool redirects(int code){
+    return code==301||code==302||code==303||code==307||code==308;
+}
 struct Headers {
     std::string etag,contentType,location,range;
     int64_t remaining=-1,resetAt=-1,retryAfter=-1;
@@ -43,5 +61,5 @@ struct Response {
 };
 // An empty result means no GET was sent and the alternative may still be selected.
 std::unique_ptr<Response> open(const std::string& url,const std::string& etag={},uint64_t offset=0,
-                               const Checkpoint& step={},bool fixedOrigin=false);
+                               const Checkpoint& step={},bool fixedOrigin=false,const HttpTrace& trace={});
 }

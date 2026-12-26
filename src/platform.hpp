@@ -11,6 +11,7 @@
 namespace dementre::platform {
 namespace fs = std::filesystem;
 using Checkpoint=std::function<void(const char*)>;
+using HttpTrace=std::function<void(const char*,int)>;
 enum class Backend {Native, Fallback, Unavailable};
 struct Service {
     const char* name;
@@ -40,7 +41,7 @@ struct NativeError : std::runtime_error {
         : std::runtime_error(value?stage+" "+std::to_string(value):stage),code(value){}
 };
 std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={},
-                           const std::atomic<bool>* cancel=nullptr);
+                           const std::atomic<bool>* cancel=nullptr,const HttpTrace& trace={});
 std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);

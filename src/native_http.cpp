@@ -10,11 +10,12 @@
 #include <orbis/Sysmodule.h>
 #include <orbis/Ssl.h>
 #include <orbis/Http.h>
-// OpenOrbis 0.5.3 exports both functions but declares them as void().
+// OpenOrbis 0.5.3 exports these functions but declares them as void().
 // Use typed symbol aliases, not calls through the SDK placeholders.
 // Signatures and runtime checks are documented in docs/NATIVE-API.md.
 extern "C" int32_t orbisSetRedirect(int32_t,int32_t) __asm__("sceHttpSetAutoRedirect");
 extern "C" int32_t orbisSetReceiveTimeout(int32_t,uint32_t) __asm__("sceHttpSetRecvTimeOut");
+extern "C" int32_t orbisSetHeaderLimit(int32_t,uint64_t) __asm__("sceHttpSetResponseHeaderMaxSize");
 #endif
 
 namespace dementre::platform::http {
@@ -90,7 +91,7 @@ int rateDelay(int status,const Headers& h,int64_t now){
 }
 Headers parseHeaders(View raw){
     if(!raw.empty()&&raw.back()=='\0')raw.remove_suffix(1);
-    if(raw.size()>65536||raw.find('\0')!=View::npos)throw std::runtime_error("Недопустимый заголовок HTTP");
+    if(raw.size()>headerLimit||raw.find('\0')!=View::npos)throw std::runtime_error("Недопустимый заголовок HTTP");
     Headers result;
     while(!raw.empty()){
         auto end=raw.find('\n');
@@ -184,7 +185,7 @@ struct Request final : Response {
 }
 #endif
 std::unique_ptr<Response> open(const std::string& url,const std::string& etag,uint64_t offset,
-                               const Checkpoint& step,bool fixedOrigin){
+                               const Checkpoint& step,bool fixedOrigin,const HttpTrace& trace){
 #ifdef DEMENTRE_ORBIS
     const bool file=isReleaseFile(url),feed=isFeed(url);
     const bool fixed=fixedOrigin&&endpoints::allowed(url)&&etag.empty()&&!offset;
@@ -203,12 +204,21 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
     checked(ctx.net,"SceNetPool");checked(ctx.ssl,"SceSsl");checked(ctx.http,"SceHttp");
     std::string target=url;
     for(int hop=0;hop<=3;++hop){
+        if(trace)trace("http-hop",hop);
         if(step)step("http_template");
         auto r=std::make_unique<Request>();
         r->tmpl=checked(sceHttpCreateTemplate(ctx.http,"DementreStore/" DEMENTRE_VERSION,ORBIS_HTTP_VERSION_1_1,0),"HTTP template");
+        // SceHttp can reject the response inside SendRequest, before callers
+        // can read the HTTP status, Location or any bytes of the body.
+        if(step)step("http_headers");
+        const auto parent=orbisSetHeaderLimit(r->tmpl,headerLimit);
+        if(trace)trace("http-template-rc",parent);
         if(step)step("http_connect");
         r->conn=checked(sceHttpCreateConnectionWithURL(r->tmpl,target.c_str(),false),"HTTPS connect");
         r->req=checked(sceHttpCreateRequestWithURL(r->conn,ORBIS_METHOD_GET,target.c_str(),0),"HTTPS request");
+        const int cap=responseLimit(r->req,orbisSetHeaderLimit,parent>=0);
+        if(trace)trace("http-limit",cap);
+        if(cap<0&&parent<0&&step)step("http_default");
         // Consult and set the request, never mutate the shared HTTP context.
         if(!fixed){
             if(step)step("http_redirect");
@@ -238,15 +248,22 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
             checked(sceHttpAddRequestHeader(r->req,"Range",range.c_str(),0),"Range");
         }
         if(step)step("http_send");
-        checked(sceHttpSendRequest(r->req,nullptr,0),"HTTPS send");
+        const auto sent=sceHttpSendRequest(r->req,nullptr,0);
+        if(sent==headerTooLarge){
+            if(trace)trace("http-oversize",sent);
+            throw OversizedHeaders{};
+        }
+        checked(sent,"HTTPS send");
         if(step)step("http_status");
         checked(sceHttpGetStatusCode(r->req,&r->status),"HTTP status");
+        if(trace)trace("http-result",r->status);
         const bool denied=rest&&(r->status==403||r->status==429);
         if(!fixed||denied){
             char* raw=nullptr;size_t length=0;
             auto rc=sceHttpGetAllResponseHeaders(r->req,&raw,&length);
             if(!denied)checked(rc,"HTTP headers");
-            if(rc>=0&&raw&&length&&length<=65536){
+            if(rc>=0&&raw&&length&&length<=headerLimit){
+                if(trace)trace("http-size",int(length));
                 try{r->headers=parseHeaders(View(raw,length));}
                 catch(const std::runtime_error&){if(!denied)throw;}
             }else if(!denied)throw std::runtime_error("Ошибочные заголовки HTTPS");
@@ -257,7 +274,7 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
             resumeApi=monotonicSeconds()+wait;
             throw RateLimited(r->status,wait);
         }
-        if(file&&(r->status==301||r->status==302||r->status==303||r->status==307||r->status==308)){
+        if(file&&redirects(r->status)){
             if(!isAssetRedirect(r->headers.location))throw std::runtime_error("Отклонено перенаправление GitHub");
             target=r->headers.location;
             continue;
@@ -266,15 +283,15 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
     }
     throw std::runtime_error("Лимит перенаправлений GitHub");
 #else
-    (void)url;(void)etag;(void)offset;(void)step;(void)fixedOrigin;
+    (void)url;(void)etag;(void)offset;(void)step;(void)fixedOrigin;(void)trace;
     return {};
 #endif
 }
 }
 namespace dementre::platform {
-std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step,const std::atomic<bool>* cancel){
+std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step,const std::atomic<bool>* cancel,const HttpTrace& trace){
     if(!endpoints::allowed(url))throw std::runtime_error("Недопустимый источник");
-    auto response=http::open(url,{},0,step,true);
+    auto response=http::open(url,{},0,step,true,trace);
     if(!response)throw std::runtime_error("Требуется Orbis");
     if(response->status!=200)throw NativeError("GitHub HTTP",response->status);
     if(step)step("http_read");
