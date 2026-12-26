@@ -1,10 +1,12 @@
 # Dementre Store PS4
 
-Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 35 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
+Нативный магазин для PlayStation 4 с GoldHEN. Ветка разработки `development/orbis-first`. **0.7.0 Alpha 36 — тестовая сборка. Стабильный выпуск 1.0.0 заблокирован.** Для Fat, Slim и Pro с 12.00 и 12.02 нужны аппаратные испытания.
 
-[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.35) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
+[Тестовый PKG и SHA-256](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.36) · [Инструкция для PS4](docs/PS4-TESTING.md) · [Проверка Alpha 4](docs/PREVIEW-ALPHA-4.md) · [Состояние разработки](docs/DEVELOPMENT-STATUS.md) · [Критерии выпуска](docs/RELEASE-GATES.md)
 
-Alpha 35 устанавливается поверх Preview DMTR00700 через GoldHEN Package Installer. При CE-41839-5 можно перейти сразу на эту версию. Сохраните /data/DementreStore/preview с базой и очередью. Пропустите Alpha 31–33.
+В Alpha 36 доработано переподключение DualShock 4. После выключения геймпада нажмите PS и выберите тот же профиль. Проверить возврат ввода можно в «Диагностика → Контроллер».
+
+Alpha 36 устанавливается поверх Preview DMTR00700 через GoldHEN Package Installer. При CE-41839-5 можно перейти сразу на эту версию. Сохраните /data/DementreStore/preview с базой и очередью. Пропустите Alpha 31–33.
 
 В «Настройки → Канал обновлений» выберите Alpha. На строке «Автозагрузка» нажмите квадрат, чтобы включить проверку GitHub при запуске и каждый час, а также кеширование следующих тестовых выпусков без подписи. Для передачи такого PKG выберите «Скачать обновление» и подтвердите квадратом. Закройте магазин и установите файл из /data/pkg. [Режимы обновления и подпись](docs/AUTO-UPDATE.md).
 
