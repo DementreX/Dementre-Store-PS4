@@ -17,6 +17,7 @@ struct Device {
     int width=0,height=0,renderWidth=0,renderHeight=0;
     bool nativeWorker=false;
     int workerError=0;
+    unsigned padReturns=0,padInputs=0;
 };
 class Log {
     std::filesystem::path dir,session;

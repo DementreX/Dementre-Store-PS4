@@ -67,7 +67,7 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
-          const std::string& disk,const std::string& active,std::optional<bool> connected){
+          const std::string& disk,const std::string& active,std::optional<bool> connected,bool padMissing){
  const bool peerJob=m.busy&&!active.empty()&&transfer.transport==Transport::Peer;
  const bool verifying=m.busy&&transfer.verifying.load();
  const auto retry=m.busy?transfer.retrySeconds.load():0u;
@@ -213,7 +213,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  }
  const bool canStop=m.busy&&canStopSync(transfer.sync)&&!m.keyboard;
  const bool cancelRequest=m.busy&&canCancel(request)&&!m.keyboard;
- text(r,50,609,cancelRequest?"Треугольник - отменить запрос   Круг - назад":
+ text(r,50,609,padMissing?"Контроллер отключён. Нажмите PS и выберите свой профиль":
+      cancelRequest?"Треугольник - отменить запрос   Круг - назад":
       canStop?"Треугольник - остановить синхронизацию   Круг - назад":
       loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
@@ -306,7 +307,28 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
  }catch(const std::exception& e){log->error(e.what());w.result={false,e.what()};}
  return w;
 }
-struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* pad=nullptr;~Sdl(){if(pad)SDL_GameControllerClose(pad);if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}};
+struct Sdl {
+ SDL_Window* win=nullptr;
+ SDL_Renderer* r=nullptr;
+ SDL_GameController* pad=nullptr;
+ void releasePad(){
+    if(!pad)return;
+    SDL_GameControllerClose(pad);
+    pad=nullptr;
+    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+ }
+ void findPad(){
+    if(SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)!=0)return;
+    for(int i=0;i<SDL_NumJoysticks();++i){
+        if(!SDL_IsGameController(i))continue;
+        pad=SDL_GameControllerOpen(i);
+        if(pad)return;
+    }
+    // Drop the joystick driver before the next native acquisition attempt.
+    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+ }
+ ~Sdl(){releasePad();if(r)SDL_DestroyRenderer(r);if(win)SDL_DestroyWindow(win);SDL_Quit();}
+};
 }
 // Independent of SQLite, the session logger, string allocations and folder creation.
 template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
@@ -337,12 +359,11 @@ int main(int argc,char** argv){try{
  Log log(root);log.event("open");
  bootMark("video-pad\n");
  log.event("video");
- Sdl s;platform::Controller native;platform::Buttons keysDown{};
+ platform::Controller native;Sdl s;platform::Buttons keysDown{};
  bool nativeActive=native.read(keysDown,0);
  log.event("pad",native.error);
  bootMark("sdl-init\n");
  if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
- bool fallback=!nativeActive&&SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
  Screen screen;
 #ifdef DEMENTRE_ORBIS
  constexpr bool fullscreen=true;
@@ -410,6 +431,9 @@ int main(int argc,char** argv){try{
  std::atomic<const char*> probe{nullptr};
  QueueNotice notice;
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
+ bool hadPad=nativeActive,awaitPadInput=false;
+ unsigned padReturns=0,padInputs=0;
+ int lastPadError=native.error;
  platform::Worker<platform::storage::SpaceInfo> diskProbe;
  std::string disk=m.data.spaceKnown?platform::storage::spaceLabel({m.data.available,0}):"Диск  проверка";
  // No periodic probe on a static screen. Refresh only after a relevant
@@ -453,6 +477,8 @@ int main(int argc,char** argv){try{
         m.busy=true;m.status="Выполняется запрос";
         probe=nullptr;
         Device device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight};
+        device.padReturns=padReturns;
+        device.padInputs=padInputs;
         work.start([root=m.root,args,device,&transfer,&probe,&log,&notice](bool sce,int code) mutable {
             log.event(sce?"worker-sce":"worker-fallback",code);
             device.nativeWorker=sce;
@@ -471,26 +497,48 @@ int main(int argc,char** argv){try{
  while(!m.exit){
   SDL_PumpEvents();
   if(SDL_HasEvent(SDL_QUIT))close_requested=true;
+  const bool foreground=SDL_HasEvent(SDL_APP_DIDENTERFOREGROUND);
   if(SDL_HasEvent(SDL_WINDOWEVENT)||SDL_HasEvent(SDL_RENDER_TARGETS_RESET)||
-     SDL_HasEvent(SDL_RENDER_DEVICE_RESET)||SDL_HasEvent(SDL_APP_DIDENTERFOREGROUND))repaint=true;
+     SDL_HasEvent(SDL_RENDER_DEVICE_RESET)||foreground)repaint=true;
   SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
-  if(s.pad&&!SDL_GameControllerGetAttached(s.pad)){SDL_GameControllerClose(s.pad);s.pad=nullptr;}
+  const bool wasAttached=nativeActive||s.pad;
+  const bool detached=s.pad&&!SDL_GameControllerGetAttached(s.pad);
+  if(detached)s.releasePad();
+  if(detached||foreground)native.wake();
   platform::Buttons input{};
   auto now=SDL_GetTicks();
   if(m.busy)idle.active(now);
   if(m.updateCooldown(now))repaint=true;
-  auto prior=nativeActive;
-  nativeActive=native.read(input,now);
-  if(prior!=nativeActive||frames==0){
+  nativeActive=!s.pad&&native.read(input,now);
+  if(!s.pad&&native.fallbackAllowed()&&SDL_TICKS_PASSED(now,next_scan)){
+      next_scan=now+2000;
+      s.findPad();
+      if(s.pad)log.event("pad-sdl");
+  }
+  const bool attached=nativeActive||s.pad;
+  const bool changed=attached!=wasAttached||detached;
+  if(native.error!=lastPadError){
+      lastPadError=native.error;
+      if(lastPadError)log.event("pad-error",lastPadError);
+  }
+  if(changed||!frames){
       repaint=true;
-      log.event(nativeActive?"pad":"disconnect",native.error);
+      idle.active(now);
+      if(!attached){
+          log.event("disconnect",native.error);
+          awaitPadInput=false;
+      }else{
+          log.event("pad",native.error);
+          if(nativeActive&&native.borrowed())log.event("pad-shared");
+          if(hadPad&&changed){
+              log.event("pad-return",int(++padReturns));
+              awaitPadInput=true;
+          }
+          hadPad=true;
+      }
   }
+  const bool resetInput=changed||foreground||!frames;
   ++frames;
-  if(!nativeActive&&!fallback&&SDL_TICKS_PASSED(now,next_scan)){
-      fallback=SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)==0;
-      if(!fallback)next_scan=now+2000;
-  }
-  if(fallback&&!nativeActive&&!s.pad&&SDL_TICKS_PASSED(SDL_GetTicks(),next_scan)){next_scan=SDL_GetTicks()+2000;for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){s.pad=SDL_GameControllerOpen(i);if(s.pad)break;}}
   // Sample completion first. A fast error must not leave a late publication
   // that could overwrite the final state on the following frame.
   const bool finished=work.ready();
@@ -647,11 +695,17 @@ int main(int argc,char** argv){try{
     input[9]=axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>16000;
     input[10]=button(SDL_CONTROLLER_BUTTON_START);
     input[11]=button(SDL_CONTROLLER_BUTTON_BACK);
+    for(size_t i=0;i<buttons.size();++i)input[i]|=button(buttons[i]);
   }
+  if(resetInput)edges.reset(input);
   const Uint8* k=SDL_GetKeyboardState(nullptr);
   for(unsigned i=0;i<keys.size();++i){
-    bool down=k[keys[i]]||input[i]||(!nativeActive&&s.pad&&i<buttons.size()&&SDL_GameControllerGetButton(s.pad,buttons[i]));
+    bool down=k[keys[i]]||input[i];
     if(edges.pressed(i,down,now)&&!close_requested){
+        if(awaitPadInput&&input[i]){
+            awaitPadInput=false;
+            log.event("pad-input",int(++padInputs));
+        }
         if(!m.menu&&m.busy&&!active.empty()&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&m.data.jobs[m.selected].id==active) {
             if(i==4){log.event("pause");transfer.pause=true;continue;}
             if(i==5&&transfer.total){log.event("cancel");transfer.cancel=true;continue;}
@@ -707,7 +761,7 @@ int main(int argc,char** argv){try{
   // events, but do not rebuild thousands of glyph rectangles when idle.
   if(smoke||repaint||queueFrame||(m.busy&&!showingTransfer&&now-lastDraw>=66u)){
       if(frames==1)bootMark("draw\n");
-      draw(s.r,m,visibleRows,transfer,poster,disk,active,connected);
+      draw(s.r,m,visibleRows,transfer,poster,disk,active,connected,!attached);
       ++draws;lastDraw=now;repaint=false;
       if(queueFrame&&m.tab==Tab::Queue)log.event("queue-shown",int(m.data.jobs.size()));
       if(frames==1){
