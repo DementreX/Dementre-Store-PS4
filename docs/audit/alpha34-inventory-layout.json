@@ -1,0 +1,26 @@
+{
+  "entry": 32256,
+  "program_headers": 9,
+  "segments": [
+    {
+      "address": 0,
+      "file_bytes": 3358720,
+      "memory_bytes": 3358720,
+      "type": "RX"
+    },
+    {
+      "address": 3358720,
+      "file_bytes": 65536,
+      "memory_bytes": 65536,
+      "type": "SCE_RELRO"
+    },
+    {
+      "address": 3424256,
+      "file_bytes": 22880,
+      "memory_bytes": 43684,
+      "type": "RW"
+    }
+  ],
+  "self_entries": 8,
+  "self_sha256": "4e9b09ab2033da68c3bc5e28f0573e3dfaf7903de0468a94ac01bd026ec398d8"
+}

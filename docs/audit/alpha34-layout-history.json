@@ -1,0 +1,85 @@
+{
+  "scope": "Inspected published SELF headers and segment entries only. No application execution.",
+  "artifacts": [
+    {
+      "version": "0.7.0-alpha.28",
+      "commit": "68929301adcaa79e2ebfa3e982e4fe4b56685bd0",
+      "self_sha256": "97b0fec280c918a9bc8291eda434242b66d544491b86fe90b7867b52bf83f45e",
+      "program_headers": 9,
+      "self_entries": 8,
+      "rw_addresses": [
+        "0xbf8000"
+      ],
+      "inspection": "no mapping errors detected"
+    },
+    {
+      "version": "0.7.0-alpha.29",
+      "commit": "52f3545b956b590422e759cebc354eb899222a6c",
+      "self_sha256": "c276f6efef946d6f69f1249f7ee5e2541a26be73ad41ef20790ffc154b98b610",
+      "program_headers": 9,
+      "self_entries": 8,
+      "rw_addresses": [
+        "0xc00000"
+      ],
+      "inspection": "no mapping errors detected"
+    },
+    {
+      "version": "0.7.0-alpha.30",
+      "commit": "4e87fd62c3aaa8c68c27e05587bc423ccdf7ae7a",
+      "self_sha256": "de31cde631d0408f5636b95e0703c871619264082658272c9191b261d807be84",
+      "program_headers": 9,
+      "self_entries": 8,
+      "rw_addresses": [
+        "0xc08000"
+      ],
+      "inspection": "no mapping errors detected"
+    },
+    {
+      "version": "0.7.0-alpha.31",
+      "commit": "df887339a2217bb4d66366b31b704e4f2be2876e",
+      "self_sha256": "1323bafcd0c53e64fa19c70b9bab16f67de10bc7f089457060183e510df1266c",
+      "program_headers": 10,
+      "self_entries": 10,
+      "rw_addresses": [
+        "0xc14000",
+        "0xc14000"
+      ],
+      "inspection": "Overlapping Orbis mappings at 0xc14000"
+    },
+    {
+      "version": "0.7.0-alpha.32",
+      "commit": "47ae42e5619295637c1a46d9eb12d918f51fc9cb",
+      "self_sha256": "e708d2d20479e380d5844d06bc211c8865f3ea9bf2ad3bda288965f528ff6ba2",
+      "program_headers": 10,
+      "self_entries": 10,
+      "rw_addresses": [
+        "0xc18000",
+        "0xc18000"
+      ],
+      "inspection": "Overlapping Orbis mappings at 0xc18000"
+    },
+    {
+      "version": "0.7.0-alpha.33",
+      "commit": "3eaf53f68029a77132aaadc88a38d2288371f7c4",
+      "self_sha256": "89f77e89b7f46c60a49f7fd8d679ca653feafa2750a5fb3ef5bac472a35e0bd3",
+      "program_headers": 10,
+      "self_entries": 10,
+      "rw_addresses": [
+        "0xc18000",
+        "0xc18000"
+      ],
+      "inspection": "Overlapping Orbis mappings at 0xc18000"
+    },
+    {
+      "version": "0.7.0-alpha.34",
+      "commit": "5716555091209b8e50686f6b343424bbbf435f81",
+      "self_sha256": "08b5eaf34f4e10c3238e424c0a67c67e88562143983de2815aa7b27419198432",
+      "program_headers": 9,
+      "self_entries": 8,
+      "rw_addresses": [
+        "0xc18000"
+      ],
+      "inspection": "no mapping errors detected"
+    }
+  ]
+}
