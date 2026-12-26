@@ -1,9 +1,10 @@
 """Build and validate the isolated Orbis preview from a fresh staging directory."""
 import ssl
-import datetime, hashlib, os, re, shutil, subprocess, sys, tempfile
+import datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from orbis_imports import write_report
+from orbis_layout import inspect_image
 sdk = Path(os.environ["OO_PS4_TOOLCHAIN"]).resolve()
 root = Path("build-orbis-probe").resolve()
 if sys.argv[1:] not in ([],["--inventory"]):
@@ -29,7 +30,7 @@ elf = (store/"store.elf").read_bytes()
 oe = (store/"store.oelf").read_bytes()
 check(elf.startswith(b'\x7fELF\x02\x01') and elf[18:20]==b'>\0', "Wrong architecture")
 check(oe.startswith(b'\x7fELF\x02\x01\x01\x09') and oe[16:20]==bytes.fromhex("10fe3e00"), "Not Orbis OELF")
-check((store/"eboot.bin").read_bytes().startswith(bytes.fromhex("4f153d1d")), "Not a SELF")
+layout = inspect_image((store/"eboot.bin").read_bytes(), oe)
 imports = subprocess.check_output(["llvm-readelf-18","-d",store/"store.elf"],text=True)
 (out/"imports.txt").write_text(imports)
 names = re.findall(r'NEEDED.*?\[(.*?)\]',imports)
@@ -104,6 +105,9 @@ with tempfile.TemporaryDirectory(dir=root) as tmp:
     tool("pkg_makegp4",pkg,app/"verify")
     for name in ["sce_sys/param.sfo",*files]:
         check(sha(app/name)==sha(app/"verify"/name),"Roundtrip failed: "+name)
+    check(inspect_image((app/"verify/eboot.bin").read_bytes(),oe)==layout,"Packaged SELF layout mismatch")
+    (out/"layout.json").write_text(json.dumps(layout,indent=2,sort_keys=True)+"\n")
+    print("BUILD ONLY: verified Orbis segment layout and packaged SELF payloads")
     target=out/("Dementre-Inventory-Test.pkg" if probe else "Dementre-Store-PS4.pkg")
     pkg.replace(target)
     (out/"SHA256SUMS").write_text(f"{sha(target)}  {target.name}\n")

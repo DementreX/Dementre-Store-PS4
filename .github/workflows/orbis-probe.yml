@@ -40,7 +40,7 @@ jobs:
           bash tools/orbis_net_probe.sh
       - name: Native build and link
         run: bash tools/orbis_store_probe.sh
-      - name: ELF, OELF, SELF and PKG round trip
+      - name: Validate Orbis load segments, SELF payloads and PKG round trip
         run: |
           python3 tools/orbis_package.py | tee build-orbis-probe/packaging.log
           cd build-orbis-probe/package
@@ -100,6 +100,8 @@ jobs:
             build-orbis-probe/inventory-package/*.sfo
             build-orbis-probe/package/imports.json
             build-orbis-probe/inventory-package/imports.json
+            build-orbis-probe/package/layout.json
+            build-orbis-probe/inventory-package/layout.json
             build-orbis-probe/package/*.txt
             build-orbis-probe/package/*.gp4
             build-orbis-probe/package/*.sfo

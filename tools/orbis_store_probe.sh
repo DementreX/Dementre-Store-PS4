@@ -36,7 +36,16 @@ if grep -q '_GLOBAL__sub_I_site_parser' "$out/parser-symbols.log"; then
  echo "Unexpected pre-main initialization in site_parser.cpp" >&2
  exit 1
 fi
-ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
+# The 0.5.3 converter uses .data as the end of initialized writable data.
+# Collect the compiler's .data.* sections after the SDK's own special sections
+# have been assigned. Work on a private copy and never change the installed SDK.
+linker="$root/preview-link.x"
+test "$(grep -Fc '*(.data)' "$sdk/link.x")" = 1
+sed 's/\*(\.data)/*(.data .data.*)/' "$sdk/link.x" > "$linker"
+# Put .got.plt in RELRO. A split before the process parameter can otherwise
+# turn into two identical writable PT_LOAD entries during OELF conversion.
+link_flags=(-m elf_x86_64 -pie -z now --script "$linker" --eh-frame-hdr)
+ld.lld-18 "${link_flags[@]}" \
  -L"$sdk/lib" "${objects[@]}" "$sdk/lib/crt1.o" \
  --start-group "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libjson-c.a" "$xml/lib/libxml2.a" \
  "$net/lib/libcurl.a" "$net/lib/libssl.a" "$net/lib/libcrypto.a" --end-group \
@@ -53,7 +62,7 @@ echo 'Actual core + SDL frontend: LINKED; outbound P2P experimental; installer a
 probe="$root/inventory"
 mkdir -p "$probe"
 clang++-18 "${flags[@]}" -c ps4/inventory_probe.cpp -o "$probe/inventory.o" 2>&1 | tee "$probe/compile.log"
-ld.lld-18 -m elf_x86_64 -pie --script "$sdk/link.x" --eh-frame-hdr \
+ld.lld-18 "${link_flags[@]}" \
  -L"$sdk/lib" "$probe/inventory.o" "$out/platform.o" "$out/access.o" "$sdk/lib/crt1.o" \
  "$data/lib/libjson-c.a" -lc -lkernel -lc++ -lm -lSceNet -lSceNetCtl -lSceUserService -lSceVideoOut \
  -lSceAudioOut -lScePad -lSceSysmodule -lSceAppInstUtil -lSceFreeType -lSDL2 -lSDL2_image \
