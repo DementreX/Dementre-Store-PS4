@@ -164,6 +164,17 @@ std::optional<size_t> UiModel::cardJob()const{
         if(data.jobs[i].id==id||(!url.empty()&&data.jobs[i].sourceUrl==url))return i;
     return {};
 }
+std::optional<uint64_t> UiModel::queueRemaining(std::string_view active,uint64_t received)const{
+    uint64_t remaining=0;
+    for(const auto& job:data.jobs){
+        if(job.state=="verified")continue;
+        if(!job.size||job.state=="failed")return {};
+        const auto saved=!active.empty()&&job.id==active?received:job.saved;
+        if(saved>job.size||job.size-saved>UINT64_MAX-remaining)return {};
+        remaining+=job.size-saved;
+    }
+    return remaining;
+}
 std::vector<Row> UiModel::rows() const {
  std::vector<Row> out;
  if(filters)return {{"Категория",groups[filter]},{"Регион",region.empty()?"Все":region},
@@ -328,6 +339,7 @@ std::vector<Row> UiModel::rows() const {
     break;
  case Tab::Diagnostics:
     out={{"Запустить все тесты","Без установки и изменения системных файлов","Результаты сохранятся в diagnostics.json","all"},
+         {"Проверить загрузки","Диск, размеры игр, индекс и сокеты P2P","Четыре проверки в одном отчёте. Без обращения к внешним пирам","download_checks"},
          {"Запуск загрузки из карточки","Тестовая очередь  2834 записи","Отдельная база, пауза и повторное чтение. Без сети","queue_launch"},
          {"Сокеты P2P","UDP и TCP через SceNet","Проверка локального обмена UDP без подключения к пирам","p2p_sockets"},
          {"Размеры игр","Каталог и поиск","Проверка вариантов, единиц и сортировки без сети","catalog_sizes"},

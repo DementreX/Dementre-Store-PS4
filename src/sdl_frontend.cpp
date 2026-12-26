@@ -17,6 +17,7 @@
 #include <atomic>
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include "worker.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -47,7 +48,7 @@ void paragraph(SDL_Renderer* r,const std::vector<std::string>& lines,int y,size_
     text(r,x,y+26*int(i),lines[first+i],2,826,191,213,236);
 }
 void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Transfer& transfer,Poster& poster,
-          const std::string& disk){
+          const std::string& disk,const std::string& active){
  SDL_SetRenderDrawColor(r,9,16,30,255);SDL_RenderClear(r);
  rect(r,0,0,1280,88,16,28,47);
  rect(r,46,23,42,42,90,232,204);
@@ -105,6 +106,14 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
     text(r,390,529,label,2,760,available?8:182,available?32:193,available?47:208);
  }else{
+    if(m.tab==Tab::Queue&&!m.logs&&!rows.empty()){
+        auto remaining=m.queueRemaining(m.busy&&transfer.total?std::string_view(active):std::string_view{},
+                                        transfer.bytes.load());
+        if(remaining){
+            const auto mib=(*remaining>>20)+bool(*remaining%1048576);
+            text(r,662,122,"Осталось скачать  "+std::to_string(mib)+" МиБ",2,372,128,222,211);
+        }
+    }
     if(!rows.empty())text(r,1050,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,172,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);
     size_t first=rows.size()>7?std::min(rows.size()-7,m.selected>3?m.selected-3:0):0;
@@ -349,6 +358,7 @@ int main(int argc,char** argv){try{
  platform::Worker<platform::storage::SpaceInfo> diskProbe;
  std::string disk=m.data.spaceKnown?platform::storage::spaceLabel({m.data.available,0}):"Диск  проверка";
  Uint32 nextDisk=SDL_GetTicks()+2000;
+ bool spaceBlocked=false;
  auto start=[&](const Command& args){
     if(m.busy)return;
     try{
@@ -414,10 +424,13 @@ int main(int argc,char** argv){try{
   if(finished){
     try{
         auto w=work.get();
-        if(transfer.total||w.changes.catalog||!w.tests.empty())nextDisk=now+1000;
+        if(!spaceBlocked&&(transfer.total||w.changes.catalog||!w.tests.empty()))nextDisk=now+1000;
         dirty=m.apply(std::move(w.changes))||dirty;
         log.setLevel(m.data.prefs.logLevel);
         if(!w.tests.empty()){
+            for(const auto& row:w.tests)if(row.id=="space"&&row.status=="PASS"){
+                disk=row.detail;spaceBlocked=false;
+            }
             dirty=true;
             m.report=std::move(w.tests);
             if(m.tab==Tab::Diagnostics&&!m.logs)m.selected=m.rows().size()-m.report.size();
@@ -439,6 +452,8 @@ int main(int argc,char** argv){try{
     try{
         auto info=diskProbe.get();
         disk=platform::storage::spaceLabel(info);
+        spaceBlocked=!info.available&&info.pathCode==EPERM;
+        if(spaceBlocked)nextDisk=now+300000;
     }catch(...){disk="Диск  ошибка";log.event("space-data",-1);}
   }
   if(!close_requested&&!smoke&&(!m.busy||transfer.total)&&!diskProbe.valid()&&SDL_TICKS_PASSED(now,nextDisk)){
@@ -554,7 +569,7 @@ int main(int argc,char** argv){try{
       else if(m.card&&!m.card->cover.empty())log.event("poster-end",poster.available(m.card->cover)?0:-1);
   }
   if(frames==1)bootMark("draw\n");
-  draw(s.r,m,visibleRows,transfer,poster,disk);
+  draw(s.r,m,visibleRows,transfer,poster,disk,active);
   if(queueFrame&&m.tab==Tab::Queue)log.event("queue-shown",int(m.data.jobs.size()));
   if(frames==1){
       bootMark("ready\n");
@@ -566,6 +581,7 @@ int main(int argc,char** argv){try{
  }
  log.event("quit");
  if(work.valid())work.wait();
+ if(diskProbe.valid())diskProbe.wait();
  log.event("shutdown");
  return 0;
  }catch(const std::exception& e){std::cerr<<"Dementre SDL: "<<e.what()<<'\n';return 1;}}

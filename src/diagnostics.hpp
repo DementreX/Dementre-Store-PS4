@@ -9,6 +9,7 @@ namespace dementre {
 struct ReportRow {
     std::string name,status,detail,backend;
     int code;
+    std::string id{};
 };
 struct Device {
     bool pad=false,sdlPad=false,video=false;

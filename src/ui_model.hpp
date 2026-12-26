@@ -4,6 +4,7 @@
 #include "diagnostics.hpp"
 #include <array>
 #include <optional>
+#include <string_view>
 namespace dementre {
 enum class Tab {Home,Games,VR,Utilities,Search,Queue,Installed,Sources,Settings,Diagnostics};
 constexpr std::array<const char*,10> sections={"Главная","Игры PS4","Игры PS VR","Утилиты","Поиск","Загрузки","Установлено","Источники","Настройки","Диагностика"};
@@ -34,6 +35,7 @@ struct UiModel {
  std::string status="Готово",firmware,query;
  std::optional<Card> card;
  std::optional<size_t> cardJob()const;
+ std::optional<uint64_t> queueRemaining(std::string_view active,uint64_t received)const;
  std::string exportId,repository,removeSource;
  bool editingCrawl=false,editingRepo=false,confirmRestore=false;
  Snapshot data;

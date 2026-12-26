@@ -78,7 +78,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync","download_checks"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -95,7 +95,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         static constexpr std::string_view events[]={
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
-            "index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
+            "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
             "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-cleanup",
@@ -230,7 +230,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         save();
         if(log)log->event(stage);
     };
-    auto selected=[&](const std::string& id){return test=="all"||test==id;};
+    auto selected=[&](const std::string& id){
+        return test=="all"||test==id||(test=="download_checks"&&
+            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"));
+    };
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
         // A native fault can terminate the process before the next C++ statement.
@@ -246,7 +249,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(log)log->event(id);
         if(started)started(name);
         auto start=steady_clock::now();
-        ReportRow row{name,"NOT TESTED","",backend,0};
+        ReportRow row{name,"NOT TESTED","",backend,0,id};
         try{fn(row);}
         catch(const platform::http::RateLimited& e){
             row.status="BLOCKED";row.code=e.code;
@@ -385,6 +388,9 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         rows=sample.rows();
         ok=ok&&rows.size()==6&&rows.front().sizeText.empty()&&rows[1].size==job.size&&
            rows[2].size==1760000000&&rows[3].size==573000000&&rows[4].size==163900000&&!rows[5].size;
+        sample.data.jobs[0].id="one";sample.data.jobs[0].saved=1ull<<30;
+        job.id="two";job.state="verified";sample.data.jobs.push_back(job);
+        ok=ok&&sample.queueRemaining("",0)==(2ull<<30)&&sample.queueRemaining("one",2ull<<30)==(1ull<<30);
         r.status=ok?"PASS":"FAIL";r.code=ok?0:-1;
         r.detail=ok?"Размеры, варианты и сортировка проверены":"Ошибка размера в списке или порядке поиска";
 #else
@@ -484,7 +490,13 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     });
     run("p2p_sockets","Сокеты P2P",os,[&](auto& r){
 #ifdef DEMENTRE_ORBIS
-        checkPeerSockets(step,log);
+        checkPeerSockets(step,log,[&](bool udp,int code,uint32_t length,int32_t value){
+            auto* mode=json_object_new_object();
+            json_object_object_add(mode,"code",json_object_new_int(code));
+            json_object_object_add(mode,"length",json_object_new_int64(length));
+            json_object_object_add(mode,"value",json_object_new_int(value));
+            json_object_object_add(doc.get(),udp?"udp_nbio":"tcp_nbio",mode);
+        });
         r.status="PASS";
         r.detail="Локальный обмен UDP прошёл. Сокет TCP настроен";
 #else

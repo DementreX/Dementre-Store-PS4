@@ -6,7 +6,8 @@ namespace dementre {
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,
                              uint64_t offset,Transfer& progress);
 #ifdef DEMENTRE_ORBIS
-void checkPeerSockets(const platform::Checkpoint& step,Log* log);
+using SocketSample=std::function<void(bool udp,int status,uint32_t length,int32_t mode)>;
+void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample);
 #else
 // Test entry point only connects to a local test peer.
 DownloadResult downloadLoopback(const TorrentPackage& pkg,const std::filesystem::path& path,

@@ -96,7 +96,7 @@ struct SocketFailure : TransferInterrupted {
 };
 struct Socket {
     OrbisNetId fd;
-    Socket(int type,const Transfer& progress){
+    Socket(int type,const Transfer& progress,const SocketSample& sample={}){
         const bool udp=type==SOCK_DGRAM;
         fd=sceNetSocket(udp?"DementreDHT":"DementrePeer",ORBIS_NET_AF_INET,
                         udp?ORBIS_NET_SOCK_DGRAM:ORBIS_NET_SOCK_STREAM,0);
@@ -112,6 +112,10 @@ struct Socket {
             progress.trace(udp?"udp-mode":"tcp-mode",readback);
             progress.trace(udp?"udp-length":"tcp-length",int(len));
             progress.trace(udp?"udp-value":"tcp-value",mode);
+            if(sample){
+                try{sample(udp,readback,len,mode);}
+                catch(...){sceNetSocketClose(fd);throw;}
+            }
             if(!modeEnabled(readback,len,mode)){
                 // Every send/receive also uses SceNet MSG_DONTWAIT. connect()
                 // has no flags argument, so require a native deadline here.
@@ -535,7 +539,7 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
     return receive(pkg,path,offset,p,0);
 }
 #ifdef DEMENTRE_ORBIS
-void checkPeerSockets(const platform::Checkpoint& step,Log* log){
+void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample){
     if(int rc=platform::systemInfo().networkError)throw platform::NativeError("SceNet",rc);
     Transfer p;
     p.log=log;
@@ -545,7 +549,7 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log){
            modeEnabled(0,4,0)||modeEnabled(0,0,1)||modeEnabled(-1,4,1))
             throw platform::NativeError("Проверка SO_NBIO",EINVAL);
         step("p2p-udp");
-        Socket udp(SOCK_DGRAM,p);
+        Socket udp(SOCK_DGRAM,p,sample);
         step("p2p-bind");
         const auto local=htonl(INADDR_LOOPBACK);
         auto raw=nativeAddress(address(local,0));
@@ -569,7 +573,7 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log){
             if(rc>0&&same(target,from)&&View(bytes,size_t(rc))==data){
                 p.trace("udp-loop-ok",rc);
                 step("p2p-tcp");
-                Socket tcp(SOCK_STREAM,p);
+                Socket tcp(SOCK_STREAM,p,sample);
                 return;
             }
             if(rc<0&&!temporary(rc))throw platform::NativeError("UDP приём",rc);

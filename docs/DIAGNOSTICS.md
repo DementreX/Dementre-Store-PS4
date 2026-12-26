@@ -1,14 +1,21 @@
 # Журналы и диагностика
 
-## Alpha 24
+## Alpha 25
 
-Первичные отметки запуска находятся в `/data/Dementre-boot24.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+Первичные отметки запуска находятся в `/data/Dementre-boot25.log`. Журналы сеансов сохраняются в `/data/DementreStore/preview/logs/`, отчёт в `/data/DementreStore/preview/diagnostics/diagnostics.json`.
+
+Для одного отчёта о загрузках выберите «Диагностика → Проверить загрузки». Группа download_checks выполняет space, catalog_sizes, index_sync и p2p_sockets. Выхода к внешним пирам нет. Перед отправкой отчёта сверьте version и commit с первой строкой журнала. Без запуска теста файл diagnostics.json может относиться к предыдущей версии.
 
 | Событие | Значение |
 |---|---|
 | catalog_sizes | Проверка формирования строк каталога, единиц, вариантов и сортировки на отдельных данных без сети |
 | p2p_sockets, p2p-tcp, p2p-udp | Начало проверки и создание двух сокетов SceNet |
-| udp-open, udp-nbio, udp-mode, tcp-open, tcp-nbio, tcp-mode | Создание, запись и чтение SO_NBIO. Ноль означает успешное завершение вызова |
+| udp-open, udp-nbio, udp-mode, tcp-open, tcp-nbio, tcp-mode | Создание, запись и чтение SO_NBIO. В Alpha 25 код чтения сохраняется без подстановки EINVAL |
+| udp-length, udp-value, tcp-length, tcp-value | Длина и значение ответа SceNet. В JSON записываются udp_nbio и tcp_nbio |
+| udp-dontwait, tcp-timeout, udp-loop-ok | Неоднозначное чтение режима UDP, настройка предела ожидания подключения TCP и размер локального пакета |
+| dht-hosts, dht-sent, dht-replies | Начальные узлы, отправленные запросы и сопоставленные ответы без адресов и идентификаторов |
+| index-hash, index-compare, index-unchanged, index-parse | Расчёт SHA-256, проверка локальной версии, пропуск повторного импорта или начало разбора |
+| index-rows, db-rollback | Записанные строки до фиксации и число обработанных строк при откате |
 | p2p-bind, p2p-empty, p2p-loop | Локальный адрес, проверка EAGAIN без данных и обмен пакетом с собой |
 | dht-send, dht-recv, tcp-connect, tcp-error, tcp-send, tcp-recv | Коды ошибок обмена с узлами и пирами без записи их адресов |
 | space-packages, space-db, space-root, space-user-path | Попытки измерения по каталогу пакетов, store.db, /data и /user. Итоговые коды в массиве space_attempts |
