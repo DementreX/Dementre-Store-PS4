@@ -1,5 +1,15 @@
 # Подготовка к 1.0.0
 
+## Alpha 36 · DMTR00700 · 01.35
+
+[Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.36) · [Коммит dbec75e](https://github.com/DementreX/Dementre-Store-PS4/commit/dbec75e9b62c6e5208b52ef5da32ec088398c4dc) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51993633396) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51993633377)
+
+**BUILD ONLY.** По сообщению о потере ввода в Alpha 35 изменено [восстановление порта DualShock 4](NATIVE-API.md#alpha-36--повторное-подключение-контроллера). Добавлено разделение событий подключения и первого принятого нажатия. Причина конкретного сбоя на PS4 без журнала не подтверждена.
+
+Выпуск содержит PKG размером 95 354 880 байт и SHA256SUMS. SHA-256 пакета `cd7d3ac73f75ddd2437179076b2a99a61e4c340660a27e04e31d23fa35564b9c` совпал с GitHub Releases и [черновиком манифеста](audit/updates/v0.7.0-alpha.36/dementre-update.json) обеих сборок Actions. Локальная кросс-сборка отличается побайтово, включая пути зависимостей. Проверен именно скачанный из выпуска пакет. Задаче публикации недоступен ключ Ed25519. Сохранение неподписанной Alpha в /data/pkg требует подтверждения.
+
+Проверены SFO, идентификатор коммита, [структура SELF](audit/alpha36-layout.json), события ввода в eboot.bin, ключ обновлений, каталог и 32 файла обложек. [Список 208 импортов](audit/alpha36-store-imports.json) совпадает с Alpha 35. Ранний журнал находится в /data/Dementre-boot36.log. [Исполнение на PS4](audit/alpha36-readiness.json) — NOT TESTED. Ожидается [физическая проверка](PS4-TESTING.md) переподключения в меню, при простое и во время загрузки.
+
 ## Alpha 35 · DMTR00700 · 01.34
 
 [Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.35) · [Коммит b93a1ca](https://github.com/DementreX/Dementre-Store-PS4/commit/b93a1ca7ebcd9e3f9077b7d8bdded215b035c51c) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51954797164) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51954797155)

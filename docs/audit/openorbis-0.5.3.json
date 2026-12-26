@@ -5,6 +5,10 @@
     "stub": true,
     "exports": 981,
     "functions": {
+      "sceKernelGetFsSandboxRandomWord": {
+        "export_stub": true,
+        "declaration": "const char * sceKernelGetFsSandboxRandomWord(void);"
+      },
       "sceKernelOpen": {
         "export_stub": true,
         "declaration": "int32_t sceKernelOpen(const char *, int32_t, OrbisKernelMode);"
@@ -119,6 +123,54 @@
       "sceNetPoolCreate": {
         "export_stub": true,
         "declaration": "int32_t sceNetPoolCreate(const char *name, int32_t size, int32_t flags);"
+      },
+      "sceNetSocket": {
+        "export_stub": true,
+        "declaration": "OrbisNetId sceNetSocket(const char *, int32_t, int32_t, int);"
+      },
+      "sceNetSocketClose": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetSocketClose(OrbisNetId);"
+      },
+      "sceNetSetsockopt": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetSetsockopt(OrbisNetId, int32_t, int32_t, const void*, OrbisNetSocklen_t);"
+      },
+      "sceNetGetsockopt": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetGetsockopt(OrbisNetId, int32_t, int32_t, void*, OrbisNetSocklen_t*);"
+      },
+      "sceNetBind": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetBind(OrbisNetId, const OrbisNetSockaddr*, OrbisNetSocklen_t);"
+      },
+      "sceNetGetsockname": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetGetsockname(OrbisNetId, OrbisNetSockaddr*, OrbisNetSocklen_t*);"
+      },
+      "sceNetGetpeername": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetGetpeername(OrbisNetId, OrbisNetSockaddr*, OrbisNetSocklen_t*);"
+      },
+      "sceNetConnect": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetConnect(OrbisNetId, const OrbisNetSockaddr*, OrbisNetSocklen_t);"
+      },
+      "sceNetSendto": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetSendto(OrbisNetId, const void*, size_t, int32_t, const OrbisNetSockaddr*, OrbisNetSocklen_t);"
+      },
+      "sceNetRecvfrom": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetRecvfrom(OrbisNetId, void*, size_t, int32_t, OrbisNetSockaddr*, OrbisNetSocklen_t*);"
+      },
+      "sceNetSend": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetSend(OrbisNetId, const void*, size_t, int);"
+      },
+      "sceNetRecv": {
+        "export_stub": true,
+        "declaration": "int32_t sceNetRecv(OrbisNetId, void*, size_t, int);"
       }
     },
     "build": "BUILD ONLY",
@@ -257,6 +309,10 @@
         "export_stub": true,
         "declaration": "int32_t scePadOpen(int32_t userID, int32_t type, int32_t index, void *param);"
       },
+      "scePadGetHandle": {
+        "export_stub": true,
+        "declaration": "int32_t scePadGetHandle(int32_t userID, uint32_t controller_type, uint32_t controller_index);"
+      },
       "scePadReadState": {
         "export_stub": true,
         "declaration": "int32_t scePadReadState(int32_t handle, OrbisPadData *data);"
@@ -285,6 +341,10 @@
       "sceUserServiceGetInitialUser": {
         "export_stub": true,
         "declaration": "int32_t sceUserServiceGetInitialUser(int32_t *);"
+      },
+      "sceUserServiceTerminate": {
+        "export_stub": true,
+        "declaration": "int32_t sceUserServiceTerminate();"
       }
     },
     "build": "BUILD ONLY",
