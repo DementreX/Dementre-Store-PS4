@@ -14,7 +14,7 @@ out = root/("inventory-package" if probe else "package")
 out.mkdir(exist_ok=True)
 title = "DMTR00701" if probe else "DMTR00700"
 cid = "IV0000-"+title+"_00-DEMENTRESTORE000"
-version = "01.03" if probe else "01.31"
+version = "01.03" if probe else "01.32"
 def check(ok, message):
     if not ok:
         sys.exit(message)

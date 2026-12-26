@@ -308,7 +308,7 @@ struct Sdl {SDL_Window* win=nullptr;SDL_Renderer* r=nullptr;SDL_GameController* 
 // Independent of SQLite, the session logger, string allocations and folder creation.
 template<size_t N> static void bootMark(const char (&line)[N]) noexcept {
 #ifdef DEMENTRE_ORBIS
-    int fd=sceKernelOpen("/data/Dementre-boot32.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
+    int fd=sceKernelOpen("/data/Dementre-boot33.log",O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW,0777);
     if(fd<0)return;
     sceKernelWrite(fd,line,N-1);
     sceKernelFsync(fd);
