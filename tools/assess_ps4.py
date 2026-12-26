@@ -39,7 +39,7 @@ STEPS["github"].update({"http_headers", "http_default"})
 STEPS["https"] = STEPS["github"]
 STEPS["torrent"] = STEPS["https"] | {"torrent-read", "http_redirect", "http_manual", "http_redirect_denied",
                                     "http_timeout_denied", "torrent-redirect", "curl-request", "torrent-parse"}
-STEPS["preview_policy"].add("preview-headers")
+STEPS["preview_policy"].update(("preview-headers", "preview-schedule"))
 STEPS["release_https"] = STEPS["https"] | {"http_redirect", "http_manual", "http_redirect_denied",
                                          "http_timeout_denied", "curl-request", "probe-sums", "probe-compare"}
 

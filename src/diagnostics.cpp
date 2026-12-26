@@ -113,6 +113,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
+            "preview-schedule","preview-cached","update-resume","update-scheduled","update-alpha-cache",
             "preview-headers","release_https","probe-sums","probe-compare",
             "idle_policy","idle-clock","idle-schedule","idle-recover","idle-seconds","idle-draws","idle-sdl","idle-wake","auto-hold","auto-resume","space-idle-stop",
             "catalog-auto","index-probe","index-hit","index-miss","sync-probe",
@@ -188,7 +189,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
             action=="index-hash"||action=="index-compare"||action=="index-parse"||
             action=="preview-download"||action=="preview-hash"||action=="preview-save-file"||
-            action=="preview-ready"||action=="preview-partial"||action=="release-retry"||
+            action=="preview-ready"||action=="preview-cached"||action=="preview-partial"||action=="release-retry"||
             action=="index-rows"||action=="db-rollback"||action=="db-commit"||
             action=="descriptor-open"||action=="descriptor-sha256"||action=="descriptor-parse"||
             action=="descriptor-ready"||action=="rng-device"||action=="rng-module"||action=="rng-call"||
@@ -631,7 +632,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется SceNet";
 #endif
     });
-    run("preview_policy","Ручная загрузка Alpha","FALLBACK",[&](auto& r){
+    run("preview_policy","Обновления GitHub","FALLBACK",[&](auto& r){
 #ifdef DEMENTRE_ORBIS
         checkPreviewPolicy(step);
         step("preview-controls");
@@ -646,7 +647,37 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         auto cmd=screen.input(Input::Secondary);
         if(screen.preview||!cmd||*cmd!=Command{"preview-save","12.00",offer.identity()})
             throw std::runtime_error("Confirm");
-        r.status="PASS";r.detail="Заголовки, суммы и подтверждение. Без сети";
+        step("preview-schedule");
+        screen.selected=4;
+        auto cache=screen.input(Input::Secondary);
+        if(!cache||*cache!=Command{"update-alpha-cache"})throw std::runtime_error("Alpha opt-in");
+        constexpr uint32_t now=0xffff0000u;
+        if(screen.scheduledUpdate(now))throw std::runtime_error("Disabled");
+        screen.data.autoCheck=true;
+        screen.busy=true;
+        if(screen.scheduledUpdate(now))throw std::runtime_error("Busy");
+        screen.busy=false;
+        screen.preview=offer;
+        if(screen.scheduledUpdate(now))throw std::runtime_error("Confirmation");
+        screen.preview.reset();
+        auto check=screen.scheduledUpdate(now);
+        if(!check||*check!=Command{"update-check","12.00"}||screen.scheduledUpdate(now))
+            throw std::runtime_error("Scheduled check");
+        screen.finish({true,""},now);
+        if(screen.scheduledUpdate(now+3599999u)||!screen.scheduledUpdate(now+3600000u))
+            throw std::runtime_error("Hourly interval");
+        const uint32_t limited=now+3600000u;
+        screen.finish({false,"",{},false,120},limited);
+        if(screen.scheduledUpdate(limited+119999u)||!screen.scheduledUpdate(limited+120000u))
+            throw std::runtime_error("GitHub limit");
+        screen.finish({true,""},limited+120000u);
+        ViewChanges changes;
+        changes.autoDownload=true;
+        screen.apply(std::move(changes));
+        auto stage=screen.scheduledUpdate(limited+120001u);
+        if(!stage||*stage!=Command{"update-auto-stage","12.00"}||screen.data.alphaCache)
+            throw std::runtime_error("Signed-only mode");
+        r.status="PASS";r.detail="Таймер, лимит API, выбор выпуска и подтверждение. Без сети";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
