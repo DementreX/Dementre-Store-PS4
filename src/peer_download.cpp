@@ -27,19 +27,7 @@ namespace {
 namespace io=platform::storage;
 using S=std::string;
 using View=std::string_view;
-#ifdef DEMENTRE_ORBIS
-// Use libkernel elapsed microseconds for peer deadlines and throughput.
-struct Clock {
-    using duration=std::chrono::microseconds;
-    using time_point=std::chrono::time_point<Clock,duration>;
-    using rep=duration::rep;
-    using period=duration::period;
-    static constexpr bool is_steady=true;
-    static time_point now() noexcept {return time_point(duration(sceKernelGetProcessTime()));}
-};
-#else
-using Clock=std::chrono::steady_clock;
-#endif
+using Clock=platform::Clock;
 using namespace std::chrono_literals;
 struct BadPeer{const char* reason="peer-protocol";};
 // Only these transient failures may restart a live, user-initiated transfer.

@@ -631,10 +631,10 @@ static int source_sync(DB& d,const S& name,dementre::Transfer* progress){
  if(progress)progress->sourceCount=all.size();
  for(const auto& x:all){
  if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");
- const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(45);
+ const auto deadline=dementre::platform::Clock::now()+std::chrono::seconds(45);
  auto request=[&](const S& address,const S& tag){
     require(!progress||!progress->cancel,"Синхронизация отменена");
-    require(std::chrono::steady_clock::now()<deadline,"Истекло время опроса источника");
+    require(dementre::platform::Clock::now()<deadline,"Истекло время опроса источника");
     if(progress)progress->trace("source-request",++progress->requests);
     auto doc=fetch_metadata(address,tag,progress?&progress->cancel:nullptr);
     require(!progress||!progress->cancel,"Синхронизация отменена");

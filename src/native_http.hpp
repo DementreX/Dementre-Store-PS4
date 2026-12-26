@@ -28,6 +28,23 @@ struct Headers {
 };
 // Only explicit server evidence can turn a 403 into a quota error.
 int rateDelay(int status,const Headers& headers,int64_t unixTime);
+// Concurrent responses may extend a quota pause, never shorten one.
+class ApiCooldown {
+    std::atomic<Clock::rep> until{0};
+public:
+    int remaining(Clock::time_point now)const{
+        const auto end=Clock::time_point(Clock::duration(until.load()));
+        if(now>=end)return 0;
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(end-now).count();
+        return int((us+999999)/1000000);
+    }
+    int defer(Clock::time_point now,int seconds){
+        const auto next=(now+std::chrono::seconds(seconds)).time_since_epoch().count();
+        auto prior=until.load();
+        while(prior<next&&!until.compare_exchange_weak(prior,next)){}
+        return remaining(now);
+    }
+};
 struct RateLimited : NativeError {
     int retrySeconds;
     RateLimited(int status,int wait)

@@ -16,7 +16,7 @@ struct Output {
     std::string expected;
     bool rangeSeen=false,rangeOK=false;
     platform::storage::Writer file;
-    std::chrono::steady_clock::time_point start=std::chrono::steady_clock::now();
+    dementre::platform::Clock::time_point start=dementre::platform::Clock::now();
     Output(Transfer& p,const std::filesystem::path& path,uint64_t n,uint64_t offset)
         :progress(p),done(offset),size(n),base(offset),file(path,offset?std::optional<uint64_t>(offset):std::nullopt) {
         if(offset)expected=std::to_string(offset)+"-"+std::to_string(n-1)+"/"+std::to_string(n);
@@ -74,7 +74,7 @@ size_t writeChunk(char* ptr,size_t chunk,size_t count,void* context) {
     if(bytes>out.size-out.done)return 0;
     if(!out.file.write(ptr,bytes))return 0;
     out.progress.bytes=out.done+=bytes;
-    auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-out.start).count();
+    auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(dementre::platform::Clock::now()-out.start).count();
     if(ms>0)out.progress.speed=static_cast<uint64_t>((out.done-out.base)*1000.0/ms);
     return bytes;
 }
@@ -116,7 +116,7 @@ DownloadResult receivePackage(platform::http::Response& response,const std::file
         }
         if(progress.limit){
             auto deadline=sink.start+std::chrono::milliseconds(int64_t(1000.0*(sink.done-offset)/progress.limit));
-            while(!progress.pause&&!progress.cancel&&std::chrono::steady_clock::now()<deadline)
+            while(!progress.pause&&!progress.cancel&&dementre::platform::Clock::now()<deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }

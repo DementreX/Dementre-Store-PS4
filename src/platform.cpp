@@ -17,6 +17,11 @@
 #include <orbis/NetCtl.h>
 #endif
 namespace dementre::platform {
+#ifdef DEMENTRE_ORBIS
+Clock::time_point Clock::now() noexcept {
+    return time_point(duration(sceKernelGetProcessTime()));
+}
+#endif
 const char* label(Backend backend) {
     switch (backend) {
         case Backend::Native: return "NATIVE";

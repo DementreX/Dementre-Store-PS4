@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -10,6 +11,20 @@
 
 namespace dementre::platform {
 namespace fs = std::filesystem;
+#ifdef DEMENTRE_ORBIS
+// All elapsed network deadlines use the same libkernel microsecond clock
+// as peer retries. Calendar timestamps and server reset dates stay in UTC.
+struct Clock {
+    using duration=std::chrono::microseconds;
+    using time_point=std::chrono::time_point<Clock,duration>;
+    using rep=duration::rep;
+    using period=duration::period;
+    static constexpr bool is_steady=true;
+    static time_point now() noexcept;
+};
+#else
+using Clock=std::chrono::steady_clock;
+#endif
 using Checkpoint=std::function<void(const char*)>;
 using HttpTrace=std::function<void(const char*,int)>;
 enum class Backend {Native, Fallback, Unavailable};

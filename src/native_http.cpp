@@ -147,11 +147,7 @@ std::string Response::body(size_t limit,const std::atomic<bool>* cancel){
 namespace {
 // Shared across the diagnostic, update checks and synchronous feed reads.
 // A clock correction during a run must not cause a tight retry loop.
-std::atomic<int64_t> resumeApi{0};
-int64_t monotonicSeconds(){
-    using namespace std::chrono;
-    return duration_cast<seconds>(steady_clock::now().time_since_epoch()).count();
-}
+ApiCooldown resumeApi;
 int checked(int rc,const char* stage){
     if(rc<0)throw NativeError(stage,rc);
     return rc;
@@ -193,8 +189,10 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
        (offset&&!file)||(!etag.empty()&&(!feed||!validTag(etag))))return {};
     const bool rest=prefix(url,api);
     if(rest){
-        auto left=resumeApi.load()-monotonicSeconds();
-        if(left>0)throw RateLimited(0,int(left));
+        if(auto left=resumeApi.remaining(Clock::now())){
+            if(trace)trace("api-pending",left);
+            throw RateLimited(0,left);
+        }
     }
     if(step)step("http_init");
     // Process-lifetime pools. No SSL exception callback, cookies or credentials.
@@ -271,7 +269,8 @@ std::unique_ptr<Response> open(const std::string& url,const std::string& etag,ui
         if(denied){
             int wait=rateDelay(r->status,r->headers,std::time(nullptr));
             if(!wait)throw NativeError("GitHub отказал в доступе. HTTP",r->status);
-            resumeApi=monotonicSeconds()+wait;
+            wait=resumeApi.defer(Clock::now(),wait);
+            if(trace)trace("api-delay",wait);
             throw RateLimited(r->status,wait);
         }
         if(file&&redirects(r->status)){
