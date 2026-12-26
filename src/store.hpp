@@ -47,6 +47,7 @@ Snapshot snapshot(const std::filesystem::path& root,Transfer* transfer=nullptr);
 int64_t checkCatalog(const std::filesystem::path& root,const platform::Checkpoint& step={});
 void verifyTorrentProbe(const std::string& bytes);
 #ifdef DEMENTRE_ORBIS
+void checkIndexSync(const platform::Checkpoint& step);
 void checkQueueLaunch(const std::filesystem::path& directory,const platform::Checkpoint& step,Log* log);
 #endif
 // Optional UI handoff after committing a new job. Supplying this callback

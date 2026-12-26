@@ -8,6 +8,10 @@
 namespace dementre {
 enum class Transport {None,Orbis,Curl,Peer};
 enum class SyncPhase {Idle,Index,Source,Parse,Write,Refresh};
+inline bool canStopSync(SyncPhase phase){
+    return phase==SyncPhase::Index||phase==SyncPhase::Source||
+           phase==SyncPhase::Parse||phase==SyncPhase::Write;
+}
 enum class RequestPhase {Idle,Update,Releases,Manifest,Signature,Package,Hash,Torrent,Descriptor,Parsing,Commit,QueueSave,Preparing};
 inline bool canCancel(RequestPhase phase){
     return phase!=RequestPhase::Idle&&phase!=RequestPhase::Commit&&phase!=RequestPhase::QueueSave;

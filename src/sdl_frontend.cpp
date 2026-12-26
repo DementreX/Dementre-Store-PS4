@@ -152,7 +152,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     rect(r,45,583,1182,10,43,66,95);
     rect(r,45+(tick<1000?tick:2000-tick),583,182,10,77,222,204);
  }
- const bool canStop=m.busy&&transfer.sync==SyncPhase::Source&&!m.keyboard;
+ const bool canStop=m.busy&&canStopSync(transfer.sync)&&!m.keyboard;
  const bool cancelRequest=m.busy&&canCancel(request)&&!m.keyboard;
  text(r,50,609,cancelRequest?"Треугольник - отменить запрос   L1/R1 - сменить раздел":
       canStop?"Треугольник - остановить синхронизацию   Круг - назад":
@@ -225,8 +225,10 @@ Work perform(const std::filesystem::path& root,const Command& args,Device device
     log->event("command-result",w.result.ok?0:-1);
     if(transfer->sync!=SyncPhase::Idle){
         transfer->sync=SyncPhase::Refresh;
-        if(w.result.message=="Синхронизация отменена")w.result.ok=true;
-        else if(w.result.ok)w.result.message="Синхронизация завершена";
+        if(!w.result.ok&&transfer->cancel&&
+           (w.result.message=="Синхронизация отменена"||w.result.message=="Запрос отменён"))
+            w.result={true,"Синхронизация отменена"};
+        else if(w.result.ok&&w.result.message=="Completed")w.result.message="Синхронизация завершена";
         else if(w.result.message=="One or more tasks failed; see queue or sources")
             w.result.message="Не все источники обновлены";
     }
@@ -430,7 +432,7 @@ int main(int argc,char** argv){try{
   }
   if(close_requested&&m.busy){
     if(!active.empty()||transfer.request==RequestPhase::QueueSave)transfer.pause=true;
-    else if(transfer.sync==SyncPhase::Source||canCancel(transfer.request))transfer.cancel=true;
+    else if(canStopSync(transfer.sync)||canCancel(transfer.request))transfer.cancel=true;
   }
   if(close_requested&&!m.busy)break;
   if(diskProbe.ready()){
@@ -516,7 +518,7 @@ int main(int argc,char** argv){try{
             if(i==4){log.event("pause");transfer.pause=true;continue;}
             if(i==5){log.event("cancel");transfer.cancel=true;continue;}
         }
-        if(i==6&&m.busy&&(transfer.sync==SyncPhase::Source||canCancel(transfer.request))&&!m.keyboard){
+        if(i==6&&m.busy&&(canStopSync(transfer.sync)||canCancel(transfer.request))&&!m.keyboard){
             transfer.cancel=true;log.event("cancel");break;
         }
         const auto section=m.tab;

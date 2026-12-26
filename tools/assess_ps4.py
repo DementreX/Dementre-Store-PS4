@@ -21,6 +21,7 @@ STEPS = {
     "queue_launch": {"queue-fixture", "queue-launch", "queue-handoff", "queue-reopen", "queue-backup", "queue-cleanup"},
     "p2p_sockets": {"p2p-mode", "p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
+    "index_sync": {"sync-fixture", "sync-import", "sync-hit", "sync-rollback", "sync-changed"},
     "space": {"space-packages", "space-db", "space-root", "space-user-path", "space-list",
               "space-service", "space-module", "space-call"},
 }
@@ -80,6 +81,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("p2p_sockets")
     if not alpha or int(alpha[1]) >= 24:
         expected.add("catalog_sizes")
+    if not alpha or int(alpha[1]) >= 25:
+        expected.add("index_sync")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")

@@ -10,6 +10,10 @@ struct GameMetadata {
     std::string title, description, cover, title_id, version, min_fw, source, key, category, vr, developer, region, license, original, content_id, package_type, torrent, digest;std::vector<TorrentChoice> choices;
 };
 std::vector<GameMetadata> parseProject(const std::string& data);
+// The consumer owns the current record. The enclosing transaction must
+// commit only after the final row count has been verified.
+using ProjectRow=std::function<void(GameMetadata&&,size_t)>;
+void visitProject(const std::string& data,const ProjectRow& consume);
 std::vector<GameMetadata> parse_site(const std::string& location, bool remote);
 std::vector<GameMetadata> parse_metadata(const std::string& bytes,const std::string& location);
 

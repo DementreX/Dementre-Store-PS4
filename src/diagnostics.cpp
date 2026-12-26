@@ -78,7 +78,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","catalog_sizes","index_sync"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -94,6 +94,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
             "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
+            "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
+            "index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
             "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-cleanup",
@@ -134,7 +136,9 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         // Preserve the last boundary reached even if a platform call aborts the process.
         const bool durable=request||result<0||action=="shutdown"||action=="torrent-read"||
             action=="torrent-parse"||action=="http_send"||action=="dht-socket"||
-            action=="fetch-reuse"||action=="fetch-saved"||
+            action=="fetch-reuse"||action=="fetch-saved"||action=="index-bytes"||
+            action=="index-hash"||action=="index-compare"||action=="index-parse"||
+            action=="index-rows"||action=="db-rollback"||action=="db-commit"||
             action=="dht-dns"||action=="dht-nonce"||action=="peer-connect"||action=="pkg-verify";
         enabled=out.write(line,size_t(n))&&(!durable||out.sync())&&out.close();
         if(enabled)written+=size_t(n);
@@ -383,6 +387,15 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
            rows[2].size==1760000000&&rows[3].size==573000000&&rows[4].size==163900000&&!rows[5].size;
         r.status=ok?"PASS":"FAIL";r.code=ok?0:-1;
         r.detail=ok?"Размеры, варианты и сортировка проверены":"Ошибка размера в списке или порядке поиска";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    run("index_sync","Синхронизация индекса","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        checkIndexSync(step);
+        r.status="PASS";
+        r.detail="Импорт, повтор, откат и обновление проверены в памяти";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

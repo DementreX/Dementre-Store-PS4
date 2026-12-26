@@ -58,7 +58,8 @@ struct DB {
  explicit DB(const fs::path& path,const S* snapshot=nullptr,bool readOnly=false,
              dementre::Transfer* progress=nullptr):file(path) {
 #ifdef DEMENTRE_ORBIS
-    image=true;
+    // The local catalog regression uses SQLite's special in-memory name.
+    image=path!=":memory:";
 #else
     image=snapshot||std::getenv("DEMENTRE_TEST_DB_IMAGE")!=nullptr;
 #endif
@@ -326,45 +327,116 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  }
 }
 static void discovered_schema(DB& d){d.exec("CREATE TABLE IF NOT EXISTS discovered(source TEXT NOT NULL, item_key TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL, title_id TEXT NOT NULL, version TEXT NOT NULL, fw TEXT NOT NULL, PRIMARY KEY(source,item_key));");}
-static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries,dementre::Transfer* progress=nullptr) {
- if(progress){
-    progress->trace("db-write",int(entries.size()));
-    progress->records=0;
-    progress->recordCount=entries.size();
-    progress->sync=dementre::SyncPhase::Write;
- }
+static void syncCheck(const dementre::Transfer* progress){
+ if(progress&&progress->cancel)throw std::runtime_error("Синхронизация отменена");
+}
+static S indexStamp(const S& digest,size_t rows,size_t choices){
+ return digest+"/"+std::to_string(rows)+"/"+std::to_string(choices);
+}
+// Compile the statements once per batch. Only one project JSON record needs
+// to be alive at a time, and the temp primary key rejects duplicates.
+template<class Produce>
+static void writeMetadata(DB& d,const S& location,dementre::Transfer* progress,
+                          const S& indexDigest,Produce produce){
+ syncCheck(progress);
  d.exec("BEGIN IMMEDIATE");
+ size_t rows=0,choices=0;
  try{
     d.exec("CREATE TEMP TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY);DELETE FROM seen");
-    for(const auto& x:entries){
-        require(!progress||!progress->cancel,"Синхронизация отменена");
-        St mark(d,"INSERT INTO seen VALUES(?)");mark.set(1,x.key);mark.step();
-        St s(d,"INSERT INTO discovered(source,item_key,title,description,cover,title_id,version,fw,category,vr,developer,region,license,original,content_id,package_type) "
-               "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,item_key) DO UPDATE SET "
-               "title=excluded.title,description=excluded.description,cover=excluded.cover,title_id=excluded.title_id,"
-               "version=excluded.version,fw=excluded.fw,category=excluded.category,vr=excluded.vr,developer=excluded.developer,"
-               "region=excluded.region,license=excluded.license,original=excluded.original,content_id=excluded.content_id,package_type=excluded.package_type");
+    St mark(d,"INSERT INTO seen VALUES(?)");
+    St s(d,"INSERT INTO discovered(source,item_key,title,description,cover,title_id,version,fw,category,vr,developer,region,license,original,content_id,package_type,torrent,digest) "
+           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,item_key) DO UPDATE SET "
+           "title=excluded.title,description=excluded.description,cover=excluded.cover,title_id=excluded.title_id,"
+           "version=excluded.version,fw=excluded.fw,category=excluded.category,vr=excluded.vr,developer=excluded.developer,"
+           "region=excluded.region,license=excluded.license,original=excluded.original,content_id=excluded.content_id,"
+           "package_type=excluded.package_type,torrent=excluded.torrent,digest=excluded.digest");
+    St clear(d,"DELETE FROM torrent_choices WHERE source=? AND item_key=?");
+    St insert(d,"INSERT INTO torrent_choices(source,item_key,url,digest,label) VALUES(?,?,?,?,?)");
+    auto execute=[](St& q){
+        q.step();
+        require(sqlite3_reset(q.p)==SQLITE_OK,"SQLite: сброс запроса каталога");
+    };
+    produce([&](const GameMetadata& x,size_t count){
+        syncCheck(progress);
+        if(!rows&&progress){
+            progress->trace("db-write",int(count));
+            progress->records=0;
+            progress->recordCount=count;
+            progress->sync=dementre::SyncPhase::Write;
+        }
+        mark.set(1,x.key);execute(mark);
         int i=0;
         for(auto* val:{&location,&x.key,&x.title,&x.description,&x.cover,&x.title_id,&x.version,&x.min_fw,
-                      &x.category,&x.vr,&x.developer,&x.region,&x.license,&x.original,&x.content_id,&x.package_type})s.set(++i,*val);
-        s.step();
-        St file(d,"UPDATE discovered SET torrent=?,digest=? WHERE source=? AND item_key=?");
-        file.set(1,x.torrent);file.set(2,x.digest);file.set(3,location);file.set(4,x.key);file.step();
-        St clear(d,"DELETE FROM torrent_choices WHERE source=? AND item_key=?");clear.set(1,location);clear.set(2,x.key);clear.step();
+                      &x.category,&x.vr,&x.developer,&x.region,&x.license,&x.original,&x.content_id,&x.package_type,
+                      &x.torrent,&x.digest})s.set(++i,*val);
+        execute(s);
+        clear.set(1,location);clear.set(2,x.key);execute(clear);
         for(const auto& choice:x.choices){
-            St insert(d,"INSERT INTO torrent_choices(source,item_key,url,digest,label) VALUES(?,?,?,?,?)");
             insert.set(1,location);insert.set(2,x.key);insert.set(3,choice.url);
-            insert.set(4,choice.digest);insert.set(5,choice.label);insert.step();
+            insert.set(4,choice.digest);insert.set(5,choice.label);execute(insert);
+            ++choices;
         }
-        if(progress)++progress->records;
-    }
-    if(progress)progress->trace("db-commit",int(entries.size()));
+        ++rows;
+        if(progress){
+            progress->records=rows;
+            if(!indexDigest.empty()&&(rows==1||rows%256==0||rows==count))
+                progress->trace("index-rows",int(rows));
+        }
+    });
+    syncCheck(progress);
     St del(d,"DELETE FROM discovered WHERE source=? AND item_key NOT IN (SELECT key FROM seen)");
     del.set(1,location);del.step();
+    if(!indexDigest.empty()){
+        St stamp(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('project_stamp_v1',?)");
+        stamp.set(1,indexStamp(indexDigest,rows,choices));stamp.step();
+    }
+    syncCheck(progress);
+    if(progress){
+        progress->sync=dementre::SyncPhase::Refresh;
+        progress->trace("db-commit",int(rows));
+    }
     d.exec("COMMIT");
     d.catalogWritten=true;
- }catch(...){d.exec("ROLLBACK");throw;}
- std::cout<<"Metadata records: "<<entries.size()<<"; download queue unchanged.\n";
+ }catch(...){
+    if(!sqlite3_get_autocommit(d.p))d.exec("ROLLBACK");
+    if(progress)progress->trace("db-rollback",int(rows));
+    throw;
+ }
+}
+static void save_metadata(DB& d,const S& location,const std::vector<GameMetadata>& entries,dementre::Transfer* progress=nullptr){
+ writeMetadata(d,location,progress,{},[&](auto put){for(const auto& x:entries)put(x,entries.size());});
+}
+static bool sameProject(DB& d,const S& digest){
+ St counts(d,"SELECT (SELECT count(*) FROM discovered WHERE source=?1),"
+             "(SELECT count(*) FROM torrent_choices WHERE source=?1)");
+ counts.set(1,projectCatalog);
+ if(!counts.step()||!counts.num(0))return false;
+ St stamp(d,"SELECT value FROM app_settings WHERE key='project_stamp_v1'");
+ if(stamp.step())return stamp.str(0)==indexStamp(digest,counts.num(0),counts.num(1));
+ // The original packaged feed was identical in Alpha 13 through 24.
+ // Restrict the legacy shortcut to those seeds and that exact published
+ // SHA-256, with both row counts intact. Never infer identity from length.
+ if(digest!="741b1602dbe65794437e22bf7551b349b71598896eaa0a45f8349dcb6ec941c7"||
+    counts.num(0)!=2834||counts.num(1)!=2812)return false;
+ St seed(d,"SELECT value FROM app_settings WHERE key='seed'");
+ if(!seed.step())return false;
+ const auto version=seed.str(0);
+ for(int i=13;i<=24;++i)if(version=="0.7.0-alpha."+std::to_string(i))return true;
+ return false;
+}
+static void importProject(DB& d,const S& bytes,dementre::Transfer* progress){
+ syncCheck(progress);
+ if(progress)progress->trace("index-hash");
+ const auto digest=descriptorDigest(bytes);
+ syncCheck(progress);
+ if(progress)progress->trace("index-compare");
+ if(sameProject(d,digest)){
+    syncCheck(progress);
+    if(progress)progress->trace("index-unchanged");
+    return;
+ }
+ if(progress)progress->trace("index-parse");
+ writeMetadata(d,projectCatalog,progress,digest,[&](auto put){visitProject(bytes,put);});
 }
 static void discover(DB& d,const S& location,bool remote){
  save_metadata(d,location,parse_site(location,remote));
@@ -651,12 +723,14 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
  else if(cmd=="catalog-sync"&&n==1){
     const S url=platform::endpoints::index;
 #ifdef DEMENTRE_ORBIS
-    auto bytes=platform::nativeMetadata(url,projectLimit);
+    auto bytes=platform::nativeMetadata(url,projectLimit,[&](const char* stage){
+        if(progress)progress->trace(stage);
+    },progress?&progress->cancel:nullptr);
 #else
     auto bytes=fetch_metadata(url,"").bytes;
 #endif
     if(progress){progress->trace("index-bytes",int(bytes.size()));progress->sync=dementre::SyncPhase::Parse;}
-    save_metadata(d,projectCatalog,parseProject(bytes),progress);
+    importProject(d,bytes,progress);
  }
  else if(cmd=="discover"&&n==2)discover(d,a[1],true);
  else if(cmd=="discover-file"&&n==2)discover(d,a[1],false);
@@ -881,8 +955,13 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  };
  int rc;S queued;
  try{rc=dispatch(d,root,args,progress,queued);}
- catch(...){persist();throw;}
+ catch(...){
+    // sqlite3_total_changes includes writes rolled back by an interrupted import.
+    if(cmd!="catalog-sync")persist();
+    throw;
+ }
  persist();
+ if(cmd=="catalog-sync"&&!d.catalogWritten)return {true,"Каталог уже актуален"};
  if(rc==0&&onQueued&&(cmd=="enqueue"||cmd=="torrent-pkg")){
     if(cmd=="enqueue")queued=args.at(1);
     require(!queued.empty()&&progress&&changes,"Не удалось подготовить задание");
@@ -932,7 +1011,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
                    "INSERT INTO app_settings(key,value) VALUES('archive_tracker_seed','1');COMMIT");
         }catch(...){d.exec("ROLLBACK");throw;}
     }
-    auto cards=parseProject(io::read(resources/"ps4-games.jsonl",projectLimit));
+    auto bytes=io::read(resources/"ps4-games.jsonl",projectLimit);
     import_signed(d,resources,resources/"homebrew.json",resources/"homebrew.sig",true);
     struct Detail{const char* id;const char* description;const char* digest;};
     for(auto entry:std::initializer_list<Detail>{
@@ -945,7 +1024,7 @@ Result bootstrap(const fs::path& root,const fs::path& resources) {
         detail.set(2,S(platform::endpoints::homebrewBase)+entry.id+".torrent");
         detail.set(3,entry.digest);detail.set(4,entry.id);detail.step();
     }
-    save_metadata(d,projectCatalog,cards);
+    importProject(d,bytes,nullptr);
     St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES('seed',?)");q.set(1,DEMENTRE_VERSION);q.step();
     d.save();return {true,"Каталог готов"};
  }catch(const std::exception& e){return {false,e.what()};}
@@ -1048,6 +1127,39 @@ int64_t checkCatalog(const fs::path& root,const platform::Checkpoint& step){
  return count.num(0);
 }
 #ifdef DEMENTRE_ORBIS
+void checkIndexSync(const platform::Checkpoint& step){
+    step("sync-fixture");
+    DB test(":memory:");
+    migrate(test);
+    const S head=R"({"schema":1,"count":2})" "\n";
+    const S first=R"({"title":"Игра 1","title_id":"CUSA10001","version":"1.00"})" "\n";
+    const S second=R"({"title":"Игра 2","title_id":"CUSA10002"})" "\n";
+    const S source=head+first+second;
+    step("sync-import");
+    importProject(test,source,nullptr);
+    const auto changes=sqlite3_total_changes(test.p);
+    step("sync-hit");
+    test.catalogWritten=false;
+    importProject(test,source,nullptr);
+    require(!test.catalogWritten&&changes==sqlite3_total_changes(test.p),"cache miss");
+    step("sync-rollback");
+    const S changed=R"({"title":"Игра 1","title_id":"CUSA10001","version":"1.00","description":"Другая"})" "\n";
+    for(const S& invalid:{head+changed,head+changed+first}){
+        bool rejected=false;
+        try{importProject(test,invalid,nullptr);}
+        catch(const std::runtime_error&){rejected=true;}
+        require(rejected&&!test.catalogWritten&&sqlite3_get_autocommit(test.p)&&
+                sameProject(test,descriptorDigest(source)),"index rollback");
+        St q(test,"SELECT count(*) FROM discovered WHERE description=''");
+        require(q.step()&&q.num(0)==2,"partial catalog write");
+    }
+    step("sync-changed");
+    const S updated=head+changed+second;
+    importProject(test,updated,nullptr);
+    St q(test,"SELECT count(*) FROM discovered WHERE description='Другая'");
+    require(test.catalogWritten&&q.step()&&q.num(0)==1&&sameProject(test,descriptorDigest(updated)),
+            "changed catalog");
+}
 void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step,Log* log){
  // Simulated metadata only. The size below is never allocated on disk.
  constexpr uint64_t size=1747ull<<20,piece=2ull<<20;

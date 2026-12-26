@@ -30,7 +30,12 @@ S content(xmlNode* n){auto p=xmlNodeGetContent(n);S s=p?reinterpret_cast<const c
 bool tag(xmlNode* n,const char* t){return n->type==XML_ELEMENT_NODE&&xmlStrcasecmp(n->name,BAD_CAST t)==0;}
 S url(const S& raw,const S& base){if(raw.empty())return {};auto p=xmlBuildURI(BAD_CAST raw.c_str(),BAD_CAST base.c_str());S s=p?reinterpret_cast<const char*>(p):raw;xmlFree(p);if(s.rfind("https://",0)!=0||s.size()>4096)return {};return s;}
 S id(S s){std::smatch m;static const std::regex r("(?:^|[^A-Za-z0-9])((?:CUSA|PPSA)[0-9]{5})(?:$|[^A-Za-z0-9])",std::regex::icase);if(!std::regex_search(s,m,r))return {};s=m[1];for(char& c:s)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));return s;}
-S valid_version(S s){static const std::regex r("[0-9]{1,2}\\.[0-9]{2}");return std::regex_match(s,r)?s:S();}
+S valid_version(S s){
+    if((s.size()!=4&&s.size()!=5)||s[s.size()-3]!='.')return {};
+    for(size_t i=0;i<s.size();++i)
+        if(i!=s.size()-3&&(s[i]<'0'||s[i]>'9'))return {};
+    return s;
+}
 template<size_t cap=limit>
 size_t append(char* p,size_t a,size_t b,void* context){auto& s=*static_cast<S*>(context);if(a&&b>cap/a)return 0;size_t n=a*b;if(n>cap-s.size())return 0;try{s.append(p,n);return n;}catch(...){return 0;}}
 size_t header(char* ptr,size_t width,size_t count,void* arg){
@@ -225,10 +230,9 @@ std::vector<GameMetadata> parse_metadata(const std::string& html,const std::stri
  check(!out.empty(),"no metadata found");return out;
 }
 // Process a bounded JSON line at a time, independent of the public feed limits.
-std::vector<GameMetadata> parseProject(const S& data){
+void visitProject(const S& data,const ProjectRow& consume){
     check(data.size()<=projectLimit&&data.find('\0')==S::npos,"Ошибка размера каталога");
-    std::vector<GameMetadata> out;
-    std::unordered_set<S> keys;
+    size_t records=0;
     auto t=std::unique_ptr<json_tokener,decltype(&json_tokener_free)>(json_tokener_new_ex(6),json_tokener_free);
     check(bool(t),"JSON initialization failed");
     json_tokener_set_flags(t.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
@@ -248,18 +252,18 @@ std::vector<GameMetadata> parseProject(const S& data){
         if(!count){
             count=json_object_get_int(get("count"));
             check(json_object_get_int(get("schema"))==1&&count&&count<=6000,"Ошибка версии каталога");
-            out.reserve(count);
             continue;
         }
-        check(out.size()<count,"Лишняя карточка в каталоге");
+        check(records<count,"Лишняя карточка в каталоге");
         GameMetadata g;
         g.source=projectCatalog;g.title=jstr(row.get(),"title");g.title_id=jstr(row.get(),"title_id");
-        g.description=jstr(row.get(),"description");g.cover=url(jstr(row.get(),"cover"),"");
+        g.description=jstr(row.get(),"description");g.cover=jstr(row.get(),"cover");
+        // The project feed has only absolute cover addresses, with no HTML base.
+        if(g.cover.rfind("https://",0)!=0)g.cover.clear();
         g.version=valid_version(jstr(row.get(),"version"));g.min_fw=valid_version(jstr(row.get(),"min_fw"));
         g.region=jstr(row.get(),"region");g.category=jstr(row.get(),"category")=="VR_GAME"?"VR_GAME":"GAME";
         check(!g.title.empty()&&g.title.size()<=600&&g.title_id.size()<=16&&g.region.size()<=12,"Неверная карточка");
         g.key=g.title_id+"|"+g.version+"|"+g.region+"|"+g.title;
-        check(keys.insert(g.key).second,"Повторная карточка в индексе");
         if(auto* choices=get("choices")){
             check(json_object_is_type(choices,json_type_array)&&json_object_array_length(choices)<=32,"Ошибка вариантов раздачи");
             for(size_t i=0;i<json_object_array_length(choices);++i){
@@ -274,9 +278,20 @@ std::vector<GameMetadata> parseProject(const S& data){
             }
             if(!g.choices.empty()){g.torrent=g.choices.front().url;g.digest=g.choices.front().digest;}
         }
-        out.push_back(std::move(g));
+        row.reset();
+        consume(std::move(g),count);
+        ++records;
     }
-    check(count&&out.size()==count,"Каталог загружен не полностью");
+    check(count&&records==count,"Каталог загружен не полностью");
+}
+std::vector<GameMetadata> parseProject(const S& data){
+    std::vector<GameMetadata> out;
+    std::unordered_set<S> keys;
+    visitProject(data,[&](GameMetadata&& g,size_t count){
+        if(out.empty())out.reserve(count);
+        check(keys.insert(g.key).second,"Повторная карточка в индексе");
+        out.push_back(std::move(g));
+    });
     return out;
 }
 enum class Document { Metadata, Poster, Torrent };
