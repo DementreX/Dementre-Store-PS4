@@ -81,7 +81,7 @@ void Log::requested(std::string_view id) noexcept {
     // Never persist arbitrary command arguments.
     constexpr std::string_view tests[]={"all","firmware","graphics","pad","storage",
         "permissions","space","sqlite","catalog","search","parser","entropy","network","dns",
-        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","magnet_metadata","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
+        "update_key","https","github","ca_bundle","torrent","queue_launch","p2p_sockets","peer_retry","peer_buffers","magnet_metadata","catalog_sizes","catalog_vr","index_sync","download_checks","preview_policy","idle_policy","release_https"};
     for(auto test:tests)if(test==id){
         record(test,0,true);return;
     }
@@ -123,6 +123,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-eof","peer-recv","peer-refused","peer-protocol","peer-bad-piece",
             "peer-retry-wait","peer-retry-stop","peer-retry",
             "peer_retry","retry-clock","retry-pause","retry-permanent","retry-ms",
+            "peer_buffers","blocks-window","blocks-restart",
             "magnet_metadata","magnet-frame","magnet-hash","magnet-card",
             "magnet-start","magnet-peers","magnet-bytes","magnet-cache","peer-metadata-wait",
             "udp-open","udp-nbio","udp-mode","tcp-open","tcp-nbio","tcp-mode",
@@ -258,7 +259,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     };
     auto selected=[&](const std::string& id){
         return test=="all"||test==id||(test=="download_checks"&&
-            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="peer_retry"||id=="magnet_metadata"||id=="entropy"||id=="queue_launch"));
+            (id=="space"||id=="catalog_sizes"||id=="index_sync"||id=="p2p_sockets"||id=="peer_retry"||id=="peer_buffers"||id=="magnet_metadata"||id=="entropy"||id=="queue_launch"));
     };
     auto run=[&](const char* id,const char* name,const char* backend,auto fn) {
         if(!selected(id))return;
@@ -674,6 +675,14 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         if(sample.card->choice!=0)throw std::runtime_error("magnet navigation");
         checkMagnetMetadata(step);
         r.status="PASS";r.detail="Варианты, блоки и хеш проверены локально. Пиры не опрашивались";
+#else
+        r.status="BLOCKED";r.detail="Требуется Orbis";
+#endif
+    });
+    run("peer_buffers","Буфер торрента","FALLBACK",[&](auto& r){
+#ifdef DEMENTRE_ORBIS
+        checkPeerBuffers(step);
+        r.status="PASS";r.detail="128 частей, смена пира и отбраковка неверных блоков. Без сети";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

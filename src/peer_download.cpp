@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <new>
 #include <set>
 #include <thread>
 #ifdef DEMENTRE_ORBIS
@@ -442,9 +443,61 @@ S checkedMetadata(const S& info,const S& hash){
     return descriptor;
 }
 
+// A single allocation per active transfer, including reconnects. Never
+// expose bytes from the previous peer until every new block is accounted for.
+class PieceWindow {
+    static constexpr size_t block=16384;
+    struct Slot {size_t pos=0,length=0;};
+    std::array<Slot,16> waiting{};
+    std::unique_ptr<char[]> data;
+    size_t capacity=0,length=0,requested=0,received=0;
+    unsigned pending=0;
+public:
+    void start(size_t n){
+        if(!n||n>16u*1024*1024)throw TransferInterrupted("Недопустимый размер части");
+        if(!data){
+            data.reset(new(std::nothrow) char[n]);
+            if(!data)throw TransferInterrupted("Не хватает памяти для части торрента");
+            capacity=n;
+        }
+        if(n>capacity)throw TransferInterrupted("Изменился размер части");
+        length=n;requested=received=pending=0;waiting={};
+    }
+    bool outstanding()const{return pending!=0;}
+    bool complete()const{return length&&received==length;}
+    bool request(size_t& pos,size_t& count){
+        if(requested==length||pending==waiting.size())return false;
+        auto slot=std::find_if(waiting.begin(),waiting.end(),[](auto x){return !x.length;});
+        expect(slot!=waiting.end());
+        pos=requested;
+        count=std::min(block,length-pos);
+        *slot={pos,count};requested+=count;++pending;
+        return true;
+    }
+    size_t put(size_t pos,View bytes){
+        auto slot=std::find_if(waiting.begin(),waiting.end(),[&](auto x){return x.length&&x.pos==pos;});
+        expect(slot!=waiting.end()&&slot->length==bytes.size()&&pos<length&&bytes.size()<=length-pos);
+        std::memcpy(data.get()+pos,bytes.data(),bytes.size());
+        slot->length=0;--pending;
+        received+=bytes.size();
+        return received;
+    }
+    View verified(View hash)const{
+        expect(complete()&&!pending&&hash.size()==20);
+        unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
+        if(EVP_Digest(data.get(),length,digest,&n,EVP_sha1(),nullptr)!=1||n!=20)
+            throw TransferInterrupted("Ошибка проверки хеша части");
+        if(std::memcmp(digest,hash.data(),20)!=0)throw BadPeer{"peer-bad-piece"};
+        return {data.get(),length};
+    }
+};
+
 class Peer {
     Socket tcp;
     Transfer& progress;
+    // The returned view is consumed before the next read. The worker has a
+    // dedicated 2 MiB stack. No allocation per TCP frame or request block.
+    std::array<char,65536> frame;
     Clock::time_point deadline;
     const char* timeout="peer-connect-wait";
     void ready(short events){
@@ -475,30 +528,30 @@ class Peer {
             auto count=send(tcp.fd,bytes.data(),bytes.size(),MSG_NOSIGNAL);
             if(count<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
 #endif
-            expect(count>0);bytes.remove_prefix(size_t(count));
+            expect(count>0&&size_t(count)<=bytes.size());bytes.remove_prefix(size_t(count));
         }
     }
-    S read(size_t n){
-        S bytes(n,0);
+    View read(size_t n){
+        expect(n<=frame.size());
         for(size_t pos=0;pos<n;){
             ready(POLLIN);
 #ifdef DEMENTRE_ORBIS
             errno=0;
-            auto got=sceNetRecv(tcp.fd,bytes.data()+pos,n-pos,orbisDontWait);
+            auto got=sceNetRecv(tcp.fd,frame.data()+pos,n-pos,orbisDontWait);
             if(temporary(got)){std::this_thread::sleep_for(4ms);continue;}
             if(got<0)progress.trace("tcp-recv",got);
 #else
-            auto got=recv(tcp.fd,bytes.data()+pos,n-pos,0);
+            auto got=recv(tcp.fd,frame.data()+pos,n-pos,0);
             if(got<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))continue;
 #endif
             if(got<=0)throw BadPeer{got?"peer-recv":"peer-eof"};
+            expect(size_t(got)<=n-pos);
             pos+=size_t(got);
         }
-        return bytes;
+        return {frame.data(),n};
     }
-    S message(){
-        auto n=integer(read(4));
-        expect(n<=65536);
+    View message(){
+        const auto n=integer(read(4));
         return read(n);
     }
     bool choked=true;
@@ -581,26 +634,24 @@ public:
         }
         return checkedMetadata(info,hash);
     }
-    S piece(size_t index,const TorrentPackage& pkg){
-        constexpr size_t block=16384;
-        size_t length=pkg.pieceBytes(index);
-        S bytes(length,0);
-        std::set<size_t> waiting;
-        size_t requested=0,received=0;
+    View piece(size_t index,const TorrentPackage& pkg,PieceWindow& window){
+        expect(index<pkg.pieces.size()/20);
+        window.start(pkg.pieceBytes(index));
         progress.pieceKiB=0;
         timeout=choked?"peer-choked":"peer-data-wait";
         deadline=Clock::now()+12s;
-        while(received<length){
-            while(!choked&&requested<length&&waiting.size()<16){
-                auto n=std::min(block,length-requested);
-                sendAll(number(13)+"\x06"+number(index)+number(requested)+number(n));
-                waiting.insert(requested);
-                requested+=n;
+        while(!window.complete()){
+            size_t offset,n;
+            while(!choked&&window.request(offset,n)){
+                char req[17]={0,0,0,13,6};
+                const uint32_t fields[]={htonl(uint32_t(index)),htonl(uint32_t(offset)),htonl(uint32_t(n))};
+                std::memcpy(req+5,fields,sizeof(fields));
+                sendAll(View(req,sizeof(req)));
             }
             auto msg=message();
             if(msg.empty())continue;
             if(msg[0]==0){
-                if(!waiting.empty())throw BadPeer{"peer-choked"};
+                if(window.outstanding())throw BadPeer{"peer-choked"};
                 choked=true;timeout="peer-choked";continue;
             }
             if(msg[0]==1){choked=false;timeout="peer-data-wait";continue;}
@@ -612,20 +663,15 @@ public:
             if(msg[0]!=7)continue;
             expect(msg.size()>9&&integer(View(msg).substr(1))==index);
             size_t pos=integer(View(msg).substr(5));
-            expect(waiting.erase(pos)==1&&msg.size()-9==std::min(block,length-pos));
-            std::memcpy(bytes.data()+pos,msg.data()+9,msg.size()-9);
-            received+=msg.size()-9;
+            const auto received=window.put(pos,msg.substr(9));
             progress.pieceKiB=unsigned(received>>10);
             deadline=Clock::now()+12s;
         }
-        unsigned char digest[20];unsigned n=0;
-        if(EVP_Digest(bytes.data(),bytes.size(),digest,&n,EVP_sha1(),nullptr)!=1||n!=20||
-           std::memcmp(digest,pkg.pieces.data()+20*index,20)!=0)throw BadPeer{"peer-bad-piece"};
-        return bytes;
+        return window.verified(View(pkg.pieces).substr(index*20,20));
     }
 };
 DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& path,
-                       uint64_t offset,Transfer& p,uint16_t localPort){
+                       uint64_t offset,Transfer& p,uint16_t localPort,PieceWindow& window){
     if(pkg.privateTorrent)throw std::runtime_error("Для закрытой раздачи нужен трекер");
     if(pkg.pieceSize>16*1024*1024)throw std::runtime_error("Часть торрента больше 16 МиБ");
     p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
@@ -676,7 +722,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                 p.trace("peer-ready",int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-attempt).count()));
                 while(done<pkg.size){
                     const size_t index=(pkg.start+done)/pkg.pieceSize;
-                    auto piece=peer.piece(index,pkg);
+                    auto piece=peer.piece(index,pkg,window);
                     auto skip=pkg.start+done-index*pkg.pieceSize;
                     auto n=std::min<uint64_t>(piece.size()-skip,pkg.size-done);
                     auto side=[&](const char* ext){return path.parent_path()/(path.stem().string()+ext);};
@@ -789,15 +835,72 @@ S resolveCatalogMagnet(const S& location,Transfer& p){
 #endif
 }
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
+    PieceWindow window;
 #ifdef DEMENTRE_ORBIS
     return retryPeers(p,offset,[&](uint64_t saved){
-        return receive(pkg,path,saved,p,0);
+        return receive(pkg,path,saved,p,0,window);
     },Clock::now,waitRetry);
 #else
-    return receive(pkg,path,offset,p,0);
+    return receive(pkg,path,offset,p,0,window);
 #endif
 }
 #ifdef DEMENTRE_ORBIS
+void checkPeerBuffers(const platform::Checkpoint& step){
+    // Exercise the same request window as the live download, but keep
+    // fixture bytes entirely in memory. A new piece invalidates all slots.
+    step("blocks-window");
+    PieceWindow window;
+    constexpr size_t block=16384;
+    S source(16*block+17,'\0');
+    for(size_t i=0;i<source.size();++i)source[i]=char((i+i/block)%251);
+    auto digest=[](View bytes){
+        unsigned char hash[EVP_MAX_MD_SIZE];unsigned n=0;
+        if(EVP_Digest(bytes.data(),bytes.size(),hash,&n,EVP_sha1(),nullptr)!=1||n!=20)
+            throw std::runtime_error("SHA-1");
+        return S(reinterpret_cast<const char*>(hash),n);
+    };
+    auto rejected=[](auto operation){
+        try{operation();}catch(const BadPeer&){return;}
+        throw std::runtime_error("Некорректный блок принят");
+    };
+    try{
+        const auto hash=digest(source);
+        const char* previous=nullptr;
+        for(unsigned pass=0;pass<128;++pass){
+            window.start(source.size());
+            size_t pos=0,n=0;
+            for(size_t i=0;i<16;++i)
+                expect(window.request(pos,n)&&pos==i*block&&n==block);
+            expect(!window.request(pos,n));
+            for(size_t i=16;i>0;--i){
+                auto off=(i-1)*block;
+                window.put(off,View(source).substr(off,block));
+            }
+            expect(window.request(pos,n)&&pos==16*block&&n==17);
+            window.put(pos,View(source).substr(pos));
+            auto result=window.verified(hash);
+            expect(result==source&&(!previous||previous==result.data()));
+            previous=result.data();
+        }
+        step("blocks-restart");
+        size_t pos=0,n=0;
+        window.start(source.size());
+        expect(window.request(pos,n));
+        window.put(0,View(source).substr(0,n));
+        rejected([&]{window.put(0,View(source).substr(0,n));});
+        rejected([&]{window.verified(hash);});
+        expect(window.request(pos,n));
+        window.start(17);
+        rejected([&]{window.put(pos,View(source).substr(0,n));});
+        expect(window.request(pos,n)&&!pos&&n==17);
+        rejected([&]{window.put(0,View(source).substr(0,16));});
+        rejected([&]{window.put(UINT32_MAX,View(source).substr(0,17));});
+        const auto tail=View(source).substr(0,n);
+        window.put(0,tail);
+        rejected([&]{window.verified(hash);});
+        expect(window.verified(digest(tail))==tail);
+    }catch(const BadPeer&){throw std::runtime_error("Ошибка буфера торрента");}
+}
 void checkMagnetMetadata(const platform::Checkpoint& step){
     auto reject=[](auto operation){
         try{operation();}catch(const BadPeer&){return;}
@@ -927,7 +1030,8 @@ void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSamp
 #else
 DownloadResult downloadLoopback(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p,uint16_t port){
     if(!port)throw std::runtime_error("Missing test peer");
-    return receive(pkg,path,offset,p,port);
+    PieceWindow window;
+    return receive(pkg,path,offset,p,port,window);
 }
 #endif
 }

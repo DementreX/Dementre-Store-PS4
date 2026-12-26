@@ -9,6 +9,7 @@ DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::pa
 #ifdef DEMENTRE_ORBIS
 using SocketSample=std::function<void(bool udp,int status,uint32_t length,int32_t mode)>;
 unsigned checkPeerRetry(const platform::Checkpoint& step);
+void checkPeerBuffers(const platform::Checkpoint& step);
 void checkMagnetMetadata(const platform::Checkpoint& step);
 void checkPeerSockets(const platform::Checkpoint& step,Log* log,const SocketSample& sample);
 #else

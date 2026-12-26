@@ -15,6 +15,7 @@ TESTS = {
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT TESTED", "BUILD ONLY"}
 BACKENDS = {"NATIVE", "FALLBACK", "UNAVAILABLE"}
 STEPS = {
+    "peer_buffers": {"blocks-window", "blocks-restart"},
     "peer_retry": {"retry-clock", "retry-pause", "retry-permanent"},
     "magnet_metadata": {"magnet-card", "magnet-frame", "magnet-hash"},
     "catalog_vr": {"vr-parser", "vr-sections", "vr-filter"},
@@ -103,6 +104,8 @@ def assess(commit, version, digest, report=None, model=None):
         expected.add("catalog_vr")
     if not alpha or int(alpha[1]) >= 30:
         expected.update(("peer_retry", "magnet_metadata"))
+    if not alpha or int(alpha[1]) >= 31:
+        expected.add("peer_buffers")
     if report is None:
         return result
     require(model in {"Fat", "Slim", "Pro"}, "device model is required")
