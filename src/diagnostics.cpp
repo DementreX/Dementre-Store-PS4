@@ -21,6 +21,9 @@
 #include <openssl/pem.h>
 #include "updater.hpp"
 #include <sqlite3.h>
+#ifdef DEMENTRE_ORBIS
+#include <orbis/libkernel.h>
+#endif
 #ifndef DEMENTRE_GIT_SHA
 #define DEMENTRE_GIT_SHA "unknown"
 #endif
@@ -105,7 +108,8 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
         if(!enabled)return;
         // Never log arguments, user-provided strings, exception messages or URLs.
         static constexpr std::string_view events[]={
-            "catalog-open","catalog-check","catalog-links","catalog-count","api-wait",
+            "catalog-open","catalog-check","catalog-links","catalog-count","api-wait","api-pending","api-delay",
+            "idle-api","api-clock-ms",
             "release-retry","preview-copy","preview-offer","preview-save","preview-save-copy","preview-existing",
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
@@ -302,7 +306,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         save();
         if(log)log->event(id);
         if(started)started(name);
-        auto start=steady_clock::now();
+        auto start=platform::Clock::now();
         ReportRow row{name,"NOT TESTED","",backend,0,id};
         try{fn(row);}
         catch(const platform::http::RateLimited& e){
@@ -327,7 +331,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         field(j,"version",DEMENTRE_VERSION);field(j,"commit",DEMENTRE_GIT_SHA);
         field(j,"firmware",sys.firmware.empty()?"unknown":sys.firmware);
         json_object_object_add(j,"unix_time",json_object_new_int64(std::time(nullptr)));
-        json_object_object_add(j,"duration_ms",json_object_new_int64(duration_cast<milliseconds>(steady_clock::now()-start).count()));
+        json_object_object_add(j,"duration_ms",json_object_new_int64(duration_cast<milliseconds>(platform::Clock::now()-start).count()));
         json_object_object_add(j,"code",json_object_new_int(row.code));
         json_object_array_add(rows,j);
         results.push_back(row);
@@ -428,6 +432,26 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         ok=ok&&requested!=waiting&&retry!=requested&&retry!=sample.display();
         sample.reset();
         ok=ok&&sample.display()==idle;
+        // Check a private cooldown, never alter the live GitHub rate limit.
+        step("idle-api");
+        platform::http::ApiCooldown limit;
+        const auto start=platform::Clock::now();
+        const int paused=limit.defer(start,60);
+        UiModel timer({},"12.00");
+        timer.finish({false,"",{},false,uint32_t(paused)},base);
+        ok=ok&&paused==60&&limit.remaining(start+4s)==56&&timer.apiWait(base+4000)==56&&
+           limit.defer(start+10s,1)==50&&limit.remaining(start+59999ms)==1&&
+           !limit.remaining(start+60s)&&!timer.apiWait(base+60000)&&
+           !limit.remaining(start+89s)&&!timer.reuseUpdateCheck({"update-check"},base+89000);
+        platform::http::ApiCooldown live;
+        const auto before=platform::Clock::now();
+        live.defer(before,1);
+        const int rc=sceKernelUsleep(150000);
+        if(rc)throw platform::NativeError("Таймер libkernel",rc);
+        const auto after=platform::Clock::now();
+        const auto ms=duration_cast<milliseconds>(after-before).count();
+        if(log)log->event("api-clock-ms",int(ms));
+        ok=ok&&ms>=125&&live.remaining(after)==int(ms<1000);
         step("idle-schedule");
         UiModel screen({},"12.00");
         screen.data.prefs.syncMinutes=15;
@@ -448,7 +472,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         std::string recent="1 start v sha\n2 connect 0\n3 connect 0\n4 connect 0\n5 shutdown 0\n";
         ok=ok&&compactSession(recent)&&recent=="1 start v sha\n4 connect 0\n5 shutdown 0\n";
         r.status=ok?"PASS":"FAIL";
-        r.detail=ok?"Проверены таймеры и восстановление. Без длительного прогона":"Ошибка таймера";
+        r.detail=ok?"Таймеры, пауза API и восстановление проверены локально":"Ошибка таймера";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

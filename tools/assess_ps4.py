@@ -27,7 +27,7 @@ STEPS = {
     "p2p_sockets": {"p2p-mode", "p2p-tcp", "p2p-udp", "p2p-bind", "p2p-empty", "p2p-loop"},
     "catalog": {"catalog-open", "catalog-check", "catalog-links", "catalog-count"},
     "entropy": {"rng-device", "rng-module", "rng-call"},
-    "idle_policy": {"idle-clock", "idle-schedule", "idle-recover"},
+    "idle_policy": {"idle-clock", "idle-api", "idle-schedule", "idle-recover"},
     "preview_policy": {"preview-fixture", "preview-integrity", "preview-boundary", "preview-controls"},
     "index_sync": {"sync-fixture", "sync-import", "sync-hit", "sync-probe", "sync-rollback", "sync-changed"},
     "space": {"space-packages", "space-db", "space-root", "space-user-path", "space-list",
