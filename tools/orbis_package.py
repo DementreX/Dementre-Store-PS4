@@ -15,7 +15,11 @@ out = root/("inventory-package" if probe else "package")
 out.mkdir(exist_ok=True)
 title = "DMTR00701" if probe else "DMTR00700"
 cid = "IV0000-"+title+"_00-DEMENTRESTORE000"
-version = "01.04" if probe else "01.33"
+version = "01.04" if probe else (store/"sfo-version.txt").read_text().strip()
+if not re.fullmatch(r"[0-9]{2}\.[0-9]{2}", version):
+    sys.exit("Invalid PS4 APP_VER")
+if not probe and Path("ps4/release.version").read_text().split()[1] != version:
+    sys.exit("APP_VER changed since the native build")
 def check(ok, message):
     if not ok:
         sys.exit(message)

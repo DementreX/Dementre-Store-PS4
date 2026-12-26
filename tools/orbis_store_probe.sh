@@ -15,13 +15,22 @@ for lib in "$webp/lib/libwebpdecoder.a" "$data/lib/libsqlite3.a" "$data/lib/libj
 done
 version="$(sed -nE 's/^project\(DementreStore VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
 test -n "$version"
-version="$version-alpha.34"
+read -r track sfo extra < ps4/release.version
+[[ -z "$extra" && "$sfo" =~ ^[0-9]{2}\.[0-9]{2}$ ]] || { echo "Invalid APP_VER" >&2; exit 1; }
+boot="$version"
+if [[ "$track" != stable ]]; then
+ [[ "$track" =~ ^(alpha|beta)\.[1-9][0-9]{0,3}$ ]] || { echo "Invalid preview channel" >&2; exit 1; }
+ version="$version-$track"
+ boot="${track#alpha.}"
+fi
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
  echo "Preview tag does not match package version" >&2
  exit 1
 fi
 printf '%s\n' "$version" > "$out/version.txt"
+printf '%s\n' "$sfo" > "$out/sfo-version.txt"
 flags=(--target=x86_64-pc-freebsd12-elf -std=c++17 -D_GNU_SOURCE -DDEMENTRE_ORBIS=1
+ "-DDEMENTRE_BOOT_LOG=\"/data/Dementre-boot$boot.log\""
  "-DDEMENTRE_GIT_SHA=\"$(git rev-parse HEAD)\"" -O1 -fPIC -funwind-tables -isysroot "$sdk" -isystem "$sdk/include" -isystem "$sdk/include/c++/v1" -isystem "$sdk/include/SDL2"
  "-DDEMENTRE_VERSION=\"$version\"" '-DDEMENTRE_UPDATE_REPO="DementreX/Dementre-Store-PS4"'
  -DDEMENTRE_WEBP=1 -I"$webp/include" -Isrc -I"$data/include" -I"$xml/include/libxml2" -I"$net/include")

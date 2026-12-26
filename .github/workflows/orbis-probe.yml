@@ -2,7 +2,7 @@ name: OpenOrbis PS4 Preview
 on:
   push:
     branches: ['development/orbis-first', main]
-    tags: ['v0.7.0-alpha.34']
+    tags: ['v*.*.*']
     paths: ['src/**', 'tools/**', 'ps4/**', 'cmake/**', 'catalog/**', 'CMakeLists.txt', '.github/workflows/orbis-probe.yml']
   workflow_dispatch:
 permissions:
@@ -121,27 +121,70 @@ jobs:
             build-orbis-probe/inventory-package/SHA256SUMS
   preview:
     needs: target
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/tags/v0.7.0-alpha.34'
+    # Stable builds only produce artifacts pending physical PS4 validation.
+    if: >-
+      github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' &&
+      github.ref_type == 'tag' && (contains(github.ref_name, '-alpha.') || contains(github.ref_name, '-beta.'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: ps4-preview-NOT-TESTED-${{ github.sha }}
           path: pkg
-      - name: Verify package and publish only this manual prerelease
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-manifest-${{ github.sha }}
+          path: manifest
+      - name: Match the published version to the built Orbis package
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/development/orbis-first || git merge-base --is-ancestor HEAD origin/main
+          (cd pkg && test "$(sha256sum Dementre-Store-PS4.pkg)" = "$(cat SHA256SUMS)")
+          python3 tools/sign_update.py --prepare-only --version "${GITHUB_REF_NAME#v}" \
+            --min-fw 12.00 --pkg pkg/Dementre-Store-PS4.pkg --out rebuilt
+          cmp manifest/dementre-update.json rebuilt/dementre-update.json
+          test -s docs/PREVIEW-NOTES.md
+          cp docs/PREVIEW-NOTES.md pkg/notes.md
+      - name: Sign release metadata when a trusted key is provisioned
+        env:
+          UPDATE_KEY: ${{ secrets.DEMENTRE_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$UPDATE_KEY" ]]; then
+            echo "::notice::No release key. Publishing a manual Preview only."
+            printf '\nВыпуск без подписи Ed25519. Установка вручную.\n' >> pkg/notes.md
+            exit 0
+          fi
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/update-key.XXXXXXXX")"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          unset UPDATE_KEY
+          openssl pkeyutl -sign -inkey "$key" -passin pass: -rawin -in rebuilt/dementre-update.json -out pkg/dementre-update.sig
+          test "$(wc -c < pkg/dementre-update.sig)" -eq 64
+          openssl pkeyutl -verify -pubin -inkey ps4/update-trust.pem -rawin -in rebuilt/dementre-update.json -sigfile pkg/dementre-update.sig
+          cp rebuilt/dementre-update.json pkg/
+          printf '\nМанифест обновления подписан Ed25519. Установка вручную.\n' >> pkg/notes.md
+      - name: Publish and verify the prerelease and all update assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd pkg
           test "$(sha256sum Dementre-Store-PS4.pkg)" = "$(cat SHA256SUMS)"
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/PREVIEW-NOTES.md?ref=$GITHUB_SHA" > notes.md
-          test -s notes.md
+          files=(Dementre-Store-PS4.pkg SHA256SUMS)
+          if [[ -f dementre-update.json ]]; then
+            files+=(dementre-update.json dementre-update.sig)
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
-            --title "Dementre Store PS4 ${GITHUB_REF_NAME#v} · Preview" --notes-file notes.md Dementre-Store-PS4.pkg SHA256SUMS
+            --title "Dementre Store PS4 ${GITHUB_REF_NAME#v} · Preview" --notes-file notes.md "${files[@]}"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
           python3 - <<'PY'
           import hashlib, json, os, pathlib
@@ -149,6 +192,8 @@ jobs:
           if release["draft"] or not release["prerelease"] or release["tag_name"] != os.environ["GITHUB_REF_NAME"]:
               raise SystemExit("Incorrect release channel")
           files = ["Dementre-Store-PS4.pkg", "SHA256SUMS"]
+          if pathlib.Path("dementre-update.json").exists():
+              files.extend(["dementre-update.json", "dementre-update.sig"])
           expected = {p:"sha256:"+hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in files}
           remote = {a["name"]:a["digest"] for a in release["assets"] if a["state"] == "uploaded"}
           if len(release["assets"]) != len(files) or remote != expected:
