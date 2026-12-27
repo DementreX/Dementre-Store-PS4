@@ -45,7 +45,7 @@ struct UiModel {
  bool editingCrawl=false,editingRepo=false,confirmRestore=false;
  Snapshot data;
  WaitingList waiting;
- bool downloading=false,waitingChanged=false,advance=false;
+ bool downloading=false,waitingChanged=false,advance=false,systemKeyboard=false;
  size_t queueSize()const{return data.jobs.size()+waiting.size();}
  void accepted(const std::string& id);
  void completed(const std::string& id,bool success);

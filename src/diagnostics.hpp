@@ -18,6 +18,8 @@ struct Device {
     bool nativeWorker=false;
     int workerError=0;
     unsigned padReturns=0,padInputs=0;
+    unsigned imeOpened=0,imeAccepted=0;
+    int imeError=0;
 };
 class Log {
     std::filesystem::path dir,session;

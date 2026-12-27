@@ -261,7 +261,7 @@ std::vector<Row> UiModel::rows() const {
     auto match=[&](size_t i,const S& text){
         return term.empty()||(hits&&i<hits->size()&&(*hits)[i])||folded(text).find(term)!=std::u32string::npos;
     };
-    if(tab==Tab::Search)out.emplace_back(query.empty()?"Ввести запрос":query,"Экранная клавиатура","Название, описание, ID, категория, регион или разработчик");
+    if(tab==Tab::Search)out.emplace_back(query.empty()?"Ввести запрос":query,"Клавиатура PS4","Название, описание, ID, категория, регион или разработчик");
     std::map<S,size_t> seen;
     for(auto& x:data.games) {
         size_t row=next++;
@@ -627,7 +627,8 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
             editingRepo=false;
             bool crawl=editingCrawl;editingCrawl=false;
             if(k!=Input::Back&&!value.empty()){
-                if(crawl)return Command{"crawl-source","https://"+value};
+                if(crawl)return Command{"crawl-source",value.rfind("https://",0)==0?value:"https://"+value};
+                if(value.rfind("https://github.com/",0)==0)value.erase(0,19);
                 return Command{"github-source",value};
             }
             return {};
@@ -712,6 +713,9 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
     return {};
  }
  if(busy){
+    if(k==Input::Confirm&&tab==Tab::Search&&!selected){
+        keyboard=true;key=0;return {};
+    }
     if(k==Input::Confirm&&(tab==Tab::Games||tab==Tab::VR||tab==Tab::Utilities||(tab==Tab::Search&&selected))
        &&list[selected].title!="Записей нет")card.emplace(list[selected]);
     return {};
@@ -812,6 +816,7 @@ S UiModel::actions()const{
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
  if(!exportId.empty())return exportId=="@update"?"Крест - подтвердить экспорт   Круг - отменить":
         "Крест - удалить файл PKG   Круг - отменить";
+ if(systemKeyboard)return "Ввод текста на системной клавиатуре PS4";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
     if(downloading&&!cardJob()&&(card->hasTorrent()||!card->id.empty()))
@@ -825,6 +830,8 @@ S UiModel::actions()const{
  }
  if(tab==Tab::Queue&&selected>=data.jobs.size()&&selected<queueSize())
     return downloading?"Квадрат - убрать из очереди   Круг - назад":"Крест - начать   Квадрат - убрать из очереди";
+ if(busy&&(tab==Tab::Games||tab==Tab::VR||tab==Tab::Utilities||tab==Tab::Search))
+    return "Крест - открыть   L2/R2 - страницы   Удержание - быстрее";
  if(busy)return "Влево - меню   L1/R1 - сменить раздел";
  if(logs)return "Крест - выбрать   Круг - назад";
  if(tab==Tab::Settings&&selected==2&&data.channel=="alpha")
@@ -832,9 +839,9 @@ S UiModel::actions()const{
  if(tab==Tab::Settings&&selected==4&&data.channel=="alpha")
     return data.alphaCache?"Крест - отключить   Квадрат - только подписанные":"Крест - вкл/выкл   Квадрат - включить кеш Alpha без подписи";
  switch(tab){
- case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - только с пакетом";
- case Tab::VR:return "Крест - открыть   Треугольник - шлем   Квадрат - фильтр загрузок   L2/R2 - листать";
- case Tab::Games:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - листать";
+ case Tab::Search:return "Крест - открыть   Треугольник - фильтры   Квадрат - с пакетом   L2/R2 - страницы";
+ case Tab::VR:return "Крест - открыть   Треугольник - шлем   Квадрат - фильтр загрузок   L2/R2 - страницы";
+ case Tab::Games:case Tab::Utilities:return "Крест - открыть   Квадрат - фильтр загрузок   L2/R2 - страницы";
  case Tab::Queue:
     if(selected<data.jobs.size()){
         const auto& job=data.jobs[selected];

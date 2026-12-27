@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "idle.hpp"
 #include "controller.hpp"
+#include "keyboard.hpp"
 #include "endpoints.hpp"
 #include "native_http.hpp"
 #include "diagnostics.hpp"
@@ -140,6 +141,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-control-limit","peer-oversize","piece-written",
             "peer-retry-wait","peer-retry-stop","peer-retry",
             "piece-begin","piece-resume","piece-verified","piece-io-error","piece-synced-mib",
+            "ime-open","ime-fallback","ime-done","ime-cancel",
             "waiting-load","waiting-saved","waiting-next","waiting-skipped","waiting-save-error",
             "pkg-checked-mib","pkg-rename","fetch-memory","fetch-preserved",
             "transfer-sdl","transfer-part-kib","transfer-draws",
@@ -240,7 +242,10 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     auto* services=json_object_new_array();
     json_object_object_add(doc.get(),"services",services);
     if(log)log->event("diag-services");
-    for(const auto& service:platform::services(device.pad,device.sdlPad,device.video)) {
+    json_object_object_add(doc.get(),"ime_opened",json_object_new_int64(device.imeOpened));
+    json_object_object_add(doc.get(),"ime_accepted",json_object_new_int64(device.imeAccepted));
+    json_object_object_add(doc.get(),"ime_error",json_object_new_int(device.imeError));
+    for(const auto& service:platform::services(device.pad,device.sdlPad,device.video,device.imeOpened&&!device.imeError)) {
         auto* j=json_object_new_object();
         field(j,"id",service.name);field(j,"backend",platform::label(service.backend));
         field(j,"implementation",service.implementation);field(j,"reason",service.reason);
@@ -370,6 +375,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
             int read(int,OrbisPadData& state){
                 state.connected=connected;
                 state.buttons=ORBIS_PAD_BUTTON_CROSS;
+                state.analogButtons.r2=200;
                 state.leftStick.x=state.leftStick.y=128;
                 return readResult;
             }
@@ -382,7 +388,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         step("pad-sleep");
         {
             platform::PadSession<Samples&> pad(sample);
-            expect(pad.read(keys,t)&&keys[4]);
+            expect(pad.read(keys,t)&&keys[4]&&keys[9]&&!keys[8]);
             sample.connected=false;
             expect(!pad.read(keys,t+1)&&!keys[4]&&!pad.fallbackAllowed());
             sample.connected=true;
@@ -413,7 +419,20 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         expect(!edges.pressed(4,false,1100)&&edges.pressed(4,true,1200)&&!edges.pressed(4,true,1201));
         expect(!edges.pressed(2,true,2000)&&!edges.pressed(2,false,2100)&&edges.pressed(2,true,2200));
         expect(!edges.pressed(2,true,2589)&&edges.pressed(2,true,2590));
-        r.status="PASS";r.detail="Модель порта и кнопок. Физический ввод показан в Контроллер";
+        edges.reset();
+        expect(edges.pressed(9,true,t)&&!edges.pressed(9,true,t+319)&&edges.pressed(9,true,t+320));
+        expect(edges.pressed(9,true,t+1500)&&edges.pressed(9,true,t+1565));
+        UiModel games({},"12.00");games.tab=Tab::Games;
+        std::vector<Row> rows(16,Row("Игра"));
+        games.input(Input::PageDown,&rows);expect(games.selected==7);
+        games.input(Input::PageDown,&rows);expect(games.selected==14);
+        games.input(Input::PageDown,&rows);expect(games.selected==15);
+        games.input(Input::PageUp,&rows);expect(games.selected==8);
+        platform::Keyboard text;
+        std::string original="Поиск Ёж 42 🎮",decoded;
+        text.prefill(original);
+        expect(text.decode(decoded)&&original==decoded);
+        r.status="PASS";r.detail="Модель порта, кнопки, страницы и кодировка текста. Физический ввод проверяется отдельно";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

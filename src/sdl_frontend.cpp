@@ -15,6 +15,7 @@
 #include "updater.hpp"
 #include "platform.hpp"
 #include "controller.hpp"
+#include "keyboard.hpp"
 #include "text.hpp"
 #include <SDL.h>
 #include <array>
@@ -107,6 +108,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     text(r,369,429,"/data/pkg/Dementre-Store-PS4-"+offer.tag+".pkg",2,827);
     rect(r,367,480,828,59,90,232,204);
     text(r,387,502,"Квадрат  Сохранить PKG       Круг  Отмена",2,790,8,35,48);
+ }else if(m.systemKeyboard){
+    text(r,350,185,"Системная клавиатура PS4",2,820,128,222,211);
  }else if(m.keyboard){
     text(r,341,167,(m.editingRepo?m.repository:m.query)+"_",2,850);
     for(size_t i=0;i<50;++i){
@@ -154,13 +157,17 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
             text(r,662,122,"Осталось скачать  "+std::to_string(mib)+" МиБ",2,372,128,222,211);
         }
     }
+    const bool pages=!m.filters&&(m.tab==Tab::Games||m.tab==Tab::VR||m.tab==Tab::Utilities||m.tab==Tab::Search);
+    if(pages&&rows.size()>7)text(r,722,122,"Стр. "+std::to_string(m.selected/7+1)+" / "+
+        std::to_string((rows.size()+6)/7),2,304,128,222,211);
     if(!rows.empty())text(r,1050,122,std::to_string(m.selected+1)+" / "+std::to_string(rows.size()),2,172,152,188,225);
     if(rows.empty())text(r,346,180,"Записей пока нет",2,820);
     size_t first=rows.size()>7?std::min(rows.size()-7,m.selected>3?m.selected-3:0):0;
+    if(pages)first=(m.selected/7)*7;
     if(rows.size()>7){
         rect(r,1220,160,6,374,27,45,68);
         int height=std::max(16,int(374*7/rows.size()));
-        rect(r,1220,160+int(first*(374-height)/(rows.size()-7)),6,height,90,232,204);
+        rect(r,1220,160+int(std::min(first,rows.size()-7)*(374-height)/(rows.size()-7)),6,height,90,232,204);
     }
     for(size_t i=first;i<rows.size()&&i<first+7;++i){
         int y=160+int(i-first)*54;
@@ -433,6 +440,7 @@ int main(int argc,char** argv){try{
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
  QueueNotice notice;
+ platform::Keyboard ime;
  platform::Worker<int> listWriter;
  bool automaticDownload=false;
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
@@ -486,6 +494,7 @@ int main(int argc,char** argv){try{
         Device device{nativeActive,s.pad!=nullptr,true,native.error,screen.width,screen.height,screen.renderWidth,screen.renderHeight};
         device.padReturns=padReturns;
         device.padInputs=padInputs;
+        device.imeOpened=ime.opened;device.imeAccepted=ime.accepted;device.imeError=ime.error;
         work.start([root=m.root,args,device,&transfer,&probe,&log,&notice](bool sce,int code) mutable {
             log.event(sce?"worker-sce":"worker-fallback",code);
             device.nativeWorker=sce;
@@ -737,9 +746,27 @@ int main(int argc,char** argv){try{
     input[11]=button(SDL_CONTROLLER_BUTTON_BACK);
     for(size_t i=0;i<buttons.size();++i)input[i]|=button(buttons[i]);
   }
-  if(resetInput)edges.reset(input);
+  // IME owns buttons until the dialog terminates. Suppress the closing
+  // Cross/Circle until release, even if the user holds it for another frame.
+  const bool imeFrame=ime.active();
+  if(imeFrame){
+    auto& value=m.editingRepo?m.repository:m.query;
+    auto state=ime.poll(value);
+    if(state!=platform::Keyboard::State::Running){
+        m.systemKeyboard=false;dirty=repaint=true;
+        if(state==platform::Keyboard::State::Failed){
+            log.event("ime-fallback",ime.error);
+            m.status="Системная клавиатура недоступна. Ввод в магазине";
+        }else{
+            const bool accepted=state==platform::Keyboard::State::Accepted;
+            log.event(accepted?"ime-done":"ime-cancel");
+            if(auto action=m.input(accepted?Input::Options:Input::Back))start(*action);
+        }
+    }
+  }
+  if(resetInput||imeFrame)edges.reset(input);
   const Uint8* k=SDL_GetKeyboardState(nullptr);
-  for(unsigned i=0;i<keys.size();++i){
+  for(unsigned i=0;!imeFrame&&i<keys.size();++i){
     bool down=k[keys[i]]||input[i];
     if(edges.pressed(i,down,now)&&!close_requested){
         if(awaitPadInput&&input[i]){
@@ -764,7 +791,13 @@ int main(int argc,char** argv){try{
         if(m.tab!=section||(!card&&!m.card&&i!=2&&i!=3&&i!=8&&i!=9&&!a))dirty=true;
         if(m.menu)log.detail("menu",int(*m.menu));
         if(card!=bool(m.card))log.event(m.card?"card-open":"card-close",int(m.selected));
-        if(!keyboard&&m.keyboard&&!m.editingRepo)log.event("search-open");
+        if(!keyboard&&m.keyboard){
+            if(!m.editingRepo)log.event("search-open");
+            int rc=ime.open(m.editingRepo?m.repository:m.query,m.editingRepo,m.editingCrawl);
+            m.systemKeyboard=ime.active();
+            log.event(rc?"ime-fallback":"ime-open",rc);
+            if(rc)m.status="Системная клавиатура недоступна. Ввод в магазине";
+        }
         if(filters!=m.filters)log.detail("filter",m.filters);
         if(m.card&&card){
             if(i<2||i>=12)log.detail("variant",int(m.card->choice+1));

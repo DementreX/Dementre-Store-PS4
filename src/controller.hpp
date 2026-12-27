@@ -12,7 +12,7 @@ namespace dementre::platform {
 using Buttons=std::array<bool,14>;
 class Edges {
     Buttons held{},untilRelease{};
-    std::array<uint32_t,14> next{};
+    std::array<uint32_t,14> next{},since{};
 public:
     // Never replay Cross, Square or held navigation on a new input source.
     // Release each control independently, so a held stick cannot lock the UI.
@@ -26,7 +26,11 @@ public:
         }
         const bool repeat=key==2||key==3||key==8||key==9;
         bool fire=down&&(!held[key]||(repeat&&static_cast<int32_t>(now-next[key])>=0));
-        if(fire)next[key]=now+(held[key]?95:390);
+        if(fire){
+            if(!held[key])since[key]=now;
+            const bool trigger=key==8||key==9;
+            next[key]=now+(trigger?(!held[key]?320u:now-since[key]>=1400u?65u:125u):(held[key]?95u:390u));
+        }
         held[key]=down;
         return fire;
     }
@@ -128,6 +132,7 @@ public:
             ORBIS_PAD_BUTTON_TRIANGLE,ORBIS_PAD_BUTTON_CIRCLE,ORBIS_PAD_BUTTON_L2,ORBIS_PAD_BUTTON_R2,
             ORBIS_PAD_BUTTON_OPTIONS,ORBIS_PAD_BUTTON_TOUCH_PAD,ORBIS_PAD_BUTTON_L1,ORBIS_PAD_BUTTON_R1};
         for(size_t i=0;i<keys.size();++i)keys[i]=(state.buttons&bits[i])!=0;
+        keys[8]|=state.analogButtons.l2>=128;keys[9]|=state.analogButtons.r2>=128;
         keys[0]|=state.leftStick.x<55;keys[1]|=state.leftStick.x>201;
         keys[2]|=state.leftStick.y<55;keys[3]|=state.leftStick.y>201;
         return true;

@@ -57,7 +57,7 @@ struct NativeError : std::runtime_error {
 };
 std::string nativeMetadata(const std::string& url,size_t limit,const Checkpoint& step={},
                            const std::atomic<bool>* cancel=nullptr,const HttpTrace& trace={});
-std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
+std::vector<Service> services(bool pad, bool sdlPad, bool renderer, bool ime=false);
 namespace storage {
 void directory(const fs::path& path);
 bool exists(const fs::path& path);

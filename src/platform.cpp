@@ -159,7 +159,7 @@ EntropyResult peerEntropy(uint8_t* out,size_t length,const Checkpoint& step){
     return result;
 }
 #endif
-std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
+std::vector<Service> services(bool pad, bool sdlPad, bool renderer, bool ime) {
     using B=Backend;
 #ifdef DEMENTRE_ORBIS
     const auto os=B::Native;
@@ -176,7 +176,7 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer) {
         {"controller",pad?B::Native:sdlPad?B::Fallback:B::Unavailable,pad?"ScePad":sdlPad?"SDL2":"",pad?"":"Нет активного ScePad"},
         {"graphics",renderer?B::Fallback:B::Unavailable,"SDL2","Вывод через SDL"},
         {"audio",B::Unavailable,"","Звук интерфейса отключён"},
-        {"keyboard",B::Fallback,"UI","Системный диалог не проверен"},
+        {"keyboard",ime?B::Native:B::Fallback,ime?"SceImeDialog":"UI",ime?"":"Нет успешно открытого системного диалога в сеансе"},
         {"dialog",B::Fallback,"UI","Системный диалог не проверен"},
         {"installer",B::Unavailable,"","Установка через AppInstUtil не проверена"},
         {"background_download",B::Fallback,"worker","Только в открытом магазине"},

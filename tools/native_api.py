@@ -18,7 +18,7 @@ checks = {
     "GnmDriver": "sceGnmSubmitCommandBuffers",
     "AudioOut": "sceAudioOutInit sceAudioOutOpen",
     "Ime": "sceImeOpen",
-    "ImeDialog": "sceImeDialogInit sceImeDialogGetResult",
+    "ImeDialog": "sceImeDialogInit sceImeDialogGetStatus sceImeDialogGetResult sceImeDialogTerm sceImeDialogAbort",
     "MsgDialog": "sceMsgDialogOpen",
     "CommonDialog": "sceCommonDialogInitialize",
     "AppInstUtil": "sceAppInstUtilInitialize sceAppInstUtilAppInstallPkg sceAppInstUtilAppExists",
