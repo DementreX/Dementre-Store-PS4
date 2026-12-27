@@ -1,6 +1,7 @@
 #pragma once
 #include "torrent_choice.hpp"
 #include "store.hpp"
+#include "waiting.hpp"
 #include "diagnostics.hpp"
 #include <array>
 #include <optional>
@@ -43,6 +44,12 @@ struct UiModel {
  bool holdSchedule=false;
  bool editingCrawl=false,editingRepo=false,confirmRestore=false;
  Snapshot data;
+ WaitingList waiting;
+ bool downloading=false,waitingChanged=false,advance=false;
+ size_t queueSize()const{return data.jobs.size()+waiting.size();}
+ void accepted(const std::string& id);
+ void completed(const std::string& id,bool success);
+ std::optional<Command> nextWaiting();
  std::vector<ReportRow> report;
  std::filesystem::path root;
  explicit UiModel(std::filesystem::path path,std::string fw):firmware(std::move(fw)),root(std::move(path)){}

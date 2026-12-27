@@ -122,7 +122,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
-            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-recovery","queue-packages","queue-cleanup",
+            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-recovery","queue-waiting","queue-packages","queue-cleanup",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "http_headers","http_default","http-limit","http-template-rc","http-result","http-size",
             "http-hop","http-oversize","http-fallback","http-curl-hop",
@@ -140,6 +140,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "peer-control-limit","peer-oversize","piece-written",
             "peer-retry-wait","peer-retry-stop","peer-retry",
             "piece-begin","piece-resume","piece-verified","piece-io-error","piece-synced-mib",
+            "waiting-load","waiting-saved","waiting-next","waiting-skipped","waiting-save-error",
             "pkg-checked-mib","pkg-rename","fetch-memory","fetch-preserved",
             "transfer-sdl","transfer-part-kib","transfer-draws",
             "peer_retry","retry-clock","retry-pause","retry-permanent","retry-ms",
@@ -548,8 +549,36 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
     run("queue_launch","Запуск загрузки из карточки","FALLBACK",[&](auto& r){
 #ifdef DEMENTRE_ORBIS
         checkQueueLaunch(directory,step,log);
+        UiModel list({},"12.00");
+        list.busy=list.downloading=true;
+        list.data.jobs.push_back({"A","Alpha","downloading","","https"});
+        list.data.games.push_back({"B","Bravo","1.00","","https",123,"","UTILITY"});
+        list.data.discovered.resize(1);
+        auto& next=list.data.discovered[0];
+        next.title="Charlie";next.category="GAME";
+        next.choices={{"first","abc","1"},{"second","def","2"}};
+        auto expect=[](bool b){if(!b)throw std::runtime_error("Ошибка последовательной очереди");};
+        list.open(Tab::Utilities);
+        list.input(Input::Confirm);
+        expect(!list.input(Input::Confirm)&&list.waiting.size()==1&&!list.nextWaiting());
+        list.open(Tab::Games);
+        list.input(Input::Confirm);list.input(Input::Next);
+        expect(!list.input(Input::Confirm)&&list.waiting.size()==2);
+        auto restored=restoreWaiting({list.waiting[0].key(),list.waiting[1].key()},list.data);
+        expect(restored.size()==2&&restored[1].url=="second");
+        list.data.jobs[0].state="paused";list.busy=false;
+        list.completed("A",true);expect(!list.nextWaiting());
+        list.downloading=true;list.data.jobs[0].state="verified";
+        list.completed("A",true);expect(list.nextWaiting()==Command{"enqueue","B","12.00"}&&!list.nextWaiting());
+        list.data.jobs.push_back({"B","Bravo","verified","","https"});
+        list.accepted("B");list.downloading=true;list.completed("B",true);
+        expect(list.nextWaiting()==Command{"torrent-pkg","def","second"});
+        list.selected=0;
+        expect(!list.input(Input::Secondary)&&!list.input(Input::Back)&&list.exportId.empty());
+        list.data.jobs[0].inPkg=true;
+        expect(!list.input(Input::Secondary)&&list.input(Input::Confirm)==Command{"pkg-delete","A","pkg"});
         r.status="PASS";
-        r.detail="Пауза, проверка частей, перенос и удаление PKG без сети";
+        r.detail="Очередь по порядку, пауза, проверка частей, перенос и удаление PKG";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

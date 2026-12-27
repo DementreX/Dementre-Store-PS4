@@ -162,9 +162,34 @@ std::optional<size_t> UiModel::cardJob()const{
     S id=(!card->id.empty()&&(url.empty()||url==card->primaryUrl))?card->id:"bt-"+card->digest;
     for(size_t i=0;i<data.jobs.size();++i)
         if(data.jobs[i].id==id||(!url.empty()&&data.jobs[i].sourceUrl==url))return i;
+    for(size_t i=0;i<waiting.size();++i){
+        auto& w=waiting[i];
+        if((!w.id.empty()&&w.id==id)||(!url.empty()&&w.url==url)||
+           (!w.digest.empty()&&w.digest==card->digest))return data.jobs.size()+i;
+    }
     return {};
 }
+void UiModel::accepted(const S& id){
+    auto job=std::find_if(data.jobs.begin(),data.jobs.end(),[&](const Job& j){return j.id==id;});
+    if(job==data.jobs.end())return;
+    auto end=std::remove_if(waiting.begin(),waiting.end(),[&](const Waiting& w){return w.matches(*job);});
+    if(end!=waiting.end()){waiting.erase(end,waiting.end());waitingChanged=true;}
+}
+void UiModel::completed(const S& id,bool success){
+    // Completion of other commands, a retry, an explicit stop or a pause
+    // must never start another transfer.
+    advance=downloading&&success&&!waiting.empty()&&std::any_of(data.jobs.begin(),data.jobs.end(),
+        [&](const Job& j){return j.id==id&&j.state=="verified";});
+    downloading=false;
+}
+std::optional<Command> UiModel::nextWaiting(){
+    if(!advance||busy||exit)return {};
+    advance=false;
+    if(waiting.empty())return {};
+    return waiting.front().command(firmware);
+}
 std::optional<uint64_t> UiModel::queueRemaining(std::string_view active,uint64_t received)const{
+    if(!waiting.empty())return {}; // The selected torrent size may still be unknown.
     uint64_t remaining=0;
     for(const auto& job:data.jobs){
         if(job.state=="verified")continue;
@@ -207,7 +232,7 @@ std::vector<Row> UiModel::rows() const {
           "Нужен шлем  "+std::to_string(required)+"   Шлем по желанию  "+std::to_string(optional)},
          {"Утилиты","PKG с GitHub  "+std::to_string(tools),"Файлы, сохранения, звук и сеть"},
          {"Поиск по всем записям","Карточек  "+std::to_string(data.games.size()+data.discovered.size()),"Включая записи без категории"},
-         {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
+         {"Загрузки",std::to_string(queueSize())+" в очереди"},
          {"Источники","Подключено пользователем  "+std::to_string(active),"Встроенный каталог доступен без сети"},
          {"Проверить обновления","Dementre Store  " DEMENTRE_VERSION,updateNotice.empty()?"GitHub Releases":updateNotice}};
     break;
@@ -316,6 +341,11 @@ std::vector<Row> UiModel::rows() const {
         S detail=x.state=="verified"?(x.inPkg?"PKG сохранён в /data/pkg":"Старая папка. Крест - повторить перенос"):
                  x.state=="paused"?"Крест - продолжить загрузку":"Крест - загрузить";
         out.emplace_back(x.title,info,x.error.empty()?detail:x.error,x.id);
+    }
+    for(size_t i=0;i<waiting.size();++i){
+        const auto& w=waiting[i];
+        out.emplace_back(w.title,"В очереди  "+std::to_string(i+1)+(w.id.empty()?"  BitTorrent":"  HTTPS"),
+            downloading?"После проверки предыдущего PKG. Квадрат - убрать":"Крест - начать   Квадрат - убрать");
     }
     break;
  case Tab::Installed:
@@ -452,7 +482,7 @@ void UiModel::finish(Result r,uint32_t now){
         nextUpdate=now+(r.ok?3600000u:r.apiWaitSeconds?1000u:300000u);
     }
     if(r.ok&&r.noUpdate){checkedChannel=data.channel;checkedMessage=r.message;checkedAt=now;}
-    busy=false;
+    busy=false;downloading=false;
     if(r.apiWaitSeconds){
         limitedAt=now;waitSeconds=r.apiWaitSeconds;lastWait=0;
         blockedStage=checkingCache?data.channel:"";
@@ -616,6 +646,23 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
         card->digest=card->choices[card->choice].digest;
         return {};
     }
+    if(busy&&downloading&&(k==Input::Confirm||(k==Input::Refresh&&card->directPkg()))){
+        if(auto job=cardJob()){open(Tab::Queue);selected=*job;return {};}
+        if(waiting.size()>=maxWaiting){status="Очередь заполнена";return {};}
+        Waiting w;
+        if(!card->id.empty()&&(!card->hasTorrent()||card->directPkg()||card->choices.empty())){
+            w.id=card->id;
+            if(card->hasTorrent()&&(!card->directPkg()||k==Input::Refresh))w.digest=card->digest;
+        }else if(!card->choices.empty()){
+            const auto& choice=card->choices[card->choice];
+            w.digest=choice.digest;w.url=choice.url;
+        }else {status="Нет ссылки для загрузки";return {};}
+        if(!validWaitingKey(w.key())){status="Слишком длинная ссылка";return {};}
+        w.title=card->title;
+        waiting.push_back(std::move(w));waitingChanged=true;
+        open(Tab::Queue);selected=queueSize()-1;
+        return {};
+    }
     if(!busy&&card->hasTorrent()&&k==Input::Secondary){
         if(!card->choices.empty())return Command{"torrent-file",card->digest,card->choices[card->choice].url};
         return Command{"torrent-file",card->digest};
@@ -655,6 +702,15 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
  if(k==Input::Up||k==Input::PageUp){auto jump=k==Input::Up?1u:7u;selected=selected>jump?selected-jump:0;return {};}
  if(k==Input::Down||k==Input::PageDown){if(!list.empty())selected=std::min(list.size()-1,selected+(k==Input::Down?1u:7u));return {};}
  if(selected>=list.size())return {};
+ if(tab==Tab::Queue&&selected>=data.jobs.size()){
+    const auto i=selected-data.jobs.size();
+    if(i>=waiting.size())return {};
+    if(k==Input::Secondary&&(!busy||downloading)){
+        waiting.erase(waiting.begin()+i);waitingChanged=true;
+        if(selected&&selected==queueSize())--selected;
+    }else if(k==Input::Confirm&&!busy)return waiting[i].command(firmware);
+    return {};
+ }
  if(busy){
     if(k==Input::Confirm&&(tab==Tab::Games||tab==Tab::VR||tab==Tab::Utilities||(tab==Tab::Search&&selected))
        &&list[selected].title!="Записей нет")card.emplace(list[selected]);
@@ -758,6 +814,8 @@ S UiModel::actions()const{
         "Крест - удалить файл PKG   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
+    if(downloading&&!cardJob()&&(card->hasTorrent()||!card->id.empty()))
+        return "Крест - добавить в очередь   Круг - назад";
     if(card->directPkg()&&!cardJob())return "Крест - PKG по HTTPS   Квадрат - сохранить .torrent   Треугольник - через .torrent";
     S action=cardJob()?"Крест - к загрузке":card->magnet()?"Крест - PKG   Квадрат - собрать .torrent":
         card->hasTorrent()?"Крест - PKG   Квадрат - сохранить .torrent":card->id.empty()?"Только описание":"Крест - скачать";
@@ -765,6 +823,8 @@ S UiModel::actions()const{
     if(card->pages()>1)action+="   Вверх/вниз - страницы";
     return action+"   Круг - назад";
  }
+ if(tab==Tab::Queue&&selected>=data.jobs.size()&&selected<queueSize())
+    return downloading?"Квадрат - убрать из очереди   Круг - назад":"Крест - начать   Квадрат - убрать из очереди";
  if(busy)return "Влево - меню   L1/R1 - сменить раздел";
  if(logs)return "Крест - выбрать   Круг - назад";
  if(tab==Tab::Settings&&selected==2&&data.channel=="alpha")

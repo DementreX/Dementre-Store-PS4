@@ -6,6 +6,7 @@
 #include "store.hpp"
 #include "updater.hpp"
 #include "utilities.hpp"
+#include "waiting.hpp"
 #include <sqlite3.h>
 #include <json-c/json.h>
 #include <curl/curl.h>
@@ -1219,7 +1220,9 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     const auto& jobs=*changes->jobs;
     auto it=std::find_if(jobs.begin(),jobs.end(),[&](const Job& job){return job.id==queued;});
     require(it!=jobs.end(),"Задание отсутствует в очереди");
-    const bool startable=it->state=="queued"||it->state=="paused"||it->state=="failed";
+    // A mirror can resolve to the same torrent as a manually paused job.
+    // Only a direct fetch action on its queue row may resume it.
+    const bool startable=it->state=="queued";
     progress->trace("queue-saved",int(jobs.size()));
     onQueued(queued,jobs);
     if(!startable)return {true,"Задание уже есть в очереди"};
@@ -1488,6 +1491,7 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
  if(rc)throw platform::NativeError("queue-fixture",rc);
  auto cleanup=[&]{
      // Never recurse, and never adopt a directory left over from another run.
+     sceKernelUnlink((root/"waiting.list").c_str());
      sceKernelUnlink(descriptor.c_str());
      sceKernelUnlink(partial.c_str());
      sceKernelUnlink(prefix.c_str());
@@ -1583,6 +1587,11 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
         mismatch=false;
         try{verifyTorrentPieces(partial,pkg);}catch(const std::runtime_error&){mismatch=true;}
         require(mismatch,"corrupt suffix");
+        step("queue-waiting");
+        const WaitingList plan={{"demo","","","Demo"},{"",digest,"https://example.invalid/a.torrent","A"}};
+        writeWaiting(root,plan);
+        auto keys=readWaiting(root);
+        require(keys.size()==2&&keys[0]==plan[0].key()&&keys[1]==plan[1].key(),"waiting list order");
         step("queue-packages");
         const S sample="\x7f" "CNTdemo";
         auto old=root/"packages"/"demo.pkg",final=root/"pkg"/"demo.pkg";

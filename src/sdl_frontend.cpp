@@ -77,7 +77,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  rect(r,46,23,42,42,90,232,204);
  text(r,59,34,"D",3,20,8,35,48);
  text(r,106,34,"DEMENTRE STORE",3,310);
- text(r,455,37,"Загрузки  "+std::to_string(m.data.jobs.size()),2,275,126,207,234);
+ text(r,455,37,"Загрузки  "+std::to_string(m.queueSize()),2,275,126,207,234);
  text(r,922,37,DEMENTRE_VERSION,2,300,149,174,207);
  rect(r,42,106,268,470,14,26,44);
  for(size_t i=0;i<sections.size();++i){
@@ -140,6 +140,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     rect(r,370,511,824,50,available?90:47,available?232:66,available?204:87);
     const char* label=!available?"Нет ссылки для загрузки":
         m.cardJob()?"Перейти к загрузке":
+        m.downloading?"Добавить в очередь":
         m.card->directPkg()?"Скачать PKG по HTTPS":
         m.card->magnet()?"Скачать PKG через magnet":
         m.card->hasTorrent()?"Скачать PKG из раздачи":"Скачать";
@@ -217,7 +218,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  text(r,50,609,padMissing?"Контроллер отключён. Нажмите PS и выберите свой профиль":
       cancelRequest?"Треугольник - отменить запрос   Круг - назад":
       canStop?"Треугольник - остановить синхронизацию   Круг - назад":
-      loading&&!m.menu?"В загрузках выберите активный файл. Крест - пауза   Квадрат - отмена":m.actions(),2,1180,151,192,238);
+      loading&&!m.menu&&!m.card&&m.tab==Tab::Queue&&m.selected<m.data.jobs.size()&&
+          m.data.jobs[m.selected].id==active?"Крест - пауза   Квадрат - отменить загрузку":m.actions(),2,1180,151,192,238);
  const auto phase=transfer.sync.load();
  if(m.busy&&phase!=SyncPhase::Idle){
     std::string label="Синхронизация  ";
@@ -414,6 +416,12 @@ int main(int argc,char** argv){try{
  log.event("db");
  try {m.replace(snapshot(root));}catch(const std::exception& e){m.status=e.what();log.error(e.what());log.event("failure",-1);}
  log.setLevel(m.data.prefs.logLevel);
+ try{
+    auto keys=readWaiting(root);
+    m.waiting=restoreWaiting(keys,m.data);
+    log.event("waiting-load",int(m.waiting.size()));
+    if(keys.size()!=m.waiting.size())log.event("waiting-skipped",int(keys.size()-m.waiting.size()));
+ }catch(const std::exception& e){m.status=e.what();log.error(e.what());}
  log.event("cards",int(m.data.discovered.size()));
  log.event("queue-size",int(m.data.jobs.size()));
  log.event("sources",int(m.data.sources.size()));
@@ -425,6 +433,8 @@ int main(int argc,char** argv){try{
  bool posterPending=false;
  std::atomic<const char*> probe{nullptr};
  QueueNotice notice;
+ platform::Worker<int> listWriter;
+ bool automaticDownload=false;
  platform::Worker<Work> work;platform::Edges edges;Uint32 next_scan=0;bool close_requested=false;unsigned frames=0;
  bool hadPad=nativeActive,awaitPadInput=false;
  unsigned padReturns=0,padInputs=0;
@@ -441,9 +451,11 @@ int main(int argc,char** argv){try{
  unsigned draws=0;
  bool repaint=true,updateOperation=false;
  Uint32 lastDraw=0;
- auto start=[&](const Command& args){
+ auto start=[&](const Command& args,bool automatic=false){
     if(m.busy)return;
     try{
+        automaticDownload=automatic;
+        m.downloading=args[0]=="fetch";
         started=lastSample=SDL_GetTicks();
         lastProgress=started-250;
         lastTransfer.reset();
@@ -544,8 +556,11 @@ int main(int argc,char** argv){try{
   if(queueFrame){
     active=std::move(notice.id);
     m.data.jobs=std::move(notice.jobs);
-    m.open(Tab::Queue);
-    for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==active)m.selected=i;
+    m.downloading=true;
+    m.accepted(active);
+    if(!automaticDownload)m.open(Tab::Queue);
+    if(m.tab==Tab::Queue&&!m.menu)
+        for(size_t i=0;i<m.data.jobs.size();++i)if(m.data.jobs[i].id==active)m.selected=i;
     m.status="Подготовка загрузки PKG";
     dirty=true;
   }
@@ -578,8 +593,33 @@ int main(int argc,char** argv){try{
             m.updateNotice=w.result.message;
             if(m.tab==Tab::Settings||m.tab==Tab::Home)dirty=true;
         }
+        m.completed(active,w.result.ok&&w.result.message=="Completed"&&!transfer.pause&&!transfer.cancel);
         log.event("finish",w.result.ok?0:-1);m.finish(std::move(w.result),SDL_GetTicks());
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
+  }
+  if(listWriter.ready()){
+    try{log.event("waiting-saved",listWriter.get());}
+    catch(const std::exception& e){
+        log.event("waiting-save-error",-1);log.error(e.what());
+        m.status="Не удалось сохранить очередь на диск";repaint=true;
+    }
+  }
+  if(m.waitingChanged&&!listWriter.valid()){
+    m.waitingChanged=false;
+    try{
+        listWriter.start([root,entries=m.waiting](bool,int){
+            writeWaiting(root,entries);
+            return int(entries.size());
+        });
+    }catch(const std::exception& e){
+        log.error(e.what());m.status="Не удалось записать очередь";repaint=true;
+    }
+  }
+  if(!close_requested&&!smoke){
+    if(auto next=m.nextWaiting()){
+        log.event("waiting-next",int(m.waiting.size()));
+        start(*next,true);
+    }
   }
   if(close_requested&&m.busy){
     if(!active.empty()||transfer.request==RequestPhase::QueueSave)transfer.pause=true;
@@ -732,6 +772,7 @@ int main(int argc,char** argv){try{
         }
         if(m.tab!=section)log.event("section",int(m.tab));
         else if(!keyboard&&!m.keyboard)log.event("focus",int(m.selected));
+        if(m.waitingChanged)dirty=true;
         if(a)start(*a);
         break;
     }
@@ -785,6 +826,10 @@ int main(int argc,char** argv){try{
  }
  log.event("quit");
  if(work.valid())work.wait();
+ try{
+    if(listWriter.valid())log.event("waiting-saved",listWriter.get());
+    if(m.waitingChanged)writeWaiting(root,m.waiting);
+ }catch(const std::exception& e){log.event("waiting-save-error",-1);log.error(e.what());}
  if(diskProbe.valid())diskProbe.wait();
  log.event("shutdown");
  return 0;
