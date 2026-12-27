@@ -1,5 +1,23 @@
 # Подготовка к 1.0.0
 
+## Alpha 38 · DMTR00700 · 01.37
+
+[Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.38) · [Коммит 368b395](https://github.com/DementreX/Dementre-Store-PS4/commit/368b395ce1c904885443006b4220bd35e64bb4dc) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52063849768) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52063730378)
+
+**BUILD ONLY. На PS4 NOT TESTED.** Впервые опубликованы все четыре файла по [новой схеме подписи](AUTO-UPDATE.md). На старых Preview требуется однократная ручная установка. Дальше магазин может автоматически проверить и перенести подписанный PKG в /data/pkg. Фактическая установка требует закрытия приложения и подтверждения в GoldHEN.
+
+| Файл GitHub Releases | SHA-256 |
+| --- | --- |
+| [Dementre-Store-PS4.pkg](https://github.com/DementreX/Dementre-Store-PS4/releases/download/v0.7.0-alpha.38/Dementre-Store-PS4.pkg), 95 485 952 байта | `079901a63da07815a854632693b36ac7dd0516732bfd9ef6e98e85a4320031b6` |
+| [SHA256SUMS](audit/updates/v0.7.0-alpha.38/SHA256SUMS) | `8c19c07f5a163df2e5844af179d8bf45012a1d3a7a44dd1bb107648908237bd5` |
+| [Манифест](audit/updates/v0.7.0-alpha.38/dementre-update.json) | `7bf0148e801485294dadf2e83fa3988dd42521990130b1025276984fe7f03649` |
+| [Подпись и свидетельство](audit/updates/v0.7.0-alpha.38/dementre-update.sig) | `a8c2513c5746f067d22fa3f0504c7d0abb197714dca851a827c770d24cfba422` |
+
+- Подпись Ed25519, подпись ECDSA сервиса Sigstore, сертификат задачи orbis-probe.yml, привязка к тегу и коммиту и ответ RFC 3161 проверены повторно по файлам из публичного выпуска. Журнал Rekor проверен cosign в Actions. Хранение постоянного ключа в GitHub не требуется.
+- Манифесты ветки, тега и выпуска идентичны. В локальной кросс-сборке SHA-256 PKG `6ad3e0054d757fad23be639a7a6bfa1e9dcdd9d1930584ee4b6eb9042868ce61`. Локальный SELF отличается от GitHub при одинаковой раскладке сегментов. Побайтовая воспроизводимость между средами не подтверждена.
+- Проверен повторно скачанный публичный PKG. PkgTool.Core выдал 28 положительных проверок. В извлечённом eboot.bin найдены три закреплённых сертификата, хеш HTTPS CA, версия и SHA коммита. Хеш SELF совпал с [отчётом сборки тега](audit/alpha38-layout.json). SFO, каталог, 32 базы обложек, ресурсы homebrew, значок и прежний публичный ключ сверены с исходными данными. Состав [208 системных импортов](audit/alpha38-store-imports.json) совпал с Alpha 37.
+- Для подтверждения на устройстве остаются [проверки подписи на Orbis, перехода на следующую версию и установки](PS4-TESTING.md). [Готовность](audit/alpha38-readiness.json) и [отдельная диагностическая сборка](audit/alpha38-inventory-layout.json) не удостоверяют работу на консоли.
+
 ## Alpha 37 · DMTR00700 · 01.36
 
 [Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.37) · [Коммит 260c016](https://github.com/DementreX/Dementre-Store-PS4/commit/260c0160f37ba46e1d0cd3190c296f18101fe626) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52060771950) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52060771901)
