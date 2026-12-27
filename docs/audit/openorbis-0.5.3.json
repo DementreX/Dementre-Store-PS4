@@ -456,9 +456,21 @@
         "export_stub": true,
         "declaration": "int32_t sceImeDialogInit(const OrbisImeDialogSetting *param, OrbisImeSettingsExtended* paramExtended);"
       },
+      "sceImeDialogGetStatus": {
+        "export_stub": true,
+        "declaration": "OrbisDialogStatus sceImeDialogGetStatus();"
+      },
       "sceImeDialogGetResult": {
         "export_stub": true,
         "declaration": "int32_t sceImeDialogGetResult(OrbisDialogResult *result);"
+      },
+      "sceImeDialogTerm": {
+        "export_stub": true,
+        "declaration": "int32_t sceImeDialogTerm();"
+      },
+      "sceImeDialogAbort": {
+        "export_stub": true,
+        "declaration": "void sceImeDialogAbort();"
       }
     },
     "build": "BUILD ONLY",

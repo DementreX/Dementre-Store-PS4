@@ -1,5 +1,17 @@
 # Подготовка к 1.0.0
 
+## Alpha 37 · DMTR00700 · 01.36
+
+[Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.37) · [Коммит 260c016](https://github.com/DementreX/Dementre-Store-PS4/commit/260c0160f37ba46e1d0cd3190c296f18101fe626) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52060771950) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/52060771901)
+
+**BUILD ONLY.** Добавлены вызов [SceImeDialog и чтение триггеров ScePad](NATIVE-API.md), [последовательная очередь](TORRENT.md), [перенос и удаление PKG](PKG-MANAGER.md), пять [утилит из GitHub Releases](SOURCES.md). Список утилит закреплён в версии приложения. PSPx и PSXCore использованы для поиска проектов. На консоли доступ к этим сайтам для загрузки утилит не нужен. FPKGi доступен только для чтения описания.
+
+Опубликованный файл весит 95 420 416 байт. SHA-256 `30c1c30cb258eac674acb6bcb29a480d679a005aa6e57793f6c4af883b96c268` совпал с GitHub Releases, SHA256SUMS и [черновиком манифеста](audit/updates/v0.7.0-alpha.37/dementre-update.json) обоих запусков Actions. Локальная кросс-сборка отличается побайтово. Для проверки выпуска повторно скачан именно опубликованный пакет. Подписывающий ключ Ed25519 недоступен задаче публикации. Установка Preview вручную.
+
+PkgTool.Core не сообщил об ошибках контейнера. В извлечённых файлах проверены SFO, идентификатор коммита, [структура SELF](audit/alpha37-layout.json), ключ обновлений, каталог, 32 базы обложек и пять адресов релизов. [208 обязательных импортов](audit/alpha37-store-imports.json) совпадают с Alpha 36. Пять функций необязательного диалога проверены по [заголовкам и экспортам SDK](audit/openorbis-0.5.3.json). При запуске клавиатуры функции определяются динамически. В журнале фиксируется результат открытия, подтверждения или отказа.
+
+[Физическая проверка](PS4-TESTING.md) ожидается на всех шести конфигурациях. [Статус 1.0.0](audit/alpha37-readiness.json) — BLOCKED. Применение миграции к пользовательским загрузкам, снятие блокировки ввода после IME и автоматический переход к следующему PKG на PS4 ещё не подтверждены.
+
 ## Alpha 36 · DMTR00700 · 01.35
 
 [Выпуск](https://github.com/DementreX/Dementre-Store-PS4/releases/tag/v0.7.0-alpha.36) · [Коммит dbec75e](https://github.com/DementreX/Dementre-Store-PS4/commit/dbec75e9b62c6e5208b52ef5da32ec088398c4dc) · [Сборка тега](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51993633396) · [Сборка ветки](https://github.com/DementreX/Dementre-Store-PS4/actions/runs/51993633377)
