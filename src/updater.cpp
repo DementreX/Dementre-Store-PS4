@@ -219,19 +219,19 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  }
  auto tmp=dir/(m.tag+".partial");
  safe_directory(tmp);
- const auto p=tmp/filename,meta=tmp/"dementre-update.json",proof=tmp/"dementre-update.sig";
+ const auto p=tmp/filename,meta=tmp/"dementre-update.json",sigPath=tmp/"dementre-update.sig";
  uint64_t offset=0;
  // Only resume bytes bound to the exact authenticated manifest. Never use
  // the unsigned Preview cache as a prefix for a signed update.
  if(!missing(p)){
-    if(!missing(meta)&&!missing(proof)&&read(meta,65536)==manifest&&read(proof,dementre::proof::limit)==sig)
+    if(!missing(meta)&&!missing(sigPath)&&read(meta,65536)==manifest&&read(sigPath,proof::limit)==sig)
         offset=platform::storage::size(p);
     if(!offset||offset>m.size){discardPart(p);offset=0;}
  }
  if(auto space=platform::storage::space(tmp))need(*space>=m.size-offset,"Недостаточно места для обновления");
  if(!offset){
     platform::storage::replace(meta,manifest);
-    platform::storage::replace(proof,sig);
+    platform::storage::replace(sigPath,sig);
  }else transfer.trace("update-resume",int(offset>>20));
  transfer.checkCancel();
  auto result=dementre::download(url,p,m.size,offset,transfer);
@@ -241,7 +241,7 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  try{validate_file(p,m,&transfer);}
  catch(...){transfer.checkCancel();discardPart(p);throw;}
  transfer.phase(RequestPhase::Commit,"update-save");
- need(read(meta,65536)==manifest&&read(proof,dementre::proof::limit)==sig,"Staged metadata mismatch");
+ need(read(meta,65536)==manifest&&read(sigPath,proof::limit)==sig,"Staged metadata mismatch");
  platform::storage::publishNew(tmp,final);
 }
 }
@@ -416,23 +416,21 @@ Result savePreview(const fs::path& root,const PreviewOffer& offer,Transfer& tran
 }
 #ifdef DEMENTRE_ORBIS
 void checkReleaseHeaders(const platform::Checkpoint& step,const platform::HttpTrace& trace){
-    // Same path as manual saving, including the GitHub CDN. This published
-    // reference never depends on which version is newest or the REST quota.
-    const S expected="44ad3cccb4a6010f5c45344412df23b65496012c4c7fc6889e26f461518e4fd8  Dementre-Store-PS4.pkg\n";
-    const S url=S(releases)+"v0.7.0-alpha.27/SHA256SUMS";
-    step("probe-sums");
-    const auto bytes=get(url,256,true,nullptr,true,step,trace);
-    step("probe-compare");
-    need(bytes==expected,"SHA256SUMS");
-    // Check an actual public release without staging it or changing the
-    // anti-rollback floor. This works even after the signing cert expires.
+    // A fixed public release also exercises verification after the short
+    // signing certificate has expired. Never touch staging or the floor.
     const S tag="v0.7.0-alpha.38";
     const auto base=S(releases)+tag+"/";
+    step("probe-sums");
+    const auto sums=get(base+"SHA256SUMS",256,true,nullptr,true,step,trace);
     step("probe-manifest");
     const auto json=get(base+"dementre-update.json",65536,true,nullptr,true,step,trace);
     const auto sig=get(base+"dementre-update.sig",proof::limit,true,nullptr,true,step,trace);
     step("probe-signature");
     proof::verify(tag,json,sig);
+    step("probe-compare");
+    auto meta=parse(json);
+    need("v"+str(meta.get(),"version")==tag&&str(meta.get(),"filename")==filename&&
+         sums==str(meta.get(),"sha256")+"  "+filename+"\n","SHA256SUMS");
     auto rejected=[&](const S& t,const S& bytes,const S& envelope){
         try{proof::verify(t,bytes,envelope);}
         catch(const std::runtime_error&){return true;}

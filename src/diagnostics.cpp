@@ -797,7 +797,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif
     });
-    run("update_key","Ключ обновления","FALLBACK",[&](auto& r){
+    run("update_key","Ключ автономной проверки","FALLBACK",[&](auto& r){
         const auto key=update_key(root);
         if(!io::exists(key)){r.status="BLOCKED";r.detail="Ключ отсутствует";return;}
         auto pem=io::read(key,16384);

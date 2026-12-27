@@ -11,32 +11,11 @@ concurrency:
   group: orbis-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  signing-evidence:
-    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/heads/development/orbis-first'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check signing availability without publishing a release
-        run: |
-          mkdir evidence
-          printf '{"build":"%s"}\n' "$GITHUB_SHA" > evidence/dementre-update.json
-          bash tools/sign_github_update.sh evidence
-      - uses: actions/upload-artifact@v4
-        with:
-          name: branch-evidence-${{ github.sha }}
-          path: evidence/dementre-update.*
-          if-no-files-found: error
   target:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Repository validation
         run: |
           git rev-parse HEAD | tee COMMIT
@@ -72,7 +51,7 @@ jobs:
           python3 tools/sign_update.py --prepare-only --version "$(cat build-orbis-probe/store/version.txt)" \
             --min-fw 12.00 --pkg build-orbis-probe/package/Dementre-Store-PS4.pkg \
             --out build-orbis-probe/unsigned
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-manifest-${{ github.sha }}
           path: build-orbis-probe/unsigned/dementre-update.json
@@ -100,7 +79,7 @@ jobs:
             find build-orbis-probe/{xml,data,net,webp}/deps/lib -type f -name '*.a' -exec sha256sum {} + || true
             find build-orbis-probe/{xml,data,net,webp}/deps/lib -type f -name '*.a' -printf '%s %p\n' || true
           } > build-info.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: orbis-build-report-${{ github.sha }}
@@ -126,21 +105,21 @@ jobs:
             build-orbis-probe/package/*.txt
             build-orbis-probe/package/*.gp4
             build-orbis-probe/package/*.sfo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ps4-preview-NOT-TESTED-${{ github.sha }}
           if-no-files-found: error
           path: |
             build-orbis-probe/package/Dementre-Store-PS4.pkg
             build-orbis-probe/package/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: inventory-probe-NOT-TESTED-${{ github.sha }}
           if-no-files-found: error
           path: |
             build-orbis-probe/inventory-package/Dementre-Inventory-Test.pkg
             build-orbis-probe/inventory-package/SHA256SUMS
-  preview:
+  sign:
     needs: target
     # Stable builds only produce artifacts pending physical PS4 validation.
     if: >-
@@ -149,17 +128,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ps4-preview-NOT-TESTED-${{ github.sha }}
           path: pkg
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: unsigned-manifest-${{ github.sha }}
           path: manifest
@@ -171,28 +151,41 @@ jobs:
           python3 tools/sign_update.py --prepare-only --version "${GITHUB_REF_NAME#v}" \
             --min-fw 12.00 --pkg pkg/Dementre-Store-PS4.pkg --out rebuilt
           cmp manifest/dementre-update.json rebuilt/dementre-update.json
-          test -s docs/PREVIEW-NOTES.md
-          cp docs/PREVIEW-NOTES.md pkg/notes.md
-      - name: Sign release metadata when a trusted key is provisioned
-        env:
-          UPDATE_KEY: ${{ secrets.DEMENTRE_UPDATE_PRIVATE_KEY }}
+      - name: Sign exact release metadata with GitHub OIDC and Ed25519
+        run: bash tools/sign_github_update.sh rebuilt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-update-${{ github.sha }}
+          path: rebuilt/dementre-update.*
+          if-no-files-found: error
+  preview:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ps4-preview-NOT-TESTED-${{ github.sha }}
+          path: pkg
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-update-${{ github.sha }}
+          path: pkg
+      - name: Require signatures compatible with the Orbis trust anchors
         run: |
           set -euo pipefail
-          if [[ -z "$UPDATE_KEY" ]]; then
-            echo "::notice::No release key. Publishing a manual Preview only."
-            printf '\nВыпуск без подписи Ed25519. Установка вручную.\n' >> pkg/notes.md
-            exit 0
+          if ! /usr/bin/python3 -c 'import cryptography'; then
+            sudo apt-get update
+            sudo apt-get install -y python3-cryptography
           fi
-          umask 077
-          key="$(mktemp "$RUNNER_TEMP/update-key.XXXXXXXX")"
-          trap 'rm -f -- "$key"' EXIT
-          printf '%s\n' "$UPDATE_KEY" > "$key"
-          unset UPDATE_KEY
-          openssl pkeyutl -sign -inkey "$key" -passin pass: -rawin -in rebuilt/dementre-update.json -out pkg/dementre-update.sig
-          test "$(wc -c < pkg/dementre-update.sig)" -eq 64
-          openssl pkeyutl -verify -pubin -inkey ps4/update-trust.pem -rawin -in rebuilt/dementre-update.json -sigfile pkg/dementre-update.sig
-          cp rebuilt/dementre-update.json pkg/
-          printf '\nМанифест обновления подписан Ed25519. Установка вручную.\n' >> pkg/notes.md
+          /usr/bin/python3 tools/verify_github_update.py pkg "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
+          test -s docs/PREVIEW-NOTES.md
+          cp docs/PREVIEW-NOTES.md pkg/notes.md
       - name: Publish and verify the prerelease and all update assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,10 +193,7 @@ jobs:
           set -euo pipefail
           cd pkg
           test "$(sha256sum Dementre-Store-PS4.pkg)" = "$(cat SHA256SUMS)"
-          files=(Dementre-Store-PS4.pkg SHA256SUMS)
-          if [[ -f dementre-update.json ]]; then
-            files+=(dementre-update.json dementre-update.sig)
-          fi
+          files=(Dementre-Store-PS4.pkg SHA256SUMS dementre-update.json dementre-update.sig)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "Dementre Store PS4 ${GITHUB_REF_NAME#v} · Preview" --notes-file notes.md "${files[@]}"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
@@ -212,9 +202,7 @@ jobs:
           release = json.loads(pathlib.Path("release.json").read_text())
           if release["draft"] or not release["prerelease"] or release["tag_name"] != os.environ["GITHUB_REF_NAME"]:
               raise SystemExit("Incorrect release channel")
-          files = ["Dementre-Store-PS4.pkg", "SHA256SUMS"]
-          if pathlib.Path("dementre-update.json").exists():
-              files.extend(["dementre-update.json", "dementre-update.sig"])
+          files = ["Dementre-Store-PS4.pkg", "SHA256SUMS", "dementre-update.json", "dementre-update.sig"]
           expected = {p:"sha256:"+hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in files}
           remote = {a["name"]:a["digest"] for a in release["assets"] if a["state"] == "uploaded"}
           if len(release["assets"]) != len(files) or remote != expected:

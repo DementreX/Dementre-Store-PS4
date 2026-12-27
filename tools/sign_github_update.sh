@@ -3,7 +3,7 @@
 # authorize a tag: the exact workflow/ref is part of the Fulcio certificate.
 set -euo pipefail
 umask 077
-[[ "$GITHUB_REPOSITORY" == DementreX/Dementre-Store-PS4 && "$GITHUB_EVENT_NAME" == push ]]
+[[ "$GITHUB_REPOSITORY" == DementreX/Dementre-Store-PS4 && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]
 identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/orbis-probe.yml@$GITHUB_REF"
 work=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
