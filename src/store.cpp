@@ -5,6 +5,7 @@
 #include "site_parser.hpp"
 #include "store.hpp"
 #include "updater.hpp"
+#include "utilities.hpp"
 #include <sqlite3.h>
 #include <json-c/json.h>
 #include <curl/curl.h>
@@ -206,9 +207,23 @@ static bool packageId(const S& id){
         id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==S::npos&&
         id.rfind("Dementre-Store-PS4",0)!=0;
 }
+static void checkUtility(const Item& x,const dementre::UtilityRelease& u){
+ require(x.kind=="https"&&x.uri==u.url&&x.sha==u.sha&&x.size==u.size&&x.version==u.version&&
+         dementre::platform::http::isReleaseFile(x.uri),"Пакет не совпадает с релизом разработчика");
+}
 static void checkBuiltin(DB& d,const fs::path& root,const Item& x,const fs::path& path){
  St job(d,"SELECT catalog_origin FROM items WHERE id=?");job.set(1,x.id);
  require(job.step(),"Нет записи пакета");
+ if(auto u=dementre::utilityRelease(x.id)){
+    require(job.str(0)=="utility","Конфликт ID утилиты");
+    checkUtility(x,*u);
+    io::Reader in(path,uint64_t(x.size));
+    char header[100]{};
+    in.read(header,sizeof(header));
+    require(S(header+71,9)==x.id,"Не совпадает ID утилиты");
+    return;
+ }
+ require(job.str(0)!="utility","Неизвестный выпуск утилиты");
  if(job.str(0)!="builtin")return;
  const auto& id=x.id;
  require(id=="JZEP01994"||id=="PSYD00001"||id=="OTYR00001","Нет разрешения на экспорт");
@@ -318,6 +333,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  if(progress)progress->phase(dementre::RequestPhase::Preparing,"fetch-item");
  auto x=get(d,id);
  require(packageId(x.id),"invalid id");
+ if(auto u=dementre::utilityRelease(id))checkUtility(x,*u);
  bool resume=false;
  {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
   resume=s.str(0)=="paused"&&(x.kind=="descriptor"||x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
@@ -1225,9 +1241,33 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
  return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
+static void seedUtilities(DB& d){
+ const auto changes=sqlite3_total_changes(d.p);
+ d.exec("BEGIN IMMEDIATE");
+ try{
+    for(auto& u:utilities){
+        // 0.00 is the existing internal unknown value. Hide it on the card.
+        St q(d,"INSERT INTO items(id,title,version,fw,license,kind,uri,sha,size,catalog_origin) "
+               "VALUES(?,?,?,'0.00',?,'https',?,?,?,'utility') ON CONFLICT(id) DO UPDATE SET "
+               "title=excluded.title,version=excluded.version,license=excluded.license,kind='https',"
+               "uri=excluded.uri,sha=excluded.sha,size=excluded.size "
+               "WHERE items.catalog_origin='utility' AND (items.sha<>excluded.sha OR items.uri<>excluded.uri "
+               "OR items.size<>excluded.size OR items.version<>excluded.version) AND "
+               "NOT EXISTS(SELECT 1 FROM queue WHERE queue.id=excluded.id)");
+        q.set(1,u.id);q.set(2,u.title);q.set(3,u.version);q.set(4,u.license);
+        q.set(5,u.url);q.set(6,u.sha);q.set(7,u.size);q.step();
+    }
+    d.exec("INSERT OR IGNORE INTO discovered(source,item_key,title,description,cover,title_id,version,fw,category,developer,license) "
+           "VALUES('PSPx','115846','FPKGi','Менеджер пакетов PS4. Загрузка версии 1.10.0 отключена. "
+           "При проверке PKG не совпали две внутренние контрольные суммы.','','PKGI13337','1.10.0','','UTILITY','ItsJokerZz','GPL-2.0');"
+           "COMMIT");
+ }catch(...){d.exec("ROLLBACK");throw;}
+ if(changes!=sqlite3_total_changes(d.p))d.save();
+}
 Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progress) {
  try {
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
+    seedUtilities(d);
     S seed;
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}
     // Same bundled index. Preserve a potentially newer synchronized snapshot.
@@ -1330,6 +1370,13 @@ static Snapshot readCatalog(DB& d,const fs::path& root,Transfer* progress){
  Snapshot v;v.projectDigest=knownProjectDigest(d);v.inventory=readInventory(root);v.prefs=preferences(d);v.channel=update_channel(root);v.autoCheck=io::exists(root/"updates.enabled");v.autoDownload=io::exists(root/"updates.auto-download");
  v.alphaCache=alpha_cache_enabled(root);
  {St s(d,"SELECT items.id,title,version,fw,kind,size,license,catalog_origin,g.description,g.digest,g.torrent FROM items LEFT JOIN game_details g ON items.id=g.id AND catalog_origin='builtin' WHERE catalog_origin<>'descriptor' ORDER BY title,items.id");while(s.step()){
+    if(s.str(7)=="utility"){
+        if(auto u=utilityRelease(s.str(0))){
+            v.games.push_back({s.str(0),s.str(1),s.str(2),"",s.str(4),s.num(5),s.str(6),"UTILITY",
+                               u->developer,S(u->description)+"  GitHub Releases. Совместимость с прошивкой не проверена.","",""});
+            continue;
+        }
+    }
     bool builtin=s.str(7)=="builtin";
     v.games.push_back({s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.num(5),s.str(6),builtin?"GAME":"UNKNOWN",builtin?"NichlasEk":"",s.str(8),s.str(9),s.str(10)});
  }}

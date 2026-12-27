@@ -187,8 +187,9 @@ std::vector<Row> UiModel::rows() const {
  switch(tab){
  case Tab::Home:{
     auto active=std::count_if(data.sources.begin(),data.sources.end(),[](auto& x){return x.enabled;});
-    size_t games=0,torrents=0,vrGames=0,vrChoices=0,required=0,optional=0;
+    size_t tools=0,games=0,torrents=0,vrGames=0,vrChoices=0,required=0,optional=0;
     for(const auto& item:data.games){
+        tools+=item.category=="UTILITY";
         games+=section(Tab::Games,item.category,"");
         vrGames+=section(Tab::VR,item.category,"");
     }
@@ -204,7 +205,7 @@ std::vector<Row> UiModel::rows() const {
     out={{"Игры PlayStation 4","Карточек  "+std::to_string(games)+"   Раздач  "+std::to_string(torrents),"Открыть список игр"},
          {"Игры PS VR","Карточек  "+std::to_string(vrGames)+"   Раздач  "+std::to_string(vrChoices),
           "Нужен шлем  "+std::to_string(required)+"   Шлем по желанию  "+std::to_string(optional)},
-         {"Утилиты","Приложения и инструменты"},
+         {"Утилиты","PKG с GitHub  "+std::to_string(tools),"Файлы, сохранения, звук и сеть"},
          {"Поиск по всем записям","Карточек  "+std::to_string(data.games.size()+data.discovered.size()),"Включая записи без категории"},
          {"Загрузки",std::to_string(data.jobs.size())+" в очереди"},
          {"Источники","Подключено пользователем  "+std::to_string(active),"Встроенный каталог доступен без сети"},
@@ -240,7 +241,7 @@ std::vector<Row> UiModel::rows() const {
     for(auto& x:data.games) {
         size_t row=next++;
         if(!accept(x.category,"",x.firmware,"Пакеты",""))continue;
-        S info=meta(x.id,x.version,x.firmware);
+        S info=(x.category=="UTILITY"?"GitHub  ":"")+meta(x.id,x.version,x.firmware);
         S desc=category(x.category,"");
         desc+="  "+x.developer+"  "+x.license;
 

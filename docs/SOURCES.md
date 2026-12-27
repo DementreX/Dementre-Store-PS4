@@ -1,5 +1,21 @@
 # Источники и права
 
+## Alpha 37 · Утилиты PS4
+
+[Раздел 448 PSPx](https://www.pspx.ru/forum/forumdisplay.php?f=448) и [PSXCore](https://t.me/psxcore) используются для поиска проектов. Сверены темы [Apollo](https://www.pspx.ru/forum/showthread.php?t=112523) и [FPKGi](https://www.pspx.ru/forum/showthread.php?t=115846), публикации [Apollo](https://t.me/psxcore/2994) и [ezRemote](https://t.me/psxcore/2986). Автоматический сбор форума и канала в магазине отключён. Встроенный каталог доступен без аккаунта.
+
+| Проект и выпуск разработчика | ID из PARAM.SFO | Байт | Лицензия проекта |
+|---|---|---:|---|
+| [Apollo Save Tool 2.5.0](https://github.com/bucanero/apollo-ps4/releases/tag/v2.5.0) | APOL00004 | 23 330 816 | GPL-3.0 |
+| [BTAudio4 3.1.0](https://github.com/alexutzusoft/btaudio4/releases/tag/v3.1.0) | BTAD00001 | 6 619 136 | MIT |
+| [ezRemote Client 2.16](https://github.com/cy33hc/ps4-ezremote-client/releases/tag/2.16) | RMTC00001 | 64 290 816 | GPL-2.0 |
+| [PS4 Download Manager 0.16.60](https://github.com/kelvinries/PS4-Download-Manager/releases/tag/v0.16.60) | BREW00084 | 13 697 024 | GPL-3.0 |
+| [SysDVR Client PS4 1.2.0](https://github.com/ayka-667/SysDVRClient-PS4/releases/tag/v1.2.0) | SDVR00001 | 6 619 136 | GPL-2.0 |
+
+В пяти оригинальных PKG совпали SHA-256 из GitHub Releases, идентификаторы в заголовках и SFO. PkgTool.Core pkg_validate не сообщил об ошибках. У [FPKGi 1.10.0](https://github.com/ItsJokerZz/FPKGi/releases/tag/v1.10.0) совпал SHA-256, но валидатор сообщил об ошибках Content Digest и Major Param Digest. Оставлена только справочная карточка.
+
+Пакеты не перепубликуются и не включаются в магазин. Прямые HTTPS-ссылки на выпуски и контрольные суммы закреплены в [src/utilities.hpp](../src/utilities.hpp). Версии взяты по тегам. Загрузка на консоли, совместимость и запуск на 12.00/12.02 — NOT TESTED. Лицензии указаны по данным проектов на GitHub.
+
 ## Alpha 30 · Получение вариантов раздач
 
 За основу взят каталог Alpha 29. Подготовка HTML выполняется при сборке снимка. PS4 получает его в PKG либо при синхронизации через «Источники → Индекс PS4 на GitHub». Для использования готового каталога отдельный сервер, ПК и ввод URL не нужны. Сохранённые веб-страницы и исходные изображения в репозиторий не входят.
@@ -64,7 +80,7 @@ python3 tools/build_covers.py --extend /tmp/dementre-originals /tmp/dementre-thu
 | rutracker.org, coop-gamers.ru | Туннель среды вернул 403 | BLOCKED |
 | nnmclub.to, pirategames.ru | Запрос robots.txt вернул 403 | BLOCKED |
 | rutor.info, all-tor.ru, love-games1.net, playtogames.net | robots.txt доступен, HTTP 200 | BLOCKED, нет подтверждённых условий |
-| PSPx | Точный домен не подтверждён | BLOCKED |
+| PSPx | www.pspx.ru, форум 448 | Справочные ссылки. Автоматический импорт BLOCKED до уточнения условий |
 | github.com | robots.txt 200, API и релизы семи проектов проверены по id, URL, размеру и SHA-256 | Чтение метаданных. Права на каждый файл проверяются отдельно |
 
 Для неподтверждённых кандидатов структура каталога, API, RSS, разрешение на автоматизированное получение и распространение файлов не установлены. robots.txt не является лицензией. Обход авторизации и защит не выполнялся.
