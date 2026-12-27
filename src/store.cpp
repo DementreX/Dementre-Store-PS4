@@ -1270,6 +1270,17 @@ static void seedUtilities(DB& d){
 Result bootstrap(const fs::path& root,const fs::path& resources,Transfer* progress) {
  try {
     io::directory(root);StoreLock lock(root);DB d(root/"store.db");migrate(d);
+    // Older builds represented "off" by absence. Apply the new default
+    // once, before the seed fast path, then respect later toggles forever.
+    const auto policy=root/"updates.policy-v2";
+    if(!io::exists(policy)){
+        const auto check=root/"updates.enabled",download=root/"updates.auto-download";
+        if(!io::exists(download)){
+            if(!io::exists(check))io::replace(check,"1\n");
+            io::replace(download,"1\n");
+        }
+        io::replace(policy,"1\n");
+    }
     seedUtilities(d);
     S seed;
     {St q(d,"SELECT value FROM app_settings WHERE key='seed'");if(q.step())seed=q.str(0);}

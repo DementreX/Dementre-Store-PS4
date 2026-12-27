@@ -5,6 +5,7 @@
 #include "release_get.hpp"
 #include "trust.hpp"
 #include "updater.hpp"
+#include "update_proof.hpp"
 #include "json_text.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
@@ -88,11 +89,16 @@ void signature(const fs::path& keyfile,const S& bytes,const S& sig){
  need(EVP_DigestVerify(ctx.get(),reinterpret_cast<const unsigned char*>(sig.data()),sig.size(),reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size())==1,"Update signature invalid");
 }
 struct PackageSpec{S tag,sha;uint64_t size;};
-PackageSpec verify(const fs::path& key,const S& tag,const S& firmware,const S& bytes,const S& sig){
- signature(key,bytes,sig);auto j=parse(bytes);
+enum class Purpose {Update,Local,CurrentCopy};
+PackageSpec verify(const fs::path& key,const S& tag,const S& firmware,const S& bytes,const S& sig,Purpose use=Purpose::Update){
+ const bool offline=use==Purpose::Local;
+ if(offline&&sig.size()==64)signature(key,bytes,sig);
+ else proof::verify(tag,bytes,sig);
+ auto j=parse(bytes);
  need(json_object_get_int64(field(j.get(),"schema",json_type_int))==1,"Unknown update schema");
  need(str(j.get(),"app")=="Dementre-Store-PS4"&&str(j.get(),"platform")=="ps4","Wrong update application or platform");
- need(!tag.empty()&&tag[0]=='v'&&version(tag)>version(installed()),"Update is not newer than installed version");
+ if(use==Purpose::CurrentCopy)need(tag=="v"+installed()&&channel(tag)=="alpha","Требуется текущая Alpha");
+ else need(!tag.empty()&&tag[0]=='v'&&version(tag)>version(installed()),"Update is not newer than installed version");
  need("v"+str(j.get(),"version")==tag,"Release and manifest version mismatch");
  json_object* declared=nullptr;
  if(json_object_object_get_ex(j.get(),"channel",&declared)||channel(tag)!="stable")
@@ -100,7 +106,7 @@ PackageSpec verify(const fs::path& key,const S& tag,const S& firmware,const S& b
  need(fw(firmware)>=fw(str(j.get(),"min_fw")),"Update firmware incompatible");
  need(str(j.get(),"filename")==filename,"Wrong update filename");
  json_object* id=nullptr;
- if(json_object_object_get_ex(j.get(),"content_id",&id))
+ if(!offline||json_object_object_get_ex(j.get(),"content_id",&id))
     need(str(j.get(),"content_id")==contentId,"Wrong update Content ID");
  auto hash=str(j.get(),"sha256");need(std::regex_match(hash,std::regex("[0-9a-f]{64}")),"Invalid update SHA-256");
  auto n=json_object_get_int64(field(j.get(),"size",json_type_int));need(n>=4096&&static_cast<uint64_t>(n)<=max_package,"Update size outside limits");
@@ -207,7 +213,7 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  if(!missing(final)){
     transfer.phase(RequestPhase::Hash,"update-hash");
     safe_directory(final);validate_file(final/filename,m,&transfer);
-    need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",64)==sig,"Staged metadata mismatch");
+    need(read(final/"dementre-update.json",65536)==manifest&&read(final/"dementre-update.sig",proof::limit)==sig,"Staged metadata mismatch");
     transfer.checkCancel();
     return;
  }
@@ -218,7 +224,7 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  // Only resume bytes bound to the exact authenticated manifest. Never use
  // the unsigned Preview cache as a prefix for a signed update.
  if(!missing(p)){
-    if(!missing(meta)&&!missing(proof)&&read(meta,65536)==manifest&&read(proof,64)==sig)
+    if(!missing(meta)&&!missing(proof)&&read(meta,65536)==manifest&&read(proof,dementre::proof::limit)==sig)
         offset=platform::storage::size(p);
     if(!offset||offset>m.size){discardPart(p);offset=0;}
  }
@@ -235,16 +241,16 @@ void stage(const fs::path& root,const PackageSpec& m,const S& url,const S& manif
  try{validate_file(p,m,&transfer);}
  catch(...){transfer.checkCancel();discardPart(p);throw;}
  transfer.phase(RequestPhase::Commit,"update-save");
- need(read(meta,65536)==manifest&&read(proof,64)==sig,"Staged metadata mismatch");
+ need(read(meta,65536)==manifest&&read(proof,dementre::proof::limit)==sig,"Staged metadata mismatch");
  platform::storage::publishNew(tmp,final);
 }
 }
 Result verify_local_update(const fs::path& root,const S& tag,const S& firmware,const fs::path& manifest,const fs::path& sig,const fs::path& package){
- try{auto m=verify(update_key(root),tag,firmware,read(manifest,65536),read(sig,64));if(!package.empty())validate_file(package,m);return {true,package.empty()?"Verified manifest for "+m.tag:"Verified package for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
+ try{auto m=verify(update_key(root),tag,firmware,read(manifest,65536),read(sig,proof::limit),Purpose::Local);if(!package.empty())validate_file(package,m);return {true,package.empty()?"Verified manifest for "+m.tag:"Verified package for "+m.tag};}catch(const std::exception& e){return {false,e.what()};}
 }
 std::string update_channel(const fs::path& root){
  auto path=root/"updates.channel";
- if(!platform::storage::exists(path))return "stable";
+ if(!platform::storage::exists(path))return channel(installed());
  auto value=read(path,12);need(value=="stable"||value=="beta"||value=="alpha","Неверный канал");
  return value;
 }
@@ -418,6 +424,23 @@ void checkReleaseHeaders(const platform::Checkpoint& step,const platform::HttpTr
     const auto bytes=get(url,256,true,nullptr,true,step,trace);
     step("probe-compare");
     need(bytes==expected,"SHA256SUMS");
+    // Check an actual public release without staging it or changing the
+    // anti-rollback floor. This works even after the signing cert expires.
+    const S tag="v0.7.0-alpha.38";
+    const auto base=S(releases)+tag+"/";
+    step("probe-manifest");
+    const auto json=get(base+"dementre-update.json",65536,true,nullptr,true,step,trace);
+    const auto sig=get(base+"dementre-update.sig",proof::limit,true,nullptr,true,step,trace);
+    step("probe-signature");
+    proof::verify(tag,json,sig);
+    auto rejected=[&](const S& t,const S& bytes,const S& envelope){
+        try{proof::verify(t,bytes,envelope);}
+        catch(const std::runtime_error&){return true;}
+        return false;
+    };
+    step("probe-tamper");
+    need(rejected(tag,json+" ",sig)&&rejected(tag+"0",json,sig)&&rejected(tag,json,sig.substr(0,64)),
+         "Нарушена проверка выпуска");
 }
 void checkPreviewPolicy(const platform::Checkpoint& step){
     step("preview-fixture");
@@ -458,6 +481,11 @@ void checkPreviewPolicy(const platform::Checkpoint& step){
     need(!select(feed(manifest)).preview&&!select(feed(sig)).preview,"Incomplete update");
     auto complete=select(feed(manifest+sig));
     need(!complete.preview&&complete.update==tag,"Signed route");
+    const auto signedCopy=selectReleases(feed(manifest+sig),"alpha",tag.substr(1),true);
+    need(signedCopy.update==tag&&!signedCopy.preview,"Signed copy route");
+    auto authenticated=*copy.preview;
+    authenticated.authenticated=true;
+    need(authenticated.identity()!=copy.preview->identity(),"Copy authorization");
     need(retryDiscovery(504)&&retryDiscovery(502)&&!retryDiscovery(403)&&!retryDiscovery(429),"Retry policy");
     step("preview-headers");
     using namespace platform::http;
@@ -492,7 +520,7 @@ Result export_update(const fs::path& root,const S& firmware){
     need(io::exists(dir),"Сначала скачайте обновление");safe_directory(dir);
     dir/=tag;need(io::exists(dir),"Нет проверенного обновления этой версии");safe_directory(dir);
     const auto manifest=read(dir/"dementre-update.json",65536);
-    auto m=verify(update_key(root),tag,firmware,manifest,read(dir/"dementre-update.sig",64));
+    auto m=verify(update_key(root),tag,firmware,manifest,read(dir/"dementre-update.sig",proof::limit));
     const auto src=dir/filename;
     validate_file(src,m);
     const auto dest=installerDirectory(root);
@@ -519,32 +547,49 @@ Result github_update(const fs::path& root,const S& firmware,UpdateAction action,
   const bool copy=action==UpdateAction::Copy||action==UpdateAction::SaveCopy;
   const bool approved=action==UpdateAction::SavePreview||action==UpdateAction::SaveCopy;
   if(progress)progress->phase(RequestPhase::Update,"update-start");
-  need(platform::storage::exists(update_key(root)),"Update trust key is not provisioned");
   fw(firmware);
   auto selected=update_channel(root);
   auto highest=root/"updates.highest";
-  auto checked=root/"updates.checked";
+  auto checked=root/"updates.github.checked";
   auto stageChecked=[&](const PackageSpec& m,const S& manifest,const S& sig){
       Transfer local;
       auto& transfer=progress?*progress:local;
+      if(action==UpdateAction::AutoStage){
+          const auto target=installerDirectory(root)/("Dementre-Store-PS4-"+m.tag+".pkg");
+          if(!missing(target)){
+              transfer.phase(RequestPhase::Hash,"update-hash");
+              validate_file(target,m,&transfer);
+              return Result{true,m.tag+" уже в /data/pkg. Закройте магазин для установки"};
+          }
+      }
       transfer.phase(RequestPhase::Package,"stage-update");
       stage(root,m,S(releases)+m.tag+"/"+filename,manifest,sig,transfer);
+      if(action==UpdateAction::AutoStage){
+          transfer.checkCancel();
+          transfer.phase(RequestPhase::Commit,"update-export");
+          return export_update(root,firmware);
+      }
       return Result{true,"Пакет проверен "+m.tag+". Выберите передачу в /data/pkg"};
   };
   if(action==UpdateAction::Stage&&!missing(highest)&&!missing(checked)){
       auto tag=read(highest,64);
-      auto bytes=read(checked,64+65536);
-      // The tag is also inside the signed manifest. A partial cache commit
-      // (power loss between replacements) falls back to release discovery.
-      if(channel(tag)==selected&&version(tag)>version(installed())&&bytes.size()>64){
-          auto sig=bytes.substr(0,64);
-          auto manifest=bytes.substr(64);
-          if(str(parse(manifest).get(),"version")==tag.substr(1)){
-              if(progress)progress->phase(RequestPhase::Signature,"verify-update");
-              auto m=verify(update_key(root),tag,firmware,manifest,sig);
-              return stageChecked(m,manifest,sig);
-          }
+      // A damaged or interrupted cache can only trigger fresh discovery.
+      // Keep binary signatures after the NUL delimiter, outside JSON.
+      std::optional<PackageSpec> cached;
+      S manifest,sig;
+      if(channel(tag)==selected&&version(tag)>version(installed())){
+          if(progress)progress->phase(RequestPhase::Signature,"verify-update");
+          try{
+              const auto bytes=read(checked,65536+1+proof::limit);
+              auto end=bytes.find('\0');
+              if(end<=65536){
+                  manifest=bytes.substr(0,end);
+                  sig=bytes.substr(end+1);
+                  cached=verify(update_key(root),tag,firmware,manifest,sig);
+              }
+          }catch(const std::runtime_error&){if(progress)progress->trace("update-cache-invalid");}
       }
+      if(cached)return stageChecked(*cached,manifest,sig);
   }
   ReleaseSelection found;
   if(progress)progress->phase(RequestPhase::Releases,"release-list");
@@ -577,13 +622,14 @@ Result github_update(const fs::path& root,const S& firmware,UpdateAction action,
   if(progress){progress->checkCancel();progress->trace("update-found",tag.empty()?0:1);}
   const auto floor=missing(highest)?S{}:read(highest,64);
   const bool eligible=canOffer(found,selected,floor);
-  if(approved){
+  const bool signedCopy=copy&&!tag.empty();
+  if(approved&&!signedCopy){
       need(eligible&&found.preview->identity()==approval,"Выпуск изменился. Проверьте обновления заново");
       need(fw(firmware)>=1200,"Для Preview нужна прошивка от 12.00");
       Transfer local;
       return savePreview(root,*found.preview,progress?*progress:local,PreviewDestination::ConfirmedExport);
   }
-  if(copy)need(eligible,"Копия этой Alpha недоступна на GitHub");
+  if(copy)need(eligible||signedCopy,"Копия этой Alpha недоступна на GitHub");
   if(tag.empty()&&!found.manual.empty()&&(floor.empty()||version(found.manual)>version(floor))){
       if(progress)progress->trace("update-manual");
       if(!eligible)return {true,"GitHub "+found.manual+". Только ручная установка с сайта выпуска",{},true};
@@ -606,12 +652,20 @@ Result github_update(const fs::path& root,const S& firmware,UpdateAction action,
   if(progress)progress->phase(RequestPhase::Manifest,"manifest");
   auto base=S(releases)+tag+"/";
   auto manifest=get(base+"dementre-update.json",65536,true,progress);
-  auto sig=get(base+"dementre-update.sig",64,true,progress);
+  auto sig=get(base+"dementre-update.sig",proof::limit,true,progress);
   if(progress)progress->phase(RequestPhase::Signature,"verify-update");
-  auto m=verify(update_key(root),tag,firmware,manifest,sig);
+  auto m=verify(update_key(root),tag,firmware,manifest,sig,signedCopy?Purpose::CurrentCopy:Purpose::Update);
+  if(signedCopy){
+      // A copy must never advance the floor or consume a pending update.
+      PreviewOffer offer{tag,m.sha,m.size,true,true};
+      if(!approved)return {true,"Подтвердите копию текущей Alpha",{},false,0,offer};
+      need(offer.identity()==approval,"Выпуск изменился. Проверьте копию заново");
+      Transfer local;
+      return savePreview(root,offer,progress?*progress:local,PreviewDestination::ConfirmedExport);
+  }
   if(progress)progress->phase(RequestPhase::Commit,"update-save");
   platform::storage::replace(highest,tag);
-  platform::storage::replace(checked,sig+manifest);
+  platform::storage::replace(checked,manifest+'\0'+sig);
   auto metadata=parse(manifest);json_object* changes=nullptr;
   S notes;
   if(json_object_object_get_ex(metadata.get(),"changes",&changes))notes=" "+str(metadata.get(),"changes");

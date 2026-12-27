@@ -101,7 +101,8 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
     text(r,369,187,offer.copy?"Копия текущей Alpha":"Ручная загрузка Alpha",3,827);
     text(r,369,235,offer.tag+"    "+std::to_string(offer.size/1048576)+","+
          std::to_string(offer.size*10/1048576%10)+" МиБ    GitHub Releases",2,827,128,222,211);
-    text(r,369,280,"У выпуска нет подписи обновления Ed25519",2,827,255,203,115);
+    if(offer.authenticated)text(r,369,280,"Подписи GitHub и Ed25519 проверены",2,827,90,232,204);
+    else text(r,369,280,"У выпуска нет подписи обновления Ed25519",2,827,255,203,115);
     text(r,369,309,"SHA-256 проверяет целостность файла. Установка вручную",2,827,197,217,238);
     text(r,369,354,"SHA-256  "+offer.sha.substr(0,32),2,827,156,190,224);
     text(r,369,381,"         "+offer.sha.substr(32),2,827,156,190,224);

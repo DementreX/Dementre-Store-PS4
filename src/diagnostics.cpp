@@ -116,7 +116,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "preview-sums","preview-resume","preview-download","preview-hash","preview-save-file","preview-partial","preview-ready",
             "preview_policy","preview-fixture","preview-integrity","preview-boundary","preview-controls",
             "preview-schedule","preview-cached","update-resume","update-scheduled","update-alpha-cache",
-            "preview-headers","release_https","probe-sums","probe-compare",
+            "preview-headers","release_https","probe-sums","probe-compare","probe-manifest","probe-signature","probe-tamper","update-cache-invalid",
             "idle_policy","idle-clock","idle-schedule","idle-recover","idle-seconds","idle-draws","idle-sdl","idle-wake","auto-hold","auto-resume","space-idle-stop",
             "catalog-auto","index-probe","index-hit","index-miss","sync-probe",
             "index-hash","index-compare","index-unchanged","index-parse","index-rows","db-rollback",
@@ -804,7 +804,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         std::unique_ptr<BIO,decltype(&BIO_free)> bio(BIO_new_mem_buf(pem.data(),int(pem.size())),BIO_free);
         std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> pk(bio?PEM_read_bio_PUBKEY(bio.get(),nullptr,nullptr,nullptr):nullptr,EVP_PKEY_free);
         r.status=pk&&EVP_PKEY_base_id(pk.get())==EVP_PKEY_ED25519?"PASS":"FAIL";
-        r.detail="Формат Ed25519";
+        r.detail="Ed25519 для автономной проверки. Подпись GitHub проверяется в тесте файлов";
     });
     bool httpsOK=false,githubOK=false,releaseOK=false;
     run("release_https","Файлы GitHub Releases",os,[&](auto& r){
@@ -823,7 +823,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
         });
         releaseOK=r.backend=="NATIVE";
         r.status="PASS";
-        r.detail=releaseOK?"SceHttp  SHA256SUMS совпадает":"libcurl  SHA256SUMS совпадает";
+        r.detail=std::string(releaseOK?"SceHttp":"libcurl")+"  SHA256SUMS, Sigstore, Ed25519, отказ при подмене";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

@@ -29,8 +29,8 @@ struct Snapshot {Preferences prefs;Inventory inventory;std::vector<Game> games; 
 struct PreviewOffer {
     std::string tag,sha;
     uint64_t size=0;
-    bool copy=false;
-    std::string identity()const{return tag+"/"+sha+"/"+std::to_string(size);}
+    bool copy=false,authenticated=false;
+    std::string identity()const{return (authenticated?"signed/":"")+tag+"/"+sha+"/"+std::to_string(size);}
 };
 struct Result {
     bool ok=false;
