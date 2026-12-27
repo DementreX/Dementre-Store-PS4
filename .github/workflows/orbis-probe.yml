@@ -11,6 +11,27 @@ concurrency:
   group: orbis-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  signing-evidence:
+    if: github.repository == 'DementreX/Dementre-Store-PS4' && github.event_name == 'push' && github.ref == 'refs/heads/development/orbis-first'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check signing availability without publishing a release
+        run: |
+          mkdir evidence
+          printf '{"build":"%s"}\n' "$GITHUB_SHA" > evidence/dementre-update.json
+          bash tools/sign_github_update.sh evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: branch-evidence-${{ github.sha }}
+          path: evidence/dementre-update.*
+          if-no-files-found: error
   target:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
