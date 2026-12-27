@@ -258,6 +258,20 @@ void directory(const fs::path& p) {
     if(!fs::is_directory(fs::symlink_status(p))) error(p,ENOTDIR);
 #endif
 }
+FileIdentity identity(const fs::path& path){
+    File f(path,O_RDONLY);
+#ifdef DEMENTRE_ORBIS
+    OrbisKernelStat st{};
+    if(int rc=sceKernelFstat(f.fd,&st))error(path,rc);
+#else
+    struct stat st{};
+    if(::fstat(f.fd,&st))error(path,errno);
+#endif
+    auto when=st.st_mtim;
+    if(!S_ISREG(st.st_mode))error(path,EINVAL);
+    return {uint64_t(st.st_dev),uint64_t(st.st_ino),uint64_t(st.st_size),
+            int64_t(when.tv_sec),int64_t(when.tv_nsec)};
+}
 bool exists(const fs::path& p) {
 #ifdef DEMENTRE_ORBIS
     int fd=sceKernelOpen(p.c_str(),O_RDONLY|O_NOFOLLOW,0);

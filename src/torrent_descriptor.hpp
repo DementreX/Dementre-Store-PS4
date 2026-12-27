@@ -163,7 +163,8 @@ inline void checkPartialPiece(const std::filesystem::path& path,uint64_t done,
     }
 }
 inline void verifyTorrentPieces(const std::filesystem::path& path,const TorrentPackage& pkg,
-                               const std::function<void(uint64_t)>& progress={}){
+                               const std::function<void(uint64_t)>& progress={},
+                               const std::filesystem::path& fragments={}){
     platform::storage::Reader in(path,pkg.size);
     std::vector<char> buf(64*1024);
     std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
@@ -180,7 +181,7 @@ inline void verifyTorrentPieces(const std::filesystem::path& path,const TorrentP
     };
     auto edge=[&](const char* side,size_t n){
         if(!n)return;
-        auto file=path.parent_path()/(path.stem().string()+side);
+        auto file=(fragments.empty()?path.parent_path():fragments)/(path.stem().string()+side);
         platform::storage::Reader part(file,n);
         consume(part,n);
     };

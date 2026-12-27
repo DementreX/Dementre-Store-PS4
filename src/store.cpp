@@ -161,18 +161,63 @@ static void import_signed(DB& d,const fs::path& root,const fs::path& path,const 
 }
 static Item get(DB& d,const S& id){St s(d,"SELECT * FROM items WHERE id=?");s.set(1,id);require(s.step(),"unknown item");return {s.str(0),s.str(1),s.str(2),s.str(3),s.str(4),s.str(5),s.str(6),s.str(7),s.num(8)};}
 static void state(DB& d,const S& id,const S& status,const S& error=""){St s(d,"UPDATE queue SET state=?,error=? WHERE id=?");s.set(1,status);s.set(2,error);s.set(3,id);s.step();}
-static S sha256(const fs::path& p){std::ifstream f(p,std::ios::binary);require(bool(f),"cannot read package");auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA init");std::vector<char> b(65536);while(f.read(b.data(),b.size())||f.gcount()){require(EVP_DigestUpdate(ctx.get(),b.data(),static_cast<size_t>(f.gcount()))==1,"SHA update");}require(f.eof()&&!f.bad(),"read error");unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;require(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"SHA final");std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);return s.str();}
+static S sha256(const fs::path& path,uint64_t size,dementre::Transfer* progress){
+ io::Reader file(path,size);
+ auto ctx=std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+ require(ctx&&EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"SHA init");
+ std::vector<char> buf(65536);
+ for(uint64_t left=size;left;){
+    if(progress)progress->checkCancel();
+    auto n=std::min<uint64_t>(left,buf.size());
+    file.read(buf.data(),n);
+    require(EVP_DigestUpdate(ctx.get(),buf.data(),n)==1,"SHA update");
+    left-=n;
+    if(progress)progress->checkedBytes=size-left;
+ }
+ unsigned char out[EVP_MAX_MD_SIZE];unsigned n=0;
+ require(EVP_DigestFinal_ex(ctx.get(),out,&n)==1,"SHA final");
+ std::ostringstream s;for(unsigned i=0;i<n;++i)s<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(out[i]);
+ return s.str();
+}
 #ifdef DEMENTRE_TORRENT
 #include "torrent.hpp"
 #endif
-static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
- require(id=="JZEP01994"||id=="PSYD00001"||id=="OTYR00001","Нет разрешения на экспорт");
- St job(d,"SELECT state FROM queue JOIN items USING(id) WHERE id=? AND catalog_origin='builtin'");
- job.set(1,id);require(job.step()&&job.str(0)=="verified","Сначала проверьте файл");
+// A diagnostic root always receives a private destination. No torrent name,
+// URL or caller-provided filename can select a path in the installer folder.
+static fs::path packageDir(const fs::path& root){
 #ifdef DEMENTRE_ORBIS
- const fs::path app="/app0",dest="/data/pkg";
+ if(root=="/data/DementreStore/preview")return "/data/pkg";
+#endif
+ return root/"pkg";
+}
+struct PackagePaths {
+ fs::path dir,work,legacy;
+ explicit PackagePaths(const fs::path& root):dir(packageDir(root)),work(dir/".dementre"),legacy(root/"packages"){
+    io::directory(dir);io::directory(work);io::directory(legacy);
+ }
+ fs::path part(const S& id)const{
+    auto old=legacy/(id+".part");
+    return io::exists(old)?old:work/(id+".part");
+ }
+};
+static bool packageId(const S& id){
+ constexpr auto chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+ return !id.empty()&&id.size()<=80&&id.find_first_of(chars)==0&&
+        id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==S::npos&&
+        id.rfind("Dementre-Store-PS4",0)!=0;
+}
+static void checkBuiltin(DB& d,const fs::path& root,const Item& x,const fs::path& path){
+ St job(d,"SELECT catalog_origin FROM items WHERE id=?");job.set(1,x.id);
+ require(job.step(),"Нет записи пакета");
+ if(job.str(0)!="builtin")return;
+ const auto& id=x.id;
+ require(id=="JZEP01994"||id=="PSYD00001"||id=="OTYR00001","Нет разрешения на экспорт");
+#ifdef DEMENTRE_ORBIS
+ const fs::path app="/app0";
+ const auto& fw=dementre::platform::systemInfo().firmware;
 #else
- const fs::path app=root/"resources",dest=root/"pkg";
+ const fs::path app=root/"resources";
+ const auto& fw=x.fw;
 #endif
  auto data=verified_catalog(app,app/"homebrew.json",app/"homebrew.sig",true);
  std::unique_ptr<json_object,decltype(&json_object_put)> j(json_tokener_parse(data.c_str()),json_object_put);
@@ -184,26 +229,11 @@ static void export_package(DB& d,const fs::path& root,const S& id,const S& fw){
     if(x.id==id){item=x;break;}
  }
  require(item.id==id&&firmware(fw)>=firmware(item.fw),"Пакет несовместим");
- const auto src=root/"packages"/(id+".pkg"),target=dest/(id+".pkg");
- require(io::size(src)==uint64_t(item.size)&&sha256(src)==item.sha,"Файл изменился после загрузки");
- std::ifstream in(src,std::ios::binary);
+ require(item.size==x.size&&item.sha==x.sha,"Файл не совпадает с подписанным каталогом");
+ io::Reader in(path,uint64_t(x.size));
  char header[100]{};
  in.read(header,sizeof(header));
- require(in&&std::memcmp(header,"\x7f" "CNT",4)==0&&S(header+64,36).substr(7,9)==id,"Не совпадает идентификатор PKG");
- in.seekg(0);
- io::directory(dest);
- if(io::exists(target)){
-    require(io::size(target)==uint64_t(item.size)&&sha256(target)==item.sha,"В папке уже есть другой PKG");
-    return;
- }
- if(auto free=io::space(dest))require(*free>=uint64_t(item.size),"Недостаточно места");
- // Write a new file under our own root, then rename across directories on /data.
- auto tmp=root/"packages"/(id+".exporting");
- io::copyNew(src,tmp,uint64_t(item.size));
- try{
-    require(sha256(tmp)==item.sha&&!io::exists(target),"Копия не прошла проверку");
-    fs::rename(tmp,target);
- }catch(...){::unlink(tmp.c_str());throw;}
+ require(std::memcmp(header,"\x7f" "CNT",4)==0&&S(header+64,36).substr(7,9)==id,"Не совпадает идентификатор PKG");
 }
 
 static bool validDigest(const S& digest){
@@ -231,12 +261,13 @@ static dementre::TorrentPackage load_descriptor(const fs::path& root,const Item&
  require(result.size==uint64_t(x.size),"Размер раздачи изменился");
  return result;
 }
-static void verify_download(const fs::path& path,const Item& x,dementre::Transfer* progress=nullptr) {
+static void verify_download(const fs::path& root,const fs::path& path,const Item& x,dementre::Transfer* progress=nullptr) {
+ require(packageId(x.id)&&x.size>=4&&validDigest(x.sha),"Некорректная запись PKG");
  require(io::size(path)==static_cast<uint64_t>(x.size),"size mismatch");
+ if(progress){progress->checkedBytes=0;progress->total=uint64_t(x.size);progress->verifying=true;}
  if(x.kind=="descriptor"){
-    if(progress){progress->checkedBytes=0;progress->verifying=true;}
     uint64_t reported=0;
-    dementre::verifyTorrentPieces(path,load_descriptor(path.parent_path().parent_path(),x),[&](uint64_t bytes){
+    dementre::verifyTorrentPieces(path,load_descriptor(root,x),[&](uint64_t bytes){
         if(!progress)return;
         if(progress->pause||progress->cancel)throw dementre::TransferInterrupted("Проверка остановлена");
         progress->checkedBytes=bytes;
@@ -244,19 +275,49 @@ static void verify_download(const fs::path& path,const Item& x,dementre::Transfe
             progress->trace("pkg-checked-mib",int(bytes>>20));
             reported=bytes;
         }
-    });
+    },root/"packages");
  }
- else require(sha256(path)==x.sha,"SHA-256 mismatch");
+ else require(sha256(path,x.size,progress)==x.sha,"SHA-256 не совпадает");
  io::Reader f(path,uint64_t(x.size));
  char magic[4]{};
  f.read(magic,sizeof(magic));
  require(std::memcmp(magic,"\x7f" "CNT",4)==0,"not a PS4 PKG header");
 }
 
+// A matching filename in the shared folder is never an ownership record.
+static bool managedPackage(DB& d,const Item& x){
+ St q(d,"SELECT 1 FROM app_settings WHERE key=? AND value=?");
+ q.set(1,"pkg:"+x.id);q.set(2,x.sha);return q.step();
+}
+static void clearPackageMark(DB& d,const S& id){
+ St q(d,"DELETE FROM app_settings WHERE key=?");q.set(1,"pkg:"+id);q.step();
+}
+static void rememberPackage(DB& d,const Item& x){
+ St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)");
+ q.set(1,"pkg:"+x.id);q.set(2,x.sha);q.step();
+ St job(d,"INSERT INTO queue(id,state) VALUES(?,'verified') ON CONFLICT(id) DO UPDATE SET state='verified',error=''");
+ job.set(1,x.id);job.step();
+}
+static void publishPackage(DB& d,const fs::path& root,const PackagePaths& files,
+                           const fs::path& src,const Item& x,dementre::Transfer* progress){
+ const auto dst=files.dir/(x.id+".pkg");
+ require(!io::exists(dst),"Одноимённый файл в /data/pkg. Оба файла сохранены");
+ verify_download(root,src,x,progress);
+ checkBuiltin(d,root,x,src);
+ if(progress){progress->checkCancel();progress->trace("pkg-rename");}
+ // Persist the intent before rename. Even an old file whose queue entry
+ // was removed can be reconciled after a power loss between rename and save.
+ {St q(d,"INSERT OR REPLACE INTO app_settings(key,value) VALUES(?,?)");
+  q.set(1,"pkg:"+x.id);q.set(2,"moving:"+x.sha);q.step();}
+ d.save();
+ if(progress)progress->checkCancel();
+ io::publishNew(src,dst);
+ rememberPackage(d,x);
+}
 static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progress=nullptr){
  if(progress)progress->phase(dementre::RequestPhase::Preparing,"fetch-item");
  auto x=get(d,id);
- require(match(x.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
+ require(packageId(x.id),"invalid id");
  bool resume=false;
  {St s(d,"SELECT state FROM queue WHERE id=?");s.set(1,id);require(s.step(),"enqueue first");
   resume=s.str(0)=="paused"&&(x.kind=="descriptor"||x.kind=="https"||x.kind=="magnet"||x.kind=="torrent");
@@ -268,22 +329,28 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  }
  require(!progress||!progress->localOnly,"Передача отключена для локальной проверки");
  if(progress)progress->trace("fetch-path");
- auto dir=root/"packages";io::directory(dir);
- auto dst=dir/(x.id+".pkg");auto tmp=dir/(x.id+".part");
+ PackagePaths files(root);
+ const auto dst=files.dir/(x.id+".pkg"),old=files.legacy/(x.id+".pkg");
+ auto tmp=files.part(x.id);
+ if(io::exists(old)){
+    publishPackage(d,root,files,old,x,progress);return;
+ }
  if(io::exists(dst)){
-    // Removing a queue entry keeps its package. Reuse it only for identical bytes.
-    try{verify_download(dst,x);}
-    catch(const std::exception&){
-        state(d,id,"failed","Сохранённый PKG не совпадает. Файл оставлен без изменений");
-        throw std::runtime_error("Сохранённый PKG не совпадает. Файл оставлен без изменений");
-    }
+    require(managedPackage(d,x),"Имя PKG уже занято в /data/pkg. Файл сохранён без изменений");
+    verify_download(root,dst,x,progress);
+    checkBuiltin(d,root,x,dst);
     state(d,id,"verified");return;
+ }
+ if(resume&&tmp.parent_path()==files.legacy){
+    auto moved=files.work/tmp.filename();
+    io::publishNew(tmp,moved);
+    tmp=moved;
  }
  require(resume||!io::exists(tmp),"staging exists; recover or inspect manually");
  uint64_t offset=resume&&(x.kind=="https"||x.kind=="descriptor")&&io::exists(tmp)?io::size(tmp):0;
  require(offset<=static_cast<uint64_t>(x.size),"Invalid partial file");
  if(progress)progress->trace("fetch-space");
- auto free=io::space(dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
+ auto free=io::space(files.dir);if(free)require(*free>=static_cast<uint64_t>(x.size)-offset,"insufficient space");
  if(progress)progress->trace("resume-mib",int(offset>>20));
  if(progress)progress->checkCancel();
  state(d,id,"downloading");d.save();
@@ -301,13 +368,13 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
         dementre::Transfer local;auto& transfer=progress?*progress:local;
         dementre::DownloadResult result;
         if(catalogMagnet(x.uri)||dementre::platform::http::isCatalogReference(x.uri)||dementre::platform::http::isCatalogTorrent(x.uri))
-            result=dementre::downloadPeers(pkg,tmp,offset,transfer);
+            result=dementre::downloadPeers(pkg,tmp,offset,transfer,files.legacy);
         else if(!pkg.seed.empty())result=dementre::download(pkg.seed,tmp,x.size,offset,transfer);
         else{
 #ifdef DEMENTRE_TORRENT
             result=dementre::torrent_download((root/"torrents"/(x.sha+".torrent")).string(),false,tmp,x.size,transfer);
 #else
-            result=dementre::downloadPeers(pkg,tmp,offset,transfer);
+            result=dementre::downloadPeers(pkg,tmp,offset,transfer,files.legacy);
 #endif
         }
         if(result!=dementre::DownloadResult::Complete){
@@ -334,11 +401,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
     }
     if(progress)progress->trace("pkg-verify");
     state(d,id,"verifying");
-    verify_download(tmp,x,progress);
-    if(progress)progress->trace("pkg-rename");
-    fs::rename(tmp,dst);
-    state(d,id,"verified");
-    std::cout<<"Verified staging file: "<<dst<<"\nNot installed; PS4 installer backend is not implemented.\n";
+    publishPackage(d,root,files,tmp,x,progress);
  }catch(const dementre::TransferInterrupted& e){
     if(progress&&progress->verifying&&(progress->cancel||progress->pause)){
         if(progress->cancel){fs::remove(tmp);state(d,id,"queued");}
@@ -353,7 +416,7 @@ static void run(DB& d,const fs::path& root,const S& id,dementre::Transfer* progr
  }catch(const std::exception& e){
     // Keep an incomplete or unverified torrent isolated in staging.
     // Only the explicit discard action removes a partial download.
-    if(x.kind=="descriptor"){
+    if(x.kind=="descriptor"||(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)==uint64_t(x.size))){
         if(progress)progress->trace("fetch-preserved",-1);
         state(d,id,"paused",e.what());
         throw;
@@ -684,30 +747,91 @@ static void list_items(DB& d,const S& q){St s(d,"SELECT id,title,version,fw,kind
 static void enqueue(DB& d,const S& id,const S& fw){auto x=get(d,id);require(firmware(fw)>=firmware(x.fw),"firmware incompatible");St s(d,"INSERT INTO queue(id,state) VALUES(?,'queued')");s.set(1,x.id);s.step();}
 static void queue_list(DB& d){St s(d,"SELECT id,state,error FROM queue ORDER BY rowid");while(s.step())std::cout<<s.str(0)<<'\t'<<s.str(1)<<'\t'<<s.str(2)<<'\n';}
 static int fetch_all(DB& d,const fs::path& root){std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state='queued' ORDER BY rowid");while(s.step())ids.push_back(s.str(0));}int failures=0;for(auto& id:ids){try{run(d,root,id);}catch(const std::exception& e){++failures;std::cerr<<id<<": "<<e.what()<<'\n';}}return failures;}
-static void recover(DB& d,const fs::path& root){
- std::vector<S> ids;{St s(d,"SELECT id FROM queue WHERE state IN ('downloading','verifying')");while(s.step())ids.push_back(s.str(0));}
- if(!ids.empty())io::directory(root/"packages");
- for(const auto& id:ids){
-  require(match(id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"Недопустимый ID в очереди");
-  auto x=get(d,id);auto dst=root/"packages"/(id+".pkg");auto tmp=root/"packages"/(id+".part");
-  if(io::exists(dst)){
-    try{verify_download(dst,x);state(d,id,"verified");}
-    catch(const std::exception&){state(d,id,"failed","Не удалось проверить сохранённый PKG");}
-    continue;
-  }
+static S recover(DB& d,const fs::path& root,dementre::Transfer* progress=nullptr){
+ if(progress)progress->phase(dementre::RequestPhase::Packages,"pkg-scan");
+ PackagePaths files(root);
+ struct Entry{S id,status,mark;};
+ std::vector<Entry> rows;
+ {St q(d,"SELECT items.id,queue.state,a.value FROM items LEFT JOIN queue USING(id) "
+         "LEFT JOIN app_settings a ON a.key='pkg:'||items.id");
+  while(q.step())rows.push_back({q.str(0),q.str(1),q.str(2)});}
+ unsigned moved=0,errors=0;
+ for(const auto& row:rows){
+    if(progress)progress->checkCancel();
+    const auto& id=row.id;
+    if(!packageId(id))continue;
+    const bool interrupted=row.status=="downloading"||row.status=="verifying";
+    const auto old=files.legacy/(id+".pkg"),dst=files.dir/(id+".pkg");
+    try{
+        if(io::exists(old)){
+            if(progress)progress->trace("pkg-migrate");
+            publishPackage(d,root,files,old,get(d,id),progress);
+            ++moved;continue;
+        }
+        if(!interrupted&&row.status!="verified"&&row.mark.rfind("moving:",0)!=0)continue;
+        auto x=get(d,id);
+        if(io::exists(dst)){
+            if(row.mark=="moving:"+x.sha){
+                verify_download(root,dst,x,progress);
+                checkBuiltin(d,root,x,dst);
+                rememberPackage(d,x);++moved;continue;
+            }
+            if(row.mark==x.sha&&io::size(dst)==uint64_t(x.size)){
+                if(interrupted)state(d,id,"verified");
+                continue;
+            }
+            throw std::runtime_error("В /data/pkg другой файл. Перезапись запрещена");
+        }
+        clearPackageMark(d,id);
+        auto tmp=files.part(id);
+        if(x.kind=="descriptor"||(x.kind=="https"&&io::exists(tmp))){
+            auto saved=io::exists(tmp)?io::size(tmp):0;
+            state(d,id,"paused",saved<=uint64_t(x.size)?"Загрузка прервана. Крест - продолжить":"Некорректный размер. Файл сохранён");
+            continue;
+        }
 #ifdef DEMENTRE_TORRENT
-  if((x.kind=="torrent"||x.kind=="magnet"||x.kind=="descriptor")&&io::exists(tmp.string()+".torrent-work")){state(d,id,"paused");continue;}
+        if((x.kind=="torrent"||x.kind=="magnet")&&io::exists(tmp.string()+".torrent-work")){
+            state(d,id,"paused");continue;
+        }
 #endif
-  if(x.kind=="descriptor"){
-    const auto saved=io::exists(tmp)?io::size(tmp):0;
-    state(d,id,"paused",saved<=uint64_t(x.size)?"Загрузка прервана. Крест - продолжить":"Некорректный размер. Файл сохранён");
-    continue;
-  }
-  if(x.kind=="https"&&io::exists(tmp)&&io::size(tmp)>0&&io::size(tmp)<=static_cast<uint64_t>(x.size)){state(d,id,"paused");continue;}
-  std::error_code ec;fs::remove(tmp,ec);if(ec){state(d,id,"failed","interrupted; cannot remove partial file");continue;}
-  state(d,id,"failed","interrupted; restart explicitly; inspect existing package if present");
+        state(d,id,"failed","Пакет отсутствует. Крест - скачать заново");
+    }catch(const std::exception& e){
+        if(progress){progress->checkCancel();progress->trace("pkg-move-error",-1);}
+        ++errors;
+        if(!row.status.empty())state(d,id,row.status=="verified"?"verified":interrupted?"paused":row.status,e.what());
+    }
  }
- std::cout<<"Recovered interrupted records: "<<ids.size()<<'\n';
+ if(progress)progress->trace("pkg-moved",int(moved));
+ if(!moved&&!errors)return "Каталог готов";
+ return "Перенесено в /data/pkg  "+std::to_string(moved)+"   Ошибок  "+std::to_string(errors);
+}
+static void deletePackage(DB& d,const fs::path& root,const S& id,const S& location,dementre::Transfer* progress){
+ require(packageId(id),"Недопустимый ID пакета");
+ {St q(d,"SELECT 1 FROM queue WHERE id=? AND state='verified'");q.set(1,id);
+  require(q.step(),"Выберите готовую загрузку");}
+ const auto x=get(d,id);
+ const bool published=managedPackage(d,x);
+ require(location==(published?"pkg":"legacy"),"Положение файла изменилось. Обновите список");
+ PackagePaths files(root);
+ const auto path=(published?files.dir:files.legacy)/(id+".pkg");
+ if(progress)progress->phase(dementre::RequestPhase::Packages,"pkg-delete-check");
+ // The shared directory can change outside the store. Validate the selected
+ // bytes, including boundary pieces, before removing only this package.
+ const auto before=io::identity(path);
+ verify_download(root,path,x,progress);
+ if(progress)progress->phase(dementre::RequestPhase::Commit,"pkg-delete-file");
+ require(io::identity(path)==before,"Файл изменился во время проверки");
+#ifdef DEMENTRE_ORBIS
+ const auto rc=sceKernelUnlink(path.c_str());
+ if(rc)throw dementre::platform::NativeError("pkg-delete-file",rc);
+#else
+ require(::unlink(path.c_str())==0,"Не удалось удалить PKG");
+#endif
+ clearPackageMark(d,id);
+ St q(d,"DELETE FROM queue WHERE id=?");q.set(1,id);q.step();
+ if(x.kind=="descriptor"){
+    for(const char* suffix:{".prefix",".suffix"})::unlink((files.legacy/(id+suffix)).c_str());
+ }
 }
 static void storage(const fs::path& root){auto s=fs::space(root);std::cout<<"capacity\t"<<s.capacity<<"\navailable\t"<<s.available<<"\n";}
 static void help(){std::cout<<"Dementre Store " DEMENTRE_VERSION " (desktop prototype)\n"
@@ -792,9 +916,9 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     transfer.uploadLimit=prefs.uploadKiB*1024;
     run(d,root,a[1],&transfer);
  }
- else if(cmd=="export-pkg"&&n==3)export_package(d,root,a[1],a[2]);
+ else if(cmd=="pkg-delete"&&n==3)deletePackage(d,root,a[1],a[2],progress);
  else if(cmd=="fetch-all"&&n==1)return fetch_all(d,root)?1:0;
- else if(cmd=="recover"&&n==1)recover(d,root);
+ else if(cmd=="recover"&&n==1)queued=recover(d,root,progress);
  else if(cmd=="storage"&&n==1)storage(root);
  else if(cmd=="source-add"&&n==4)source_add(d,a[1],a[2],a[3]);
  else if(cmd=="crawl-source"&&n==2){
@@ -940,8 +1064,8 @@ static int dispatch(DB& d,const fs::path& root,const std::vector<S>& a,Transfer*
     require(match(a[1],"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),"invalid id");
     {St q(d,"SELECT state FROM queue WHERE id=?");q.set(1,a[1]);
      if(q.step()&&q.str(0)=="paused"){
-        io::directory(root/"packages");
-        fs::remove(root/"packages"/(a[1]+".part"));
+        PackagePaths files(root);
+        fs::remove(files.part(a[1]));
         if(a[1].rfind("bt-",0)==0&&validDigest(a[1].substr(3))){
             fs::remove(root/"packages"/(a[1]+".prefix"));
             fs::remove(root/"packages"/(a[1]+".suffix"));
@@ -966,7 +1090,7 @@ static void collectChanges(DB& d,const fs::path& root,const S& cmd,ViewChanges& 
     auto prefs=preferences(d);
     if(cmd=="settings")view.prefs=prefs;
     view.sources=readSources(d,prefs.syncMinutes);
- }else if(cmd=="enqueue"||cmd=="torrent-pkg"||cmd=="remove"||cmd=="recover"||cmd=="fetch"||cmd=="fetch-all"){
+ }else if(cmd=="enqueue"||cmd=="torrent-pkg"||cmd=="remove"||cmd=="pkg-delete"||cmd=="recover"||cmd=="fetch"||cmd=="fetch-all"){
     view.jobs=readJobs(d,root);
  }
 }
@@ -1092,11 +1216,12 @@ Result command(const fs::path& root,const std::vector<S>& args,Transfer* progres
     persist();
     return {rc==0,rc==0?"Completed":"Ошибка загрузки"};
  }
+ if(rc==0&&cmd=="recover")return {true,queued};
  if(rc==0&&!queued.empty())return {true,"PKG в очереди",queued};
  if(rc==0&&cmd=="torrent-file")return {true,"Файл .torrent сохранён в "+(root/"torrents").string()};
  if(rc==0&&cmd=="source-config")return {true,"Конфигурация проверена. Включите нужные источники вручную"};
  if(rc==0&&cmd=="settings")return {true,"Настройки сохранены"};
- if(rc==0&&cmd=="export-pkg")return {true,"PKG в /data/pkg. Откройте установщик GoldHEN"};
+ if(rc==0&&cmd=="pkg-delete")return {true,"Файл PKG удалён. Установленные приложения не изменены"};
  return {rc==0,rc==0?"Completed":"One or more tasks failed; see queue or sources"};
  }catch(const std::exception& e){return {false,e.what()};}
 }
@@ -1175,15 +1300,17 @@ static Inventory readInventory(const fs::path& root){
 }
 static std::vector<Job> readJobs(DB& d,const fs::path& root){
  std::vector<Job> result;
- {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size,items.uri FROM queue JOIN items USING(id) ORDER BY queue.rowid");
+ {St s(d,"SELECT queue.id,items.title,state,error,items.kind,items.size,items.uri,"
+         "EXISTS(SELECT 1 FROM app_settings WHERE key='pkg:'||queue.id AND value=items.sha) "
+         "FROM queue JOIN items USING(id) ORDER BY queue.rowid");
   while(s.step()){
     Job job{s.str(0),s.str(1),s.str(2),s.str(3),s.str(4)};
+    job.inPkg=s.num(7)!=0;
     if(job.kind=="descriptor")job.sourceUrl=s.str(6);
     if(s.num(5)>0)job.size=static_cast<uint64_t>(s.num(5));
     if(job.state=="paused"&&(job.kind=="https"||job.kind=="descriptor")&&match(job.id,"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")){
         try{
-            io::directory(root/"packages");
-            auto partial=root/"packages"/(job.id+".part");
+            auto partial=PackagePaths(root).part(job.id);
             auto bytes=io::exists(partial)?io::size(partial):0;
             if(bytes<=job.size)job.saved=bytes;
             else job.error="Некорректный размер частичного файла";
@@ -1321,6 +1448,10 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
      sceKernelUnlink(dbFile.c_str());
      sceKernelUnlink(backup.c_str());
      sceKernelRmdir(cache.c_str());
+     sceKernelUnlink((root/"packages"/"demo.pkg").c_str());
+     sceKernelUnlink((root/"pkg"/"demo.pkg").c_str());
+     sceKernelRmdir((root/"pkg"/".dementre").c_str());
+     sceKernelRmdir((root/"pkg").c_str());
      sceKernelRmdir((root/"packages").c_str());
      return sceKernelRmdir(root.c_str());
  };
@@ -1405,6 +1536,27 @@ void checkQueueLaunch(const fs::path& directory,const platform::Checkpoint& step
         mismatch=false;
         try{verifyTorrentPieces(partial,pkg);}catch(const std::runtime_error&){mismatch=true;}
         require(mismatch,"corrupt suffix");
+        step("queue-packages");
+        const S sample="\x7f" "CNTdemo";
+        auto old=root/"packages"/"demo.pkg",final=root/"pkg"/"demo.pkg";
+        {St item(check,"INSERT INTO items(id,title,version,fw,license,kind,uri,sha,size) "
+                       "VALUES('demo','Demo','1','0.00','','https','',?,?)");
+         item.set(1,descriptorDigest(sample));item.set(2,int64_t(sample.size()));item.step();}
+        io::replace(old,sample);
+        io::replace(final,"foreign!");
+        recover(check,root);
+        require(io::read(final,8)=="foreign!"&&io::read(old,8)==sample,"package conflict");
+        require(!sceKernelUnlink(final.c_str()),"clear fixture");
+        recover(check,root);recover(check,root);
+        jobs=readJobs(check,root);
+        require(!io::exists(old)&&io::read(final,8)==sample&&jobs.size()==2&&jobs.back().inPkg,"migration");
+        io::replace(final,"foreign!");
+        bool refused=false;
+        try{deletePackage(check,root,"demo","pkg",nullptr);}catch(const std::runtime_error&){refused=true;}
+        require(refused&&io::read(final,8)=="foreign!"&&readJobs(check,root).size()==2,"foreign package");
+        io::replace(final,sample);
+        deletePackage(check,root,"demo","pkg",nullptr);
+        require(!io::exists(final)&&readJobs(check,root).size()==1&&io::read(partial,data.size())==data,"delete package");
     }
     step("queue-cleanup");
  }catch(...){cleanup();throw;}

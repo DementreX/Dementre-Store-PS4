@@ -312,7 +312,7 @@ std::vector<Row> UiModel::rows() const {
             info+=pending?"  Осталось ":"  ";
             info+=std::to_string((bytes>>20)+bool(bytes%1048576))+" МиБ";
         }
-        S detail=x.state=="verified"&&x.kind=="descriptor"?"PKG сохранён в /data/DementreStore/preview/packages":x.state=="verified"?"PKG проверен. Системная установка не подтверждена":
+        S detail=x.state=="verified"?(x.inPkg?"PKG сохранён в /data/pkg":"Старая папка. Крест - повторить перенос"):
                  x.state=="paused"?"Крест - продолжить загрузку":"Крест - загрузить";
         out.emplace_back(x.title,info,x.error.empty()?detail:x.error,x.id);
     }
@@ -571,8 +571,14 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
     return {};
  }
  if(!exportId.empty()){
-    if(k==Input::Back){exportId.clear();status="Экспорт отменён";}
-    if(k==Input::Confirm&&!busy){auto id=exportId;exportId.clear();if(id=="@update")return Command{"update-export",firmware};return Command{"export-pkg",id,firmware};}
+    if(k==Input::Back){status=exportId=="@update"?"Экспорт отменён":"Удаление отменено";exportId.clear();}
+    if(k==Input::Confirm&&!busy){
+        auto id=exportId;exportId.clear();
+        if(id=="@update")return Command{"update-export",firmware};
+        if(tab==Tab::Queue&&selected<data.jobs.size()&&data.jobs[selected].id==id)
+            return Command{"pkg-delete",id,data.jobs[selected].inPkg?"pkg":"legacy"};
+        status="Выберите пакет повторно";
+    }
     return {};
  }
  if(keyboard){
@@ -665,6 +671,8 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
     status=packagesOnly?"Только с загрузкой":"Все карточки выбранного режима";
     return {};
  }
+ if(k==Input::Refresh&&tab==Tab::Queue&&selected<data.jobs.size()&&data.jobs[selected].state=="verified")
+    return Command{"remove",data.jobs[selected].id};
  if(k==Input::Refresh)return Command{tab==Tab::Sources?"source-sync":"@refresh"};
  auto& row=list[selected];
  if(tab==Tab::Home&&k==Input::Confirm){
@@ -682,9 +690,16 @@ std::optional<Command> UiModel::input(Input k,const std::vector<Row>* visible){
  if(tab==Tab::Queue){
     auto& j=data.jobs[selected];
     if(k==Input::Confirm&&(j.state=="queued"||j.state=="failed"||j.state=="paused"))return Command{"fetch",j.id};
-    if(k==Input::Confirm&&j.state=="verified"){
-        if(j.kind=="descriptor"){status="Файл сохранён в /data/DementreStore/preview/packages";return {};}
-        exportId=j.id;status="Скопировать "+j.id+" в /data/pkg для установки через GoldHEN?";
+    if(j.state=="verified"){
+        if(k==Input::Confirm){
+            if(!j.inPkg)return Command{"recover"};
+            status="/data/pkg/"+j.id+".pkg";
+        }
+        if(k==Input::Secondary){
+            exportId=j.id;
+            status=S("Удалить PKG из ")+(j.inPkg?"/data/pkg":"старой папки")+"?  "+j.title;
+        }
+        return {};
     }
     if(k==Input::Secondary)return Command{"remove",j.id};
  }
@@ -738,7 +753,8 @@ S UiModel::actions()const{
  if(filters)return "Крест - изменить   Круг - к результатам";
  if(confirmRestore)return "Квадрат - восстановить базу   Круг - отменить";
  if(!removeSource.empty())return "Крест - удалить источник   Круг - отменить";
- if(!exportId.empty())return "Крест - подтвердить экспорт   Круг - отменить";
+ if(!exportId.empty())return exportId=="@update"?"Крест - подтвердить экспорт   Круг - отменить":
+        "Крест - удалить файл PKG   Круг - отменить";
  if(keyboard)return "Крест - ввод   Квадрат - стереть   Треугольник - язык   Options - готово";
  if(card){
     if(card->directPkg()&&!cardJob())return "Крест - PKG по HTTPS   Квадрат - сохранить .torrent   Треугольник - через .torrent";
@@ -762,8 +778,8 @@ S UiModel::actions()const{
     if(selected<data.jobs.size()){
         const auto& job=data.jobs[selected];
         if(job.state=="paused")return "Крест - продолжить   Квадрат - удалить частичную загрузку";
-        if(job.state=="verified"&&job.kind=="descriptor")return "Крест - папка файла   Квадрат - убрать из очереди";
-        if(job.state=="verified")return "Крест - передать в /data/pkg   Квадрат - убрать из очереди";
+        if(job.state=="verified")return S(job.inPkg?"Крест - путь":"Крест - перенос")+
+            "   Квадрат - удалить PKG   Треугольник - убрать строку";
     }
     return "Крест - загрузить   Квадрат - убрать из очереди";
  case Tab::Sources:return selected&&selected<=data.sources.size()?"Крест - обновить   Квадрат - вкл/выкл   Options - первым   Сенсор - удалить":"Крест - выбрать   Треугольник - обновить пользовательские источники";

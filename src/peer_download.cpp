@@ -745,7 +745,8 @@ public:
     }
 };
 DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& path,
-                       uint64_t offset,Transfer& p,uint16_t localPort,PieceWindow& window,PeerHistory& history){
+                       uint64_t offset,Transfer& p,uint16_t localPort,PieceWindow& window,PeerHistory& history,
+                       const std::filesystem::path& fragments={}){
     if(pkg.privateTorrent)throw std::runtime_error("Для закрытой раздачи нужен трекер");
     if(pkg.pieceSize>16*1024*1024)throw std::runtime_error("Часть торрента больше 16 МиБ");
     p.total=pkg.size;p.bytes=offset;p.transport=Transport::Peer;
@@ -812,7 +813,7 @@ DownloadResult receive(const TorrentPackage& pkg,const std::filesystem::path& pa
                         checkPartialPiece(path,done,piece.substr(prefix,skip-prefix));
                     }
                     auto n=std::min<uint64_t>(piece.size()-skip,pkg.size-done);
-                    auto side=[&](const char* ext){return path.parent_path()/(path.stem().string()+ext);};
+                    auto side=[&](const char* ext){return (fragments.empty()?path.parent_path():fragments)/(path.stem().string()+ext);};
                     check(p);
                     if(done==peerStart)p.trace("piece-verified",int(piece.size()));
                     if(prefix)io::replace(side(".prefix"),piece.data(),prefix);
@@ -940,15 +941,16 @@ S resolveCatalogMagnet(const S& location,Transfer& p){
     throw std::runtime_error("Для magnet требуется Orbis");
 #endif
 }
-DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p){
+DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,uint64_t offset,Transfer& p,
+                             const std::filesystem::path& fragments){
     PieceWindow window;
     PeerHistory history;
 #ifdef DEMENTRE_ORBIS
     return retryPeers(p,offset,[&](uint64_t saved){
-        return receive(pkg,path,saved,p,0,window,history);
+        return receive(pkg,path,saved,p,0,window,history,fragments);
     },Clock::now,waitRetry);
 #else
-    return receive(pkg,path,offset,p,0,window,history);
+    return receive(pkg,path,offset,p,0,window,history,fragments);
 #endif
 }
 #ifdef DEMENTRE_ORBIS

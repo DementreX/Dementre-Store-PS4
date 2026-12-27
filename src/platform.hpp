@@ -61,6 +61,14 @@ std::vector<Service> services(bool pad, bool sdlPad, bool renderer);
 namespace storage {
 void directory(const fs::path& path);
 bool exists(const fs::path& path);
+struct FileIdentity {
+    uint64_t device,inode,size;
+    int64_t modified,nanos;
+    bool operator==(const FileIdentity& o)const {
+        return device==o.device&&inode==o.inode&&size==o.size&&modified==o.modified&&nanos==o.nanos;
+    }
+};
+FileIdentity identity(const fs::path& path);
 void publishNew(const fs::path& tmp,const fs::path& target);
 struct SpaceAttempt {const char* stage;int code;};
 struct SpaceInfo {

@@ -122,7 +122,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "download_checks","index_sync","sync-fixture","sync-import","sync-hit","sync-rollback","sync-changed",
             "db-handle","db-allocate","db-read","db-attach","queue-saved","queue-shown",
             "fetch-reuse","fetch-item","fetch-path","fetch-space","fetch-saved","fetch-descriptor","fetch-paused",
-            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-recovery","queue-cleanup",
+            "queue_launch","queue-fixture","queue-launch","queue-handoff","queue-reopen","queue-backup","queue-recovery","queue-packages","queue-cleanup",
             "http_redirect","http_redirect_denied","http_manual","http_timeout_denied","torrent-redirect",
             "http_headers","http_default","http-limit","http-template-rc","http-result","http-size",
             "http-hop","http-oversize","http-fallback","http-curl-hop",
@@ -158,7 +158,7 @@ void Log::record(std::string_view action,int result,bool request) noexcept {
             "all","db","video","pad","section","focus","disconnect","quit","worker","finish","open",
             "pad-error","pad-sdl","pad-shared","pad-return","pad-input","pad_reconnect",
             "pad-sleep","pad-rebind","pad-buttons",
-            "export-pkg","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
+            "pkg-delete","pkg-delete-check","pkg-delete-file","pkg-migrate","pkg-move-error","pkg-moved","pkg-scan","source-sync","crawl-source","torrent-pkg","torrent-file","source-import","source-enable","source-remove","recover","restore-db","fetch","remove","enqueue",
             "import","import-signed","catalog-sync","update-check","update-stage","update-auto-stage","command-result","update-export","update-toggle","update-auto-download",
             "github-source","source-priority","source-config","update-channel","diagnostics","export","exit","shutdown","snapshot","bootstrap","test","settings","failure",
             "firmware","graphics","storage","permissions","space","space-open","space-stat","space-data","sqlite","catalog","search","parser","entropy","network","dns",
@@ -549,7 +549,7 @@ std::vector<ReportRow> diagnose(const fs::path& root,const std::string& test,Dev
 #ifdef DEMENTRE_ORBIS
         checkQueueLaunch(directory,step,log);
         r.status="PASS";
-        r.detail="Пауза, восстановление файла и проверка частей без сети";
+        r.detail="Пауза, проверка частей, перенос и удаление PKG без сети";
 #else
         r.status="BLOCKED";r.detail="Требуется Orbis";
 #endif

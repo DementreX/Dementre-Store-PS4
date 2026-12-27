@@ -51,6 +51,7 @@ const char* requestTitle(RequestPhase phase){
  case RequestPhase::Manifest:return "Загрузка манифеста и подписи";
  case RequestPhase::Signature:return "Проверка подписи обновления";
  case RequestPhase::Package:return "Загрузка обновления";
+ case RequestPhase::Packages:return "Проверка файлов PKG";
  case RequestPhase::Hash:return "Проверка PKG и SHA-256";
  case RequestPhase::Torrent:return "Поиск раздачи в локальной базе";
  case RequestPhase::Magnet:return "Magnet  Получение метаданных от пиров";
@@ -205,7 +206,7 @@ void draw(SDL_Renderer* r,const UiModel& m,const std::vector<Row>& rows,const Tr
  const auto request=transfer.request.load();
  const bool loading=m.busy&&total&&(request==RequestPhase::Idle||request==RequestPhase::Package);
  const auto completed=verifying?transfer.checkedBytes.load():transfer.bytes.load();
- if(loading)rect(r,45,586,int(1182.0*std::min(completed,total)/total),5,77,222,204);
+ if(loading||(m.busy&&request==RequestPhase::Packages&&verifying&&total))rect(r,45,586,int(1182.0*std::min(completed,total)/total),5,77,222,204);
  else if(m.busy&&request!=RequestPhase::Idle){
     const int tick=(SDL_GetTicks()/2)%2000;
     rect(r,45,583,1182,10,43,66,95);
@@ -408,12 +409,6 @@ int main(int argc,char** argv){try{
  log.event("bootstrap",initial.ok?0:-1);
  if(!initial.ok)log.error(initial.message);
  m.status=initial.message;
- if(initial.ok){
-    bootMark("recover\n");
-    auto recovered=command(root,{"recover"});
-    log.event("recover",recovered.ok?0:-1);
-    if(!recovered.ok)m.status=recovered.message;
- }
 #endif
  bootMark("snapshot\n");
  log.event("db");
@@ -487,6 +482,9 @@ int main(int argc,char** argv){try{
         });
     }catch(const std::exception& e){m.finish({false,e.what()});log.error(e.what());log.event("failure",-1);}
  };
+#ifdef DEMENTRE_ORBIS
+ if(initial.ok){bootMark("recover\n");start({"recover"});}
+#endif
  bool scheduling=false;
  const Uint32 autoAfter=SDL_GetTicks()+30000;
  bootMark("rows\n");
@@ -629,6 +627,8 @@ int main(int argc,char** argv){try{
   if(m.busy&&request!=RequestPhase::Idle&&!showingTransfer){
     const Uint32 elapsed=SDL_GetTicks()-started;
     m.status=std::string(transfer.cancel?"Ожидание отмены":requestTitle(request))+"  "+std::to_string(elapsed/1000)+" с";
+    if(request==RequestPhase::Packages&&transfer.verifying&&transferSize)
+        m.status+="  "+std::to_string(int(100.0*std::min(transferSize,transfer.checkedBytes.load())/transferSize))+"%";
     if(SDL_TICKS_PASSED(now,lastSample+10000)){
         lastSample=now;
         log.event("ui-wait",int(elapsed/1000));

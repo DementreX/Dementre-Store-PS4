@@ -5,7 +5,7 @@
 namespace dementre {
 std::string resolveCatalogMagnet(const std::string& location,Transfer& progress);
 DownloadResult downloadPeers(const TorrentPackage& pkg,const std::filesystem::path& path,
-                             uint64_t offset,Transfer& progress);
+                             uint64_t offset,Transfer& progress,const std::filesystem::path& fragments={});
 #ifdef DEMENTRE_ORBIS
 using SocketSample=std::function<void(bool udp,int status,uint32_t length,int32_t mode)>;
 unsigned checkPeerRetry(const platform::Checkpoint& step);
